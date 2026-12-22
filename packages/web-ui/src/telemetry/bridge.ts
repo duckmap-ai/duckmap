@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * Browser / Electron Renderer 侧超轻埋点桥接单例（驻留主 shell bundle `lib/client.js`）。
  *
  * 关键架构约束（防 tsdown 多 chunk 分包绕过 Kill Switch）：

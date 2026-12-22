@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * `+` 新建下拉与工作区「新建」菜单：查询（空白/模板）、笔记本（空白/分析模板）、看板（模板对话框）。
  * `+` new-document menu and workspace "New" menu: query, notebook, dashboard templates.
  *

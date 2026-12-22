@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 独立 Vite SPA 入口（供 MCP Local Workbench / Electron Studio / 独立预览直接挂载）。
  */
 import { StrictMode } from 'react'

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 前端宿主桥接契约（ClientHostBridge）。
  * 统一收敛 MapView / LayerPanel / ExportMapDialog / SqlStudio / SettingsCard 与宿主环境的全部交互，
  * 使同一套 React 工作台无缝运行于 DSH 插件、MCP 本地浏览器与 Electron Studio 桌面端。

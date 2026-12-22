@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * PostgreSQL / PostGIS 访问层：只读查询 + 数据库结构扫描 + 几何列 → GeoJSON。
  *
  * 纯函数部分（validateSql / 几何检测 / FeatureCollection 构建 / schema 文本格式化）

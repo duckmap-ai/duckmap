@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 隔离执行的**策略层**:超时预算、是否值得隔离、worker 资源上限。
  *
  * 纯函数,不碰 worker / Cordis / DuckDB —— 所以可以脱离执行器单测,也是 14 个调用点

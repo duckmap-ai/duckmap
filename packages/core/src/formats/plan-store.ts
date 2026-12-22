@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * Plan Store：inspect → load 的校验计划缓存。
  * - runId 随机 64 hex（32 字节）；绑定 sessionKey；TTL 10 分钟 + LRU 上限 64；
  * - 记录 realpath 固化结果，加载前再次校验（防符号链接切换 TOCTOU）；

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * host 侧等待/轮询辅助：文本块构造、延时与两类「等客户端回传」的轮询等待器。
  * 拆分自 src/index.ts：模块级无状态工具，仅依赖 dsh-llm/dsh-attachment 类型与 session-state 类型。
  * Host-side wait/polling helpers: text ContentBlock builder, delay, and polling waiters for client callbacks.

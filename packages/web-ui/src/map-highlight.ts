@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 地图要素高亮（支持单要素与跨图层多要素混合高亮）：
  *  - 持久选中高亮：`gis-sel` 源 + 深蓝系面填充 / 粗描边 / 光晕 / 点圆点四层（多选 / 框选 / 套索 / 按属性选择）；
  *  - 亮蓝点选高亮：`gis-sel-bright` 源 + 亮蓝系边框四层（仅用于 Pan 左键单击要素与属性表逐行点选）。

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 跨进程安全的原子文件写入与进程存活探针。
  * - `writeFileAtomic`：同目录临时文件 + `rename` 原子替换，防止多进程并发写 `~/.duckmap/*.json` 时产生半写 JSON 损坏；
  * - `isProcessAlive` / `parseProcInstancePid`：供 DuckDB spill 与 SQL Console 临时目录清理识别“已退出 PID”的孤儿目录，避免误删运行中其他进程的工作目录。

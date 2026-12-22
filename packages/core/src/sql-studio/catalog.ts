@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console Catalog：会话矢量图层登记/同步/物化 + 内存数据库只读目录 + 三 Tab 汇总。
  * SQL Console Catalog: session vector layer registration/sync/materialization + read-only memory database listing + 3-tab aggregation.
  */
@@ -659,6 +667,20 @@ export async function buildCatalog(
     title: u.title,
     ...(u.requiredCapability ? { requiredCapability: u.requiredCapability } : {}),
   }))
+  const databases = [...session.databases.values()]
+    .sort((a, b) => a.createdAt - b.createdAt || a.alias.localeCompare(b.alias))
+    .map((entry) => ({
+      id: entry.id,
+      alias: entry.alias,
+      name: entry.name,
+      kind: entry.kind,
+      filePath: entry.filePath,
+      readOnly: true as const,
+      status: entry.status,
+      ...(entry.error ? { error: entry.error } : {}),
+      tables: entry.tables,
+      createdAt: entry.createdAt,
+    }))
   return {
     apiVersion: 1,
     sessionId: session.id,
@@ -667,6 +689,7 @@ export async function buildCatalog(
     layers,
     services,
     external,
+    databases,
     memory: {
       stats: memorySnap.stats,
       tables: memorySnap.tables,

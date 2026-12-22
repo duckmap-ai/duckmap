@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * PMTiles v3 只读归档：官方纯 JS `pmtiles` 库 + Node FileHandle range 读（不整包读）、
  * 自定义限长 decompress、header/type/compression 校验、缺失 vector_layers 时 MVT 采样发现。
  * PMTiles v3 read-only archive: official pure-JS `pmtiles` library + Node FileHandle range reads (never full-file reads),

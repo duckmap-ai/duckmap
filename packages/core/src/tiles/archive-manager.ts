@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 本地瓦片归档管理器：128-bit 令牌（一归档一令牌）、句柄池（上限 16，空闲 60s 自动关闭并从磁盘惰性重开）、
  * 图层引用计数、128MB 瓦片 LRU、每归档 ≤4096 negative cache、损坏瓦片限频日志、归属临时文件清理。
  * Local tile archive manager: 128-bit tokens (one per archive), handle pool (max 16, idle auto-close after 60s with lazy reopen),

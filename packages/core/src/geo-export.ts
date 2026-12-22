@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 图层导出序列化：GeoJSON / CSV（几何列以 WKT 保存）/ Shapefile（zip：shp+dbf+prj+cpg）。
  *
  * SHP/DBF 为手写二进制写入器（Esri Shapefile / dBase III 规范）——shpjs 只读不写，这里

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 视觉委托链：给 webgis_get_pick 的截图分析提供「原生适配器 / 直连 HTTP(OpenAI 兼容)」双通道，
  * **仅走用户显式配置的后端**：主模型已具备视觉能力时整条链不会被调用（见 index.ts 的 modelSupportsImage 分流）；
  * 只有主模型是文本模型、且用户配了视觉端点时才作为兜底通路。未配置 = 明确失败，不做任何匿名转发。

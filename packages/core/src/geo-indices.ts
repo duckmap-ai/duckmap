@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 统计指数目录：把「用户说的指数」翻译成「需要什么数据」，并给出可行性判定。
  *
  * 设计要点（与莫兰指数那条线一致，这里只是把它抬成通用前置）：

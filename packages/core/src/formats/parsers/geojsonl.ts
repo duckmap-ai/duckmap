@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GeoJSONL / GeoJSONSeq / NDJSON 流式解析器（纯 JS，不依赖 spatial）：
  * readline 逐行解析（1MB highWaterMark），跳过空行/BOM/RFC 8142 RS（\u001e）；
  * 每行支持 Feature / FeatureCollection（展开）/ 裸 Geometry / 带 geometry 字段的对象 /

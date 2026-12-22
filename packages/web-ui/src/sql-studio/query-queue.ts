@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 每会话 FIFO 查询队列：跨 chunk 共享（Studio 手动查询 / 笔记本全量运行 / 看板与停靠面板刷新）。
  * Per-session FIFO query queue shared across chunks (manual Studio queries, notebook run-all, dashboard/dock refresh).
  *

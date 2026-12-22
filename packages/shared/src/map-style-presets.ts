@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * DuckMap「地图样式」预设模板与样式纯逻辑（Host / Client / Node 单测共享）。
  *
  * 严格约束：零 Node 内置依赖、零 DOM 依赖、零 `@deepseek-ai/dsh-*` 运行时导入，

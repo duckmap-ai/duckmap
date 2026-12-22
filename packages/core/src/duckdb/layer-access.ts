@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 /** 执行端解析全表/物化图层；临时表由调用者在 finally 释放。 / Resolve a full-table or materialized layer for DuckDB execution; temporary tables must be released by the caller in `finally`. */
 import type { GisLayer } from '../geo-processing.js'
 import type { DuckDbEngine } from './engine.js'

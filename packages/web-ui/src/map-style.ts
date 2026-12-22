@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 应用底图切换：光栅换瓦片 / 光栅重载样式 / 矢量样式整替换。
  * 所有 setStyle 一律 { diff: false } 强制整样式重建：
  * maplibre 对「已存在样式」默认走 smart-diff(_diffStyle)，从自定义小光栅样式 diff 成 Carto/OpenFreeMap
@@ -13,12 +21,16 @@
  * MapLibre uses smart-diff (_diffStyle) for an existing style by default; diffing a small custom raster style into a large heterogeneous vector style such as Carto/OpenFreeMap builds the vector sources but **does not repaint layers** (tiles fetch and parse fine yet nothing shows except the gray background; reproduction page group B "new map" works because diff:false equals a full _updateStyle rebuild on the same path).
  * Vector styles are set by **URL string** (not a fetched style object): identical to "new map", letting MapLibre fetch internally and avoiding DSH page CSP restrictions on cross-origin fetch; glyphs are not overridden — vector basemaps ship their own Carto/OpenFreeMap font endpoints (demotiles fonts lack Noto Sans Regular used by data-layer cluster labels, so overriding would risk missing glyphs).
  */
-export async function applyBaseMap(map: MapLibreMap, def: BaseMapDef, defaultTiles: string[], tiandituKey = ''): Promise<void> {
+export function resolveRuntimeStyleUrl(url: string): string {
+  return url === ESRI_VECTOR_STYLE ? apiUrl('/webgis/esri-vector-style') : url
+}
+
+export async function applyBaseMap(map: MapLibreMap, def: BaseMapDef, defaultTiles: string[], tiandituKey = '', cartoKey = ''): Promise<void> {
   const url = def.kind === 'raster' && !def.url ? (defaultTiles[0] ?? '') : def.url
   const filled: BaseMapDef = {
     ...def,
-    url: fillTiandituKey(url, tiandituKey),
-    ...(def.labelUrl ? { labelUrl: fillTiandituKey(def.labelUrl, tiandituKey) } : {}),
+    url: fillBasemapKeys(url, tiandituKey, cartoKey),
+    ...(def.labelUrl ? { labelUrl: fillBasemapKeys(def.labelUrl, tiandituKey, cartoKey) } : {}),
   }
   const action = baseMapAction(filled, map.getSource('base') != null, map.getSource('base-label') != null)
   if (action.kind === 'setTiles') {
@@ -30,7 +42,7 @@ export async function applyBaseMap(map: MapLibreMap, def: BaseMapDef, defaultTil
     map.setStyle(baseStyle([action.url], action.labelUrl ? [action.labelUrl] : undefined), { diff: false })
     return
   }
-  map.setStyle(action.url, { diff: false })
+  map.setStyle(resolveRuntimeStyleUrl(action.url), { diff: false })
 }
 
 /**
@@ -41,7 +53,9 @@ export async function applyBaseMap(map: MapLibreMap, def: BaseMapDef, defaultTil
  * Split out of MapView.tsx.
  */
 import type { LayerSpecification, Map as MapLibreMap, RasterTileSource, StyleSpecification } from 'maplibre-gl'
-import { baseMapAction, fillTiandituKey, type BaseMapDef } from '@duckmap/shared/basemaps'
+import { baseMapAction, fillBasemapKeys, type BaseMapDef } from '@duckmap/shared/basemaps'
+import { ESRI_VECTOR_STYLE } from '@duckmap/shared/map-services-catalog'
+import { apiUrl } from './sessionUrl.js'
 import type { OverlayService } from '@duckmap/shared/webgis-services'
 
 export const EMPTY_COLLECTION = { type: 'FeatureCollection' as const, features: [] as never[] }

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 测量工具（自 MapView.tsx 拆分）：点击加点测线长，点回起点闭合成面给「周长 + 面积」，
  * 自动吸附本次已画顶点。只读、不落地成图层；源/层由 map-style 的 ensureMeasureLayers 保证存在。
  *

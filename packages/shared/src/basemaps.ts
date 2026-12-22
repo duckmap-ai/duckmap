@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 底图目录 + 切换决策（纯函数，host 侧编译，客户端经 bundle 边界复用）。
  *
  * 矢量底图保留 3 个：高德地图（默认）、天地图、OSM Liberty（标准矢量瓦片，供底图要素提取使用）；
@@ -16,6 +24,17 @@ export const AMAP_VEC_TILES = 'https://webrd01.is.autonavi.com/appmaptile?lang=z
 /** 高德卫星影像底图瓦片（style=6 纯影像）与路网地名注记瓦片（style=8 透明注记层）。 / Amap satellite imagery tiles (style=6, pure imagery) and the road/label overlay tiles (style=8, transparent label layer). */
 export const AMAP_IMG_TILES = 'https://webst01.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}'
 export const AMAP_IMG_LABEL_TILES = 'https://webst01.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}'
+
+/** 各底图提供商要求的版权/使用标记（MapView 右下角展示）。 / Provider attribution strings required by each basemap provider (shown at bottom-right of MapView). */
+export const AMAP_ATTRIBUTION = '© 高德地图'
+export const TIANDITU_ATTRIBUTION = '© 天地图'
+export const ESRI_IMAGERY_ATTRIBUTION = 'Esri, Maxar, Earthstar Geographics, and the GIS User Community'
+export const ESRI_TOPO_ATTRIBUTION = 'Esri, HERE, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community'
+export const ESRI_STREET_ATTRIBUTION = 'Esri, HERE, Garmin, © OpenStreetMap contributors, and the GIS User Community'
+export const ESRI_VECTOR_ATTRIBUTION = 'Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community'
+export const OPENFREEMAP_ATTRIBUTION = '© OpenFreeMap · OpenStreetMap contributors'
+export const CARTO_ATTRIBUTION = '© OpenStreetMap contributors © CARTO'
+export const OPENSTREETMAP_ATTRIBUTION = '© OpenStreetMap contributors'
 
 export type BaseMapCrs = 'WGS84' | 'GCJ02'
 
@@ -60,13 +79,13 @@ export const OPENFREEMAP_BRIGHT_STYLE = 'https://tiles.openfreemap.org/styles/br
 
 export const BASE_MAPS: BaseMapDef[] = [
   // ---- 矢量（街道 / 矢量瓦片样式）：高德地图 → 天地图 → OSM Liberty / Vector (street / vector tile styles): Amap -> Tianditu -> OSM Liberty ----
-  { id: 'default', name: '高德地图', category: '矢量', kind: 'raster', url: '', crs: 'GCJ02', tileSize: 256, attribution: '© 高德地图' },
-  { id: 'tianditu-vec', name: '天地图', category: '矢量', kind: 'raster', url: TIANDITU_VEC_TILES, labelUrl: TIANDITU_CVA_TILES, crs: 'WGS84', tileSize: 256, attribution: '© 天地图' },
-  { id: 'openfreemap-liberty', name: 'OSM Liberty', category: '矢量', kind: 'style', url: OPENFREEMAP_LIBERTY_STYLE, crs: 'WGS84', attribution: '© OpenFreeMap · OpenStreetMap' },
+  { id: 'default', name: '高德地图', category: '矢量', kind: 'raster', url: '', crs: 'GCJ02', tileSize: 256, attribution: AMAP_ATTRIBUTION },
+  { id: 'tianditu-vec', name: '天地图', category: '矢量', kind: 'raster', url: TIANDITU_VEC_TILES, labelUrl: TIANDITU_CVA_TILES, crs: 'WGS84', tileSize: 256, attribution: TIANDITU_ATTRIBUTION },
+  { id: 'openfreemap-liberty', name: 'OSM Liberty', category: '矢量', kind: 'style', url: OPENFREEMAP_LIBERTY_STYLE, crs: 'WGS84', attribution: OPENFREEMAP_ATTRIBUTION },
   // ---- 影像（光栅卫星）：高德影像 → 天地图影像 → Esri影像 / Imagery (raster satellite): Amap imagery -> Tianditu imagery -> Esri imagery ----
-  { id: 'amap-img', name: '高德影像', category: '影像', kind: 'raster', url: AMAP_IMG_TILES, labelUrl: AMAP_IMG_LABEL_TILES, crs: 'GCJ02', tileSize: 256, attribution: '© 高德地图' },
-  { id: 'tianditu-img', name: '天地图影像', category: '影像', kind: 'raster', url: TIANDITU_IMG_TILES, labelUrl: TIANDITU_CIA_TILES, crs: 'WGS84', tileSize: 256, attribution: '© 天地图' },
-  { id: 'esri-imagery', name: 'Esri影像', category: '影像', kind: 'raster', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', crs: 'WGS84', tileSize: 256, attribution: '© Esri' },
+  { id: 'amap-img', name: '高德影像', category: '影像', kind: 'raster', url: AMAP_IMG_TILES, labelUrl: AMAP_IMG_LABEL_TILES, crs: 'GCJ02', tileSize: 256, attribution: AMAP_ATTRIBUTION },
+  { id: 'tianditu-img', name: '天地图影像', category: '影像', kind: 'raster', url: TIANDITU_IMG_TILES, labelUrl: TIANDITU_CIA_TILES, crs: 'WGS84', tileSize: 256, attribution: TIANDITU_ATTRIBUTION },
+  { id: 'esri-imagery', name: 'Esri影像', category: '影像', kind: 'raster', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', crs: 'WGS84', tileSize: 256, attribution: ESRI_IMAGERY_ATTRIBUTION },
 ]
 
 /**
@@ -75,12 +94,12 @@ export const BASE_MAPS: BaseMapDef[] = [
  * 并保留高德底图供跨区查看中国数据时按需切换。
  */
 export const GLOBAL_BASE_MAPS: BaseMapDef[] = [
-  { id: 'openfreemap-liberty', name: 'OSM Liberty', category: '矢量', kind: 'style', url: OPENFREEMAP_LIBERTY_STYLE, crs: 'WGS84', attribution: '© OpenFreeMap · OpenStreetMap' },
-  { id: 'openfreemap-positron', name: 'OSM Positron', category: '矢量', kind: 'style', url: OPENFREEMAP_POSITRON_STYLE, crs: 'WGS84', attribution: '© OpenFreeMap · OpenStreetMap' },
-  { id: 'openfreemap-bright', name: 'OSM Bright', category: '矢量', kind: 'style', url: OPENFREEMAP_BRIGHT_STYLE, crs: 'WGS84', attribution: '© OpenFreeMap · OpenStreetMap' },
-  { id: 'esri-imagery', name: 'Esri Imagery', category: '影像', kind: 'raster', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', crs: 'WGS84', tileSize: 256, attribution: '© Esri' },
-  { id: 'default', name: 'Amap (China)', category: '矢量', kind: 'raster', url: '', crs: 'GCJ02', tileSize: 256, attribution: '© Amap' },
-  { id: 'amap-img', name: 'Amap Imagery', category: '影像', kind: 'raster', url: AMAP_IMG_TILES, labelUrl: AMAP_IMG_LABEL_TILES, crs: 'GCJ02', tileSize: 256, attribution: '© Amap' },
+  { id: 'openfreemap-liberty', name: 'OSM Liberty', category: '矢量', kind: 'style', url: OPENFREEMAP_LIBERTY_STYLE, crs: 'WGS84', attribution: OPENFREEMAP_ATTRIBUTION },
+  { id: 'openfreemap-positron', name: 'OSM Positron', category: '矢量', kind: 'style', url: OPENFREEMAP_POSITRON_STYLE, crs: 'WGS84', attribution: OPENFREEMAP_ATTRIBUTION },
+  { id: 'openfreemap-bright', name: 'OSM Bright', category: '矢量', kind: 'style', url: OPENFREEMAP_BRIGHT_STYLE, crs: 'WGS84', attribution: OPENFREEMAP_ATTRIBUTION },
+  { id: 'esri-imagery', name: 'Esri Imagery', category: '影像', kind: 'raster', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', crs: 'WGS84', tileSize: 256, attribution: ESRI_IMAGERY_ATTRIBUTION },
+  { id: 'default', name: 'Amap (China)', category: '矢量', kind: 'raster', url: '', crs: 'GCJ02', tileSize: 256, attribution: AMAP_ATTRIBUTION },
+  { id: 'amap-img', name: 'Amap Imagery', category: '影像', kind: 'raster', url: AMAP_IMG_TILES, labelUrl: AMAP_IMG_LABEL_TILES, crs: 'GCJ02', tileSize: 256, attribution: AMAP_ATTRIBUTION },
 ]
 
 /** 判断语言环境是否属于海外/非中文区域（缺省按中文保持历史兼容）。 */
@@ -125,6 +144,21 @@ export function needsTiandituKey(def: BaseMapDef): boolean {
 /** 填充 `{tk}` 占位；无占位时原样返回。 / Fill the `{tk}` placeholder; returns the URL unchanged when there is no placeholder. */
 export function fillTiandituKey(url: string, tiandituKey: string): string {
   return url.replaceAll('{tk}', tiandituKey)
+}
+
+/** 该底图的 URL 是否需要 CartoDB API Key（含 `{cartoKey}` 占位）。 / Whether this basemap requires a CartoDB API key (URLs contain a `{cartoKey}` placeholder). */
+export function needsCartoKey(def: BaseMapDef): boolean {
+  return def.url.includes('{cartoKey}') || (def.labelUrl?.includes('{cartoKey}') ?? false)
+}
+
+/** 填充 `{cartoKey}` 占位；无占位时原样返回。 / Fill the `{cartoKey}` placeholder; returns the URL unchanged when there is no placeholder. */
+export function fillCartoKey(url: string, cartoKey: string): string {
+  return url.replaceAll('{cartoKey}', cartoKey)
+}
+
+/** 同时填充天地图与 CartoDB 的 URL 占位。 / Fill both Tianditu and CartoDB URL placeholders. */
+export function fillBasemapKeys(url: string, tiandituKey: string, cartoKey: string): string {
+  return fillCartoKey(fillTiandituKey(url, tiandituKey), cartoKey)
 }
 
 export type BaseMapAction =

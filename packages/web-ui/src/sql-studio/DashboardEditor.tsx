@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 看板标签主容器：刷新/停止（队列串行）、更新时间、预览/JSON 源码双模式、添加/编辑/删除卡片、
  * 推送到「看板/网页/多媒体」停靠面板与离线 HTML 导出。
  * Dashboard tab container: queued refresh/stop, updated time, preview/source modes, cards CRUD, dock push & HTML export.

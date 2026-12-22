@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 底部状态栏：DB 连接/实例、耗时、行数与截断、内存与活动查询。
  * Bottom status bar: DB connection/instance, elapsed, rows/truncation, memory and active query.
  */

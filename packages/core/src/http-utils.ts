@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * /webgis/* HTTP 层工具：JSON 响应、请求体读取、附件下载、浏览器信任围栏与静态资源白名单。
  * 拆分自 src/index.ts（原模块级函数与请求体上限常量）。
  * HTTP utilities for /webgis/* routes: JSON responses, body reader, attachment downloads, browser trust boundary, and static asset allowlist.

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 对话文件一键上图客户端入口（右键菜单「用 GIS 窗口打开」+ 对话内文件拖拽增强 + Dropzone 接收器）： / Chat file one-click-to-map client entry (context-menu "Open in GIS window" + in-chat file drag enhancement + Dropzone receiver):
  *
  * 1. 原生对接 DSH `@deepseek-ai/dsh-client-ui-context-menu`（经 Cordis 运行时动态探测 `contextMenus`， / 1. Native integration with DSH `@deepseek-ai/dsh-client-ui-context-menu` (dynamically detect `contextMenus` via the Cordis runtime,

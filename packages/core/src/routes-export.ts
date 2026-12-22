@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 出图结果上传 / 最近一次出图下载：export-image（POST）/ attachment（GET）。
  * 拆分自 src/index.ts 的 HTTP 路由大 handler；行为零变化。
  * Map export upload & latest export download routes: export-image (POST) / attachment (GET).

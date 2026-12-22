@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 叠加地图服务（WMTS / WMS / XYZ）纯逻辑：校验、清单增删改、解析。
  *
  * **不含 node 内置模块**（客户端会 import 本模块的类型/逻辑），文件 I/O 在

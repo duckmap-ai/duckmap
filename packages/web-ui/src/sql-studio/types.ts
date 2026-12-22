@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console 客户端类型（与服务端 HTTP 契约镜像）。
  * SQL Console client types (mirrors of the server HTTP contract).
  */
@@ -96,6 +104,44 @@ export interface CatalogExternalItem {
   warnings?: string[]
 }
 
+export interface CatalogAttachedTable {
+  name: string
+  schema: string
+  sqlName: string
+  columns: Array<{ name: string; type: string; role?: string }>
+  spatial: boolean
+}
+
+export interface CatalogAttachedDatabase {
+  id: string
+  alias: string
+  name: string
+  kind: 'duckdb' | 'sqlite'
+  filePath: string
+  readOnly: true
+  status: 'ready' | 'error'
+  error?: string
+  tables: CatalogAttachedTable[]
+  createdAt: number
+}
+
+export interface AttachDatabaseResponse {
+  ok: boolean
+  database: CatalogAttachedDatabase
+  databases: CatalogAttachedDatabase[]
+  warnings?: string[]
+}
+
+export interface SaveDatabaseResponse {
+  ok: boolean
+  path: string
+  tableCount: number
+  viewCount: number
+  bytes: number
+  elapsedMs: number
+  warnings?: string[]
+}
+
 export interface MemoryObjectItem {
   name: string
   kind: 'table' | 'view'
@@ -122,6 +168,7 @@ export interface StudioCatalog {
   layers: CatalogLayerItem[]
   services: CatalogServiceItem[]
   external: CatalogExternalItem[]
+  databases?: CatalogAttachedDatabase[]
   memory: {
     stats: { memoryUsage?: string; memoryLimit?: string; tableCount: number; viewCount: number; internalCount: number }
     tables: MemoryObjectItem[]

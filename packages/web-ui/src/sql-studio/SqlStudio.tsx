@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console 工作台：三类工作文件标签（查询 .sql / 笔记本 .nb / 看板 .dash）、工作区文件树、
  * 目录、CodeMirror 编辑器、结果表格/图表/概览、查询队列、文件保存/冲突、停靠面板桥与扩展槽。
  * SQL Console workbench: multi-kind workspace document tabs, file tree, catalog, editors,
@@ -12,6 +20,8 @@ import { makeStudioContext } from './context.js'
 import { CatalogPanel, type CatalogRef, type CatalogTab } from './CatalogPanel.js'
 import { ChartPanel } from './ChartPanel.js'
 import { MountDialog } from './MountDialog.js'
+import { AttachDatabaseDialog } from './AttachDatabaseDialog.js'
+import { SaveDatabaseDialog } from './SaveDatabaseDialog.js'
 import { OverviewPanel } from './OverviewPanel.js'
 import { ResultGrid } from './ResultGrid.js'
 import { ServiceDialog } from './ServiceDialog.js'
@@ -27,6 +37,7 @@ import { ConflictDialog, ConfirmDialog, RenameDialog } from './ConflictDialog.js
 import { NotebookEditor } from './NotebookEditor.js'
 import { DashboardEditor } from './DashboardEditor.js'
 import type { StudioCompletionData } from './sql-language.js'
+import type { CatalogAttachedDatabase } from './types.js'
 import {
   docExtForKind,
   queryTemplateSql,
@@ -84,7 +95,7 @@ import type {
   WmsPickPayload,
   WmsQueryResponse,
 } from './types.js'
-import { buildSelectQuery, buildTableInfoText, formatDuration, formatSql } from './sql-utils.js'
+import { buildSelectQuery, buildTableInfoText, formatBytes, formatDuration, formatSql } from './sql-utils.js'
 import { listSqlStudioUi } from './ui-registry.js'
 import styles from './sql-studio.module.css'
 
@@ -288,6 +299,8 @@ export function SqlStudio({
   const [toast, setToast] = useState<ToastState | null>(null)
 
   const [mountDialogOpen, setMountDialogOpen] = useState(false)
+  const [attachDatabaseOpen, setAttachDatabaseOpen] = useState(false)
+  const [saveDatabaseOpen, setSaveDatabaseOpen] = useState(false)
   const [serviceDialogOpen, setServiceDialogOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [newTabMenuOpen, setNewTabMenuOpen] = useState(false)
@@ -623,6 +636,9 @@ export function SqlStudio({
         if (!s.wmsOnly) tables.push({ name: s.sqlName, columns: s.fields.map((f) => f.name) })
       }
       for (const e of catalog.external) tables.push({ name: e.sqlName, columns: e.columns.map((c) => c.name) })
+      for (const db of catalog.databases ?? []) {
+        for (const tb of db.tables) tables.push({ name: tb.sqlName, columns: tb.columns.map((c) => c.name) })
+      }
       for (const m of [...catalog.memory.tables, ...catalog.memory.views]) {
         tables.push({ name: m.name, columns: (m.columns ?? []).map((c) => c.name) })
       }
@@ -1497,6 +1513,10 @@ export function SqlStudio({
       return (s?.fields ?? []).map((f) => ({ name: f.name, type: f.type }))
     }
     if (ref.kind === 'external') {
+      for (const db of catalog.databases ?? []) {
+        const tb = db.tables.find((x) => x.sqlName === ref.sqlName)
+        if (tb) return tb.columns
+      }
       const e = catalog.external.find((x) => x.id === ref.id || x.sqlName === ref.sqlName)
       return e?.columns ?? []
     }
@@ -1666,6 +1686,32 @@ export function SqlStudio({
       setBusyIds((p) => {
         const next = { ...p }
         delete next[mnt.id]
+        return next
+      })
+    }
+  }
+
+  const handleDetachDatabase = async (db: CatalogAttachedDatabase): Promise<void> => {
+    try {
+      await studioApi.databasesDetach(sessionId, db.alias, makeStudioContext('catalog'))
+      void refreshCatalog()
+      showToast(t('studio.databaseDetached').replace('{alias}', db.alias))
+    } catch (err) {
+      showToast(errText(err), 'error')
+    }
+  }
+
+  const handleRefreshDatabase = async (db: CatalogAttachedDatabase): Promise<void> => {
+    setBusyIds((p) => ({ ...p, [db.id]: true }))
+    try {
+      await studioApi.databasesRefresh(sessionId, db.alias, makeStudioContext('catalog'))
+      void refreshCatalog()
+    } catch (err) {
+      showToast(errText(err), 'error')
+    } finally {
+      setBusyIds((p) => {
+        const next = { ...p }
+        delete next[db.id]
         return next
       })
     }
@@ -2163,7 +2209,11 @@ export function SqlStudio({
                 t={t}
                 onRefresh={() => void refreshCatalog()}
                 onOpenMountDialog={() => setMountDialogOpen(true)}
+                onOpenAttachDatabaseDialog={() => setAttachDatabaseOpen(true)}
                 onOpenServiceDialog={() => setServiceDialogOpen(true)}
+                onSaveDatabase={() => setSaveDatabaseOpen(true)}
+                onDetachDatabase={(db) => void handleDetachDatabase(db)}
+                onRefreshDatabase={(db) => void handleRefreshDatabase(db)}
                 onGenerateSelect={handleGenerateSelect}
                 onProfile={handleProfileRef}
                 onHighlight={(ref) => void handleHighlight(ref)}
@@ -2576,6 +2626,38 @@ export function SqlStudio({
           onMounted={() => {
             void refreshCatalog()
             void refreshStatus()
+          }}
+        />
+      )}
+
+      {attachDatabaseOpen && (
+        <AttachDatabaseDialog
+          sessionId={sessionId}
+          t={t}
+          onClose={() => setAttachDatabaseOpen(false)}
+          onAttached={(db) => {
+            void refreshCatalog()
+            void refreshStatus()
+            showToast(t('studio.databaseAttached').replace('{alias}', db.alias))
+          }}
+        />
+      )}
+
+      {saveDatabaseOpen && (
+        <SaveDatabaseDialog
+          sessionId={sessionId}
+          t={t}
+          onClose={() => setSaveDatabaseOpen(false)}
+          onSaved={(res) => {
+            void refreshCatalog()
+            void refreshStatus()
+            showToast(
+              t('studio.saveDatabaseDone')
+                .replace('{path}', res.path)
+                .replace('{tables}', String(res.tableCount))
+                .replace('{views}', String(res.viewCount))
+                .replace('{size}', formatBytes(res.bytes)),
+            )
           }}
         />
       )}

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 宿主无关工具契约（DuckToolDef & DuckToolRegistry）。
  * 使用标准 Zod Schema 替代 @deepseek-ai/schemastery 与 @deepseek-ai/dsh-tools：
  * - adapter-dsh：将 DuckToolDef[] 桥接注册为 DSH defineTool；

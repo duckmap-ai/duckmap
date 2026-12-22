@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * deck.gl 运行时控制器（将进入 deck chunk）：把 MapView 里散落的 deck 运行时逻辑抽成单一类。
  * deck.gl runtime controller (bundled in `deck` chunk): consolidates MapView's deck runtime logic into one class.
  *
@@ -98,6 +106,16 @@ export interface TripsPlaybackSnapshot {
  * deck.gl runtime controller. Receives host callbacks on construction; MapLibre map is injected later via {@link setMap}.
  */
 
+function sameStringSet(
+  a: ReadonlySet<string> | null | undefined,
+  b: ReadonlySet<string> | null | undefined,
+): boolean {
+  if (!a && !b) return true
+  if (!a || !b || a.size !== b.size) return false
+  for (const v of a) if (!b.has(v)) return false
+  return true
+}
+
 export class DeckController {
   private readonly host: DeckControllerHost
   /** maplibre map（MapView 建图后 setMap 注入；ensureOverlay/syncRawTiers/upsertRaw 需要）。 / MapLibre map instance injected via `setMap`. */
@@ -115,6 +133,8 @@ export class DeckController {
   private selection: unknown = null
   /** 亮蓝点选高亮（Pan 左键点选 / 属性表逐行点选专用）：独立于持久选中，追加在 selection 之上。 / Bright focus highlight (pan click / table row click only), rendered above persistent selection. */
   private focusSelection: unknown = null
+  /** 出图弹窗临时隐藏的图层 id 集合（null 恢复）；不改图层状态，经 syncLayers 立即生效。 / Layer ids temporarily hidden during export (null restores). */
+  private exportHidden: ReadonlySet<string> | null = null
   /** 外部扩展注入的自定义叠加图层（按来源 id 管理，独立于基础矢量图层与 deckRegistry）。 */
   private extensionOverlayLayers = new Map<string, DeckLayer[]>()
   /** 用户配置的初始抽样渲染阈值（由 `/webgis/state` 的 `renderConfig.sampleThreshold` 实时同步）。 */
@@ -266,7 +286,7 @@ export class DeckController {
     const seen = new Set(ordered)
     const rest = Object.keys(cache).filter((id) => !seen.has(id))
     const zoom = this.map?.getZoom()
-    const layers = [...ordered, ...rest].flatMap((id) => (cache[id] ?? []).map((layer) => this.gateZoomRange(id, layer, zoom)))
+    const layers = [...ordered, ...rest].flatMap((id) => (cache[id] ?? []).map((layer) => this.gateExportHidden(id, this.gateZoomRange(id, layer, zoom))))
     const extensionOverlays = [...this.extensionOverlayLayers.values()].flat()
     const sel = makeSelectionLayers(this.selection)
     const focus = makeSelectionLayers(this.focusSelection, 'bright')
@@ -290,6 +310,23 @@ export class DeckController {
     this.layerBaseVisible.set(layer, base)
     const next = base && inZoomRange(zr, zoom)
     return next === layer.props.visible ? layer : layer.clone({ visible: next })
+  }
+
+  /**
+   * 出图弹窗临时隐藏指定图层（null 恢复）；不改变图层状态，经 syncLayers 立即生效。
+   * Temporarily hide layers for the export dialog (null restores); applies through syncLayers without mutating layer state.
+   */
+  setExportHidden(ids: string[] | null): void {
+    const next = ids && ids.length > 0 ? new Set(ids) : null
+    if (sameStringSet(this.exportHidden, next)) return
+    this.exportHidden = next
+    this.syncLayers()
+  }
+
+  /** 出图临时隐藏门控（在缩放范围门控之后应用，互不污染）。 / Export-hidden gating applied after zoom-range gating. */
+  private gateExportHidden(id: string, layer: DeckLayer): DeckLayer {
+    if (!this.exportHidden?.has(id) || layer.props.visible === false) return layer
+    return layer.clone({ visible: false })
   }
 
   /** 缩放变化后重新施加可见范围门控（仅当存在带可见范围的 deck 层时才重新下发）。 / Re-evaluate zoom-range visibility gating on zoom change when any layer has a `zoomRange`. */

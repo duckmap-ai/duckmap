@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console 地图高亮：独立 `sql-studio-highlight` 源 + 面/光晕/线/点四层（橙色系，区别于蓝系选择高亮）。
  * 样式重建后由 MapView 兜底重挂，且被所有拾取入口过滤（不参与属性拾取）。
  *

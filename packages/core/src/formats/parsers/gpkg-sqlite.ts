@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GPKG 纯 JS 回退解析器：使用 Node 内置 node:sqlite 只读打开 GPKG（SQLite）文件，
  * 读取 gpkg_contents / gpkg_geometry_columns / gpkg_spatial_ref_sys 枚举图层，
  * 解析 GPKG 二进制几何（GP header + envelope + WKB，wkx 解码）并分页流式读取要素。

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console 会话管理器：编排 SessionConn、Catalog、外部挂载、在线服务、结果上图与资源回收。
  * SQL Console session manager: orchestrates SessionConn, Catalog, external mounts, online services, result-to-map and cleanup.
  */
@@ -25,6 +33,17 @@ import {
 import { collectStudioQueryGuards, runStudioAfterExecuteHooks, runStudioBeforeExecuteHooks, notifyStudioSessionDisposed } from './extensions.js'
 import { listWorkspaceDir, resolveWorkspaceContext, type FsListResult } from './fs-browse.js'
 import { addWorkspaceMount, refreshMountEntry, releaseAllMounts, removeMountEntry, type MountRuntimeDeps } from './mounts.js'
+import {
+  attachWorkspaceDatabase,
+  detachWorkspaceDatabase,
+  listCatalogAttachedDatabases,
+  readDatabaseRegistry,
+  refreshWorkspaceDatabase,
+  saveMemoryDatabase,
+  toCatalogAttachedDatabase,
+  updatePersistedDatabases,
+  type DatabaseRuntimeDeps,
+} from './databases.js'
 import { mountResultLayer, inspectGeometryColumns, previewRelationGeometry, type MountResultOutcome } from './result-layer.js'
 import { SessionConn } from './session-conn.js'
 import {
@@ -54,6 +73,7 @@ import type {
   ProbeResult,
   SqlOnlineService,
   SqlStudioHostDeps,
+  StudioAttachedDatabaseEntry,
   StudioCatalog,
   StudioFetchFn,
   StudioGuardContext,
@@ -63,6 +83,7 @@ import type {
   StudioProfileColumn,
   StudioProfileResponse,
   StudioQueryResponse,
+  StudioSaveDatabaseResult,
   StudioSession,
   StudioStatusResponse,
   StudioViewport,
@@ -86,6 +107,10 @@ export interface SqlStudioManager {
   mountsAdd(sessionId: string, input: { path: string; sheet?: string; cwdHint?: string }): Promise<{ mounts: CatalogExternalItem[]; warnings?: string[] }>
   mountsRemove(sessionId: string, mountId: string): Promise<{ ok: true }>
   mountsRefresh(sessionId: string, mountId: string, cwdHint?: string): Promise<{ mount: CatalogExternalItem }>
+  attachDatabase(sessionId: string, input: { path: string; cwdHint?: string }): Promise<{ database: import('./types.js').CatalogAttachedDatabase; databases: import('./types.js').CatalogAttachedDatabase[]; warnings?: string[] }>
+  detachDatabase(sessionId: string, alias: string, cwdHint?: string): Promise<{ ok: true; databases: import('./types.js').CatalogAttachedDatabase[] }>
+  refreshDatabase(sessionId: string, alias: string, cwdHint?: string): Promise<{ database: import('./types.js').CatalogAttachedDatabase; databases: import('./types.js').CatalogAttachedDatabase[]; warnings?: string[] }>
+  saveDatabase(sessionId: string, input: { path: string; overwrite?: boolean; cwdHint?: string }): Promise<import('./types.js').StudioSaveDatabaseResult>
   servicesProbe(input: { url: string; kind?: string; version?: string }): Promise<ProbeResult>
   servicesAdd(sessionId: string, input: { url: string; kind: string; layerId: string; name?: string; rowCap?: number; version?: string }): Promise<{ service: CatalogServiceItem }>
   servicesRemove(sessionId: string, serviceId: string): Promise<{ ok: true }>
@@ -181,6 +206,78 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
     return true
   }
 
+  async function ensureSqliteFor(session: StudioSession): Promise<boolean> {
+    const ok = await engine.ensureSqlite()
+    if (!ok) return false
+    await session.conn.loadSqlite().catch(() => false)
+    return true
+  }
+
+  function databaseDeps(session: StudioSession): DatabaseRuntimeDeps {
+    return {
+      engine,
+      ensureSqlite: () => ensureSqliteFor(session),
+      now,
+      sessionId: session.id,
+      tmpRoot,
+    }
+  }
+
+  const restoringDatabases = new Map<string, Promise<void>>()
+
+  async function workspaceRealRoot(sessionId: string, cwdHint?: string): Promise<{ root: string; realRoot: string } | null> {
+    const root = await tryWorkDir(sessionId, cwdHint)
+    if (!root) return null
+    try {
+      return { root, realRoot: await fs.realpath(root) }
+    } catch {
+      return { root, realRoot: root }
+    }
+  }
+
+  /** 首次进入某工作区时，自动恢复持久化的只读附加数据库。 / Restore persisted read-only attached databases on first use of a workspace. */
+  async function ensureDatabasesRestored(session: StudioSession, sessionId: string, cwdHint?: string): Promise<void> {
+    const ws = await workspaceRealRoot(sessionId, cwdHint)
+    if (!ws) return
+    if (session.databasesRestoredFor === ws.realRoot) return
+    const key = `${session.id}:${ws.realRoot}`
+    const inflight = restoringDatabases.get(key)
+    if (inflight) { await inflight; return }
+    const p = (async () => {
+      const registry = await readDatabaseRegistry(deps.databasesFile)
+      const recs = registry[ws.realRoot] ?? []
+      for (const rec of recs) {
+        if (session.databases.has(rec.alias)) continue
+        try {
+          const out = await attachWorkspaceDatabase(session, databaseDeps(session), { workspaceRoot: ws.root, path: rec.path }, { alias: rec.alias })
+          if (out.entry.status !== 'ready') {
+            // attach succeeded? keep; if existing alias collision error handled by catch
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          const entry: StudioAttachedDatabaseEntry = {
+            id: rec.alias,
+            alias: rec.alias,
+            name: rec.path.split('/').pop() ?? rec.path,
+            kind: rec.kind,
+            filePath: rec.path,
+            realPath: '',
+            readOnly: true,
+            status: 'error',
+            error: msg,
+            tables: [],
+            createdAt: now(),
+          }
+          session.databases.set(entry.id, entry)
+          session.usedNames.add(rec.alias.toLowerCase())
+        }
+      }
+      session.databasesRestoredFor = ws.realRoot
+    })()
+    restoringDatabases.set(key, p)
+    try { await p } finally { restoringDatabases.delete(key) }
+  }
+
   function catalogDeps(session: StudioSession): CatalogRuntimeDeps {
     return {
       engine,
@@ -245,6 +342,7 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
         tmpDir,
         layerViews: new Map(),
         mounts: new Map(),
+        databases: new Map(),
         services: new Map(),
         serviceSeq: 0,
         mountSeq: 0,
@@ -271,11 +369,24 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
     state: WebgisState,
     cwdHint?: string,
   ): Promise<StudioGuardContext> {
+    await ensureDatabasesRestored(session, sessionId, cwdHint).catch(() => {})
     const allowedRelations = await collectAllowedRelations(session, catalogDeps(session), state)
     const workspaceRoot = await tryWorkDir(sessionId, cwdHint)
     const mountedPaths = [...session.mounts.values()].map((m) => m.item.filePath).filter((p) => typeof p === 'string' && p.trim())
+    const allowedDatabases: Record<string, Record<string, string[]>> = {}
+    for (const db of session.databases.values()) {
+      if (db.status !== 'ready') continue
+      const schemas: Record<string, string[]> = {}
+      for (const t of db.tables) {
+        const sc = t.schema.toLowerCase()
+        if (!schemas[sc]) schemas[sc] = []
+        schemas[sc].push(t.name.toLowerCase())
+      }
+      allowedDatabases[db.alias.toLowerCase()] = schemas
+    }
     return {
       allowedRelations,
+      ...(Object.keys(allowedDatabases).length > 0 ? { allowedDatabases } : {}),
       ...(workspaceRoot ? { allowedPathRoots: [workspaceRoot], workspaceRoot } : {}),
       ...(mountedPaths.length > 0 ? { allowedExactPaths: mountedPaths } : {}),
       realpath: async (p: string) => {
@@ -393,8 +504,10 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
 
     async catalog(sessionId) {
       const session = await getOrCreateSession(sessionId)
+      await ensureDatabasesRestored(session, sessionId).catch(() => {})
       const state = deps.stateFor(sessionId)
-      return buildCatalog(session, catalogDeps(session), state)
+      const cat = await buildCatalog(session, catalogDeps(session), state)
+      return { ...cat, databases: listCatalogAttachedDatabases(session) }
     },
 
     async status(sessionId) {
@@ -619,6 +732,66 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
       return { mount: item }
     },
 
+    async attachDatabase(sessionId, input) {
+      const session = await getOrCreateSession(sessionId)
+      const root = await requireWorkDir(sessionId, input?.cwdHint)
+      await ensureDatabasesRestored(session, sessionId, input?.cwdHint).catch(() => {})
+      await reserveMemoryNames(session, engine).catch(() => {})
+      const res = await attachWorkspaceDatabase(session, databaseDeps(session), {
+        workspaceRoot: root,
+        path: typeof input.path === 'string' ? input.path : '',
+      })
+      if (!res.existing) {
+        const ws = await workspaceRealRoot(sessionId, input?.cwdHint)
+        if (ws) {
+          await updatePersistedDatabases(deps.databasesFile, ws.realRoot, (recs) => [
+            ...recs.filter((r) => r.alias !== res.entry.alias && r.path !== res.entry.filePath),
+            { alias: res.entry.alias, path: res.entry.filePath, kind: res.entry.kind, readOnly: true },
+          ])
+        }
+      }
+      return {
+        database: toCatalogAttachedDatabase(res.entry),
+        databases: listCatalogAttachedDatabases(session),
+        ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
+      }
+    },
+
+    async detachDatabase(sessionId, alias, cwdHint) {
+      const session = await getOrCreateSession(sessionId)
+      const root = await requireWorkDir(sessionId, cwdHint)
+      await ensureDatabasesRestored(session, sessionId, cwdHint).catch(() => {})
+      const entry = await detachWorkspaceDatabase(session, typeof alias === 'string' ? alias : '')
+      try {
+        const realRoot = await fs.realpath(root)
+        await updatePersistedDatabases(deps.databasesFile, realRoot, (recs) => recs.filter((r) => r.alias !== entry.alias))
+      } catch { /* 持久化失败不阻断分离 / ignore persistence failure */ }
+      return { ok: true as const, databases: listCatalogAttachedDatabases(session) }
+    },
+
+    async refreshDatabase(sessionId, alias, cwdHint) {
+      const session = await getOrCreateSession(sessionId)
+      await requireWorkDir(sessionId, cwdHint)
+      await ensureDatabasesRestored(session, sessionId, cwdHint).catch(() => {})
+      const res = await refreshWorkspaceDatabase(session, typeof alias === 'string' ? alias : '')
+      return {
+        database: toCatalogAttachedDatabase(res.entry),
+        databases: listCatalogAttachedDatabases(session),
+        ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
+      }
+    },
+
+    async saveDatabase(sessionId, input) {
+      const session = await getOrCreateSession(sessionId)
+      const root = await requireWorkDir(sessionId, input?.cwdHint)
+      const res: StudioSaveDatabaseResult = await saveMemoryDatabase(session, databaseDeps(session), {
+        workspaceRoot: root,
+        path: typeof input.path === 'string' ? input.path : '',
+        overwrite: input.overwrite === true,
+      })
+      return res
+    },
+
     async servicesProbe(input) {
       return probeService(serviceRuntimeDepsOnly(), {
         url: input?.url,
@@ -748,6 +921,7 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
         /* 忽略 */
       }
       session.pinnedTables.clear()
+      session.databases.clear()
       session.services.clear()
       session.loadingServices.clear()
       try {

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 零外部新依赖的 `.xlsx`（Office Open XML 工作簿）解析与测试构造器，基于项目已内置的 `fflate`。
  *
  * 针对真实对话/政企业务 Excel 的专项增强：

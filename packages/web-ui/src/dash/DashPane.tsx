@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 停靠面板看板容器：读文件 → 校验/快照占位 → 队列化刷新全部 SQL 卡片 → 实时卡片网格 / JSON 源码模式。
  * Dock-pane dashboard container: read file, validate/snapshot placeholders, queued refresh of all SQL cards,
  * live card grid, and on-demand JSON source mode (loads sqlstudio chunk lazily).

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 薄壳 DSH Host 桥接器（将 DSH 0.3 Cordis Context 适配为 @duckmap/core 的 HostRuntime）。
  * 通过结构类型（structural typing）避免对私有/特定 RC 版本 @deepseek-ai/* 产生编译期硬锁，
  * 宿主启动时将真实 Cordis `ctx` 直接传入 `mountDuckMapOnDsh(ctx, config)` 即可完成全部 60+ 路由与 50+ 工具挂载。

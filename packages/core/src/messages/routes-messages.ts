@@ -1,6 +1,15 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 消息与诊断日志 HTTP 路由：
  * - `GET  /webgis/messages`（完整视图 + 诊断元信息）与 `?summary=1`（徽标摘要）；
+ * - `POST /webgis/messages/ack`（确认一条或多条消息，确认后不再计入状态栏待处理问题数）；
  * - `POST /webgis/messages/clear`（清除当前会话消息）；
  * - `POST /webgis/messages/client`（浏览器端异常与失败上报，带每分钟限流）。
  */
@@ -59,6 +68,35 @@ export const handleMessagesGet: RouteHandler = (_req, res, url, _pathname, sessi
 export const handleMessagesClear: RouteHandler = (_req, res, _url, _pathname, sessionId, _state, api) => {
   const view = api.messages.clear(sessionId)
   json(res, { ok: true, ...view })
+}
+
+export const handleMessagesAck: RouteHandler = (req, res, _url, _pathname, sessionId, _state, api) => {
+  return void (async () => {
+    let raw: string
+    try {
+      raw = await readBody(req, MAX_CLIENT_REPORT_BODY)
+    } catch (err) {
+      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+    }
+    let data: { seq?: unknown; seqs?: unknown }
+    try {
+      const parsed = JSON.parse(raw || '{}') as unknown
+      if (typeof parsed !== 'object' || parsed === null) return void jsonError(res, 400, '请求体无效')
+      data = parsed as { seq?: unknown; seqs?: unknown }
+    } catch {
+      return void jsonError(res, 400, '请求体不是有效 JSON')
+    }
+    const seqs: number[] = []
+    if (Array.isArray(data.seqs)) {
+      for (const value of data.seqs) {
+        if (typeof value === 'number' && Number.isFinite(value)) seqs.push(Math.floor(value))
+      }
+    }
+    if (typeof data.seq === 'number' && Number.isFinite(data.seq)) seqs.push(Math.floor(data.seq))
+    if (seqs.length === 0) return void jsonError(res, 400, '缺少消息序号 seq')
+    const view = api.messages.acknowledge(sessionId, seqs)
+    json(res, { ok: true, ...view })
+  })()
 }
 
 export const handleMessagesClient: RouteHandler = (req, res, _url, _pathname, sessionId, _state, api) => {

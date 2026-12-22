@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * @duckmap/core 宿主无关运行时契约（HostRuntime）与默认本地/内存实现。
  * 彻底替代原分散在 src/index.ts 与各路由中的 Cordis `ctx`（credentials / settings / attachments / llm / workdir）。
  *

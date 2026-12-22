@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 本地离线瓦片图层的 MapLibre 样式纯函数（无 DOM 依赖，可单测）：
  * 栅格源/层 + 矢量瓦片按子图层几何类型生成 fill/line/circle/symbol 层；
  * 颜色确定性、透明度相乘、显隐与 zoomRange 叠加、特殊字符子层 id 唯一 slug。

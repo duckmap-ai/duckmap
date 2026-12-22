@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 矢量格式纯 JS 解析器共享工具：WKB 编解码（wkx）、GeoJSON 几何校验与归一化、
  * 属性值归一化、几何类型摘要、proj4 CRS 变换。
  * Shared helpers for pure-JS vector parsers: WKB encode/decode (wkx), GeoJSON geometry validation/normalization,

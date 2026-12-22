@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 矢量瓦片默认样式种子（host 侧纯函数，可单测）：确定性 10 色板 + 按 id 稳定散列取色，
  * 并把颜色写入 sublayer.color，保证图层面板/图例/重开工程颜色稳定。
  * Host-side vector-tile default style seed (pure functions, unit-testable): a deterministic 10-color palette

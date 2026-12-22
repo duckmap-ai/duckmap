@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GeoArrow 渲染的纯函数工具（无 @geoarrow/@deck.gl 运行时依赖，Node 可直接单测）。
  *
  * 与 geoarrow-charts.ts 拆开的原因：@geoarrow/deck.gl-geoarrow 内部用无扩展名的相对 import，

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 跨 chunk 共享运行时单例（挂在 window.__dshWebgisAsync.runtime）：
  * 每会话查询队列、全局文档事件总线、MapView 地图桥与停靠面板桥。
  * 不依赖编辑器 / React，可被 gis、sqlstudio、dash 三个 chunk 各自打包一份但共享同一全局对象。

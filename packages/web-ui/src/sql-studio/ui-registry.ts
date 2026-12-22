@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console 前端 UI 扩展槽注册表：`window.__dshWebgisAsync.sqlStudioUi`。
  * 扩展插件 chunk 可注册 `{ id, slot, component }` 组件，由 SQL Console 在对应槽位渲染；
  * 内核不依赖任何外部扩展实现。

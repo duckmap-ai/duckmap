@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createTranslator } from '../dist/i18n/dictionary.js'
@@ -34,6 +44,7 @@ import {
   DUCKMAP_ISSUES_URL,
   SESSION_MESSAGE_DIAGNOSTICS_MAX,
   emptyMessageCounts,
+  summarizePendingProblems,
 } from '../../shared/dist/messages.js'
 
 const tZh = createTranslator('zh')
@@ -105,6 +116,24 @@ test('messages filter keys are complete and filter helpers work', () => {
   assert.deepEqual(filterMessageEntries(entries, 'data_loss'), [])
   assert.equal(hasErrorCategory(counts), true)
   assert.equal(hasErrorCategory({ ...emptyMessageCounts(), info: 5 }), false)
+})
+
+test('summarizePendingProblems excludes acknowledged and info entries and picks severity', () => {
+  const entries = [
+    makeEntry({ seq: 1, category: 'error' }),
+    makeEntry({ seq: 2, category: 'warning' }),
+    makeEntry({ seq: 3, category: 'network' }),
+    makeEntry({ seq: 4, category: 'info' }),
+    makeEntry({ seq: 5, category: 'data_loss', acknowledged: true }),
+  ]
+  assert.deepEqual(summarizePendingProblems(entries), {
+    pendingProblems: 3,
+    pendingProblemCategory: 'error',
+  })
+  assert.deepEqual(
+    summarizePendingProblems(entries.map((entry) => ({ ...entry, acknowledged: true }))),
+    { pendingProblems: 0 },
+  )
 })
 
 test('entry summary picks the highest-severity category with its count', () => {

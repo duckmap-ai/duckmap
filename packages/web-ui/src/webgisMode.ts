@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GIS 对话模式状态：per-session 模式 + 为新对话暂存的 pending。 / GIS conversation mode state: per-session mode + pending mode for new conversations.
  * 单 bundle 内的模块级 store（本插件所有组件共享同一模块实例）， / Module-level store within a single bundle (all components of this plugin share one module instance),
  * 用 useSyncExternalStore 订阅。状态为临时内存态，不持久化。 / subscribed via useSyncExternalStore. State is transient in-memory and not persisted.

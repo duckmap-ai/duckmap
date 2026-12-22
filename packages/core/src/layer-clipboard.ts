@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 进程级全局图层剪贴板（支持同会话与跨会话粘贴，切换会话不清空）+ 图层元数据探测工具。
  * Process-wide global layer clipboard (supports intra- and cross-session paste, preserved across session switches) + layer metadata inspection utilities.
  */

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 点击属性浮窗 DOM：标题/元信息/关键字段表 +（字段多时）「查看全部属性」展开。 / Click attribute popup DOM: title/metadata/key-field table + (when many fields) a "view all attributes" expansion.
  * 自 MapView.tsx 拆分。 / Split out of MapView.tsx.
  */

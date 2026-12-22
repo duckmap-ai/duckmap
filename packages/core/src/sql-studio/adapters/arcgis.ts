@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * ArcGIS FeatureServer 适配器：服务/图层元数据探测、query 视口分页（f=geojson 优先，f=json esriJSON 回退）。
  * ArcGIS FeatureServer adapter: service/layer metadata probe, viewport query paging (f=geojson preferred, f=json esriJSON fallback).
  */

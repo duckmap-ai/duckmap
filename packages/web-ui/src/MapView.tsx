@@ -1,10 +1,22 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature, MapMouseEvent, Point, RasterTileSource } from 'maplibre-gl'
 import { booleanIntersects } from '@turf/boolean-intersects'
 import styles from './webgis.module.css'
 import { LayerPanel } from './LayerPanel.js'
 import { StyleDrawer } from './StyleDrawer.js'
+import { MapLegendOverlay, useLegendOverlayPrefs } from './MapLegendOverlay.js'
+import { buildLegendModel, legendDisplayRows } from './legend-model.js'
 import { MessagesLayer } from './messages/MessagesDrawer.js'
 import { SurfaceOverlays } from './SurfaceOverlays.js'
 import { applyThematicToMap, applyVisualStyleToMap } from './map-render-spec.js'
@@ -29,10 +41,12 @@ import {
   defaultInitialViewportForLocale,
   isGcj02Basemap,
   isGlobalLocale,
+  needsCartoKey,
   needsTiandituKey,
   type BaseMapCrs,
   type BaseMapDef,
 } from '@duckmap/shared/basemaps'
+import { DEFAULT_SCHEME_ID, GLOBAL_SCHEME_ID, isPresetSchemeId } from '@duckmap/shared/basemap-schemes'
 import { gcj02ToWgs84, transformGeoJsonCoords, wgs84ToGcj02 } from '@duckmap/shared/crs-gcj02'
 import type { OverlayService } from '@duckmap/shared/webgis-services'
 import { BasemapSwitcher } from './BasemapSwitcher.js'
@@ -49,7 +63,7 @@ import type { ChartSymbolSpec, DisplayMode, FeaturePayload, LayerGroup, LayerSum
 import type { Feature, FeatureCollection, Polygon } from 'geojson'
 import { formatArea, formatDistance, haversineM, pathMeters, polygonAreaM2, ringPathMeters, segmentMeters, type Pt } from './measure-utils.js'
 // 自本文件拆分出的模块级 helper（样式/高亮/浮窗/点击链路/渲染规格） / Module-level helpers split out of this file (styles, highlighting, popups, click pipeline, render specs).
-import { EMPTY_COLLECTION, applyBaseMap, baseStyle, fmtCoord, ensureDataLayers, ensureMeasureLayers } from './map-style.js'
+import { EMPTY_COLLECTION, applyBaseMap, baseStyle, fmtCoord, ensureDataLayers, ensureMeasureLayers, resolveRuntimeStyleUrl } from './map-style.js'
 import { useMapMeasure } from './use-map-measure.js'
 import { createLayerSync, type LayerSync } from './layer-sync.js'
 import { clearMapSelection, clearMapBrightSelection, setMapBrightSelection, setMapSelectionCollection, isSelectionLayerId } from './map-highlight.js'
@@ -60,8 +74,8 @@ import { useMapSelection, computeSelectionBbox, type LayerSelection, type MapInt
 import type { AttributeDrawerSource } from './attribute-table-utils.js'
 import { SelectionToolbar, type SpatialDragResult } from './SelectionToolbar.js'
 import { CompareLayersModal, type CompareSelectionValue } from './CompareLayersModal.js'
-import { CompareView, type CompareInitialView } from './CompareView.js'
-import { pruneCompareIds } from './compare-logic.js'
+import { CompareView, type CompareInitialView, type CompareViewHandle } from './CompareView.js'
+import { DEFAULT_COMPARE_CONFIG, pruneCompareIds, type CompareMode } from './compare-logic.js'
 import { SelectByAttrModal, type SelectByAttrResult } from './SelectByAttrModal.js'
 import { useOptionalHostBridge } from './bridge/context.js'
 import { listUiExtensions } from './bridge/types.js'
@@ -92,6 +106,8 @@ interface StateResponse {
   tiandituKey: string
   /** 设置页启用的天地图服务；决定切换器显示哪些条目。 / Tianditu services enabled on the settings page; determines which switcher entries are shown. */
   tiandituServices?: { vector: boolean; imagery: boolean }
+  /** CartoDB API Key（插件配置下发）；空串 = 未配置，切换器锁定 CartoDB 条目。 / CartoDB API key (from config); empty string = not configured, so CartoDB entries stay locked. */
+  cartoKey?: string
   /** 3D Tiles 密钥（Cesium Ion / Google 3D Tiles）。 */
   tile3dKeys?: Tile3DKeys
   /** 用户可配置的渲染与空间抽样阈值（设置页修改后立即下发）。 */
@@ -124,6 +140,7 @@ interface StateResponse {
     labelUrl?: string
     crs?: BaseMapCrs
     tileSize?: number
+    attribution?: string
     source: 'client' | 'project'
   } | null
   /** 图层注册表摘要（无 geojson）：rev 变化时按 id 拉全量渲染。 / Layer registry summary (without geojson): refetch full render data by id when rev changes. */
@@ -160,6 +177,8 @@ interface ExportDialogProps {
   prefill?: ExportPrefill | null
   onExported?: (dataUrl: string, width: number, height: number, title: string) => void | Promise<void>
   onSentToAgent?: () => void
+  setExportHiddenLayers?: (ids: string[] | null) => void
+  onToast?: (kind: 'ok' | 'fail', msg: string, durationMs?: number) => void
 }
 
 interface CompareState {
@@ -167,6 +186,11 @@ interface CompareState {
   rightIds: string[]
   showBasemap: boolean
   initialView: CompareInitialView
+  /** P1 预留（P0 恒为默认值，不渲染对应 UI）。 / P1 placeholders (defaults in P0, no UI yet). */
+  mode: CompareMode
+  syncView: boolean
+  leftBaseMapId: string | null
+  rightBaseMapId: string | null
 }
 
 const WEBMERCATOR_HALF = 20037508.342789244
@@ -307,7 +331,6 @@ export function MapView({
     activeSessionId: string | null
     instanceId: string | null
   } | null>(null)
-  const [recoveringSession, setRecoveringSession] = useState(false)
   const selectionTotalRef = useRef(0)
   const reportViewportRef = useRef<(() => void) | null>(null)
   selectionTotalRef.current = mapSel.selection.totalSelected
@@ -449,9 +472,26 @@ export function MapView({
   /** 卷帘对比状态：非空即进入对比；弹窗控制左右图层选择。 / Swipe compare state: non-null means active; modal edits the selection. */
   const [compareState, setCompareState] = useState<CompareState | null>(null)
   const [compareModalOpen, setCompareModalOpen] = useState(false)
+  const compareViewRef = useRef<CompareViewHandle | null>(null)
   const compareActiveRef = useRef(false)
   compareActiveRef.current = compareState !== null
   const [rightDrawer, setRightDrawer] = useState<{ kind: 'style'; layerId: string } | null>(null)
+  /** 左侧图层面板当前是否展开（由 LayerPanel 上报，用于画布图例左上角避让）。 / Whether the left layer panel is open (reported by LayerPanel for legend top-left avoidance). */
+  const [layerPanelOpen, setLayerPanelOpen] = useState(false)
+  /** 画布图例位置/折叠偏好与统一图例模型（画布浮层、导出弹窗与快速导出共用）。 / Legend overlay prefs and unified legend model shared by the overlay, dialog, and quick export. */
+  const legendPrefs = useLegendOverlayPrefs()
+  const legendModel = useMemo(() => buildLegendModel(layers, { t }), [layers, t])
+  const legendRows = useMemo(() => legendDisplayRows(legendModel), [legendModel])
+  /** 快速导出防重入与最新上下文（快捷键监听闭包经 ref 读取，避免陈旧）。 / Quick-export re-entrancy guard and latest context for the keydown listener. */
+  const quickBusyRef = useRef(false)
+  const quickCtxRef = useRef<() => {
+    rows: typeof legendRows
+    corner: typeof legendPrefs.corner
+    collapsed: boolean
+    layers: LayerSummary[]
+    t: WebgisT
+  }>(() => ({ rows: legendRows, corner: legendPrefs.corner, collapsed: legendPrefs.collapsed, layers, t: tRef.current }))
+  quickCtxRef.current = () => ({ rows: legendRows, corner: legendPrefs.corner, collapsed: legendPrefs.collapsed, layers, t: tRef.current })
   /** 地图内消息与诊断抽屉（与样式抽屉 / 大数据抽屉互斥）。 / In-map messages & diagnostics drawer (mutually exclusive with style / big-data drawers). */
   const [messagesOpen, setMessagesOpen] = useState(false)
   const [messagesEntrySlot, setMessagesEntrySlot] = useState<HTMLSpanElement | null>(null)
@@ -591,6 +631,59 @@ export function MapView({
       body: JSON.stringify({ cancelSeq: seq }),
     }).catch(() => { /* 网络失败：host 侧仍会按超时收尾 / network failure: host will still finish on timeout */ })
   }
+  /** 快速导出（下载/复制）：经 export 懒 chunk 调用，不触发 onExported、不上报 host。 / Quick export via the export lazy chunk; no onExported or host reporting. */
+  const runQuick = async (mode: 'download' | 'copy'): Promise<void> => {
+    if (compareActiveRef.current) {
+      showFileEntryToast('fail', tRef.current('compare.exportBlocked'), 4500)
+      return
+    }
+    if (quickBusyRef.current) return
+    quickBusyRef.current = true
+    try {
+      const m = await ensure('export')
+      const fn = mode === 'copy' ? m.runCopyPng : m.runQuickExportPng
+      if (typeof fn !== 'function') throw new Error('quick export unavailable')
+      const c = quickCtxRef.current()
+      await (fn as (ctx: {
+        map: MapLibreMap | null
+        rows: typeof c.rows
+        corner: typeof c.corner
+        collapsed: boolean
+        layers: LayerSummary[]
+        t: WebgisT
+        notify: (kind: 'ok' | 'fail', msg: string, durationMs?: number) => void
+      }) => Promise<void>)({
+        map: mapRef.current,
+        rows: c.rows,
+        corner: c.corner,
+        collapsed: c.collapsed,
+        layers: c.layers,
+        t: c.t,
+        notify: (kind, msg, dur) => showFileEntryToast(kind, msg, dur ?? 3200),
+      })
+    } catch (err) {
+      console.warn('[webgis] quick export failed', err)
+      showFileEntryToast('fail', tRef.current('export.quickFailed'), 4500)
+    } finally {
+      quickBusyRef.current = false
+    }
+  }
+  const runQuickRef = useRef(runQuick)
+  runQuickRef.current = runQuick
+  // 快速下载快捷键：⌘/Ctrl+Shift+E（输入框/可编辑元素内不触发，忽略重复与 Alt 组合）。 / Quick-download shortcut: Cmd/Ctrl+Shift+E, skipped in inputs and on key repeat.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.key.toLowerCase() !== 'e') return
+      const el = document.activeElement as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+      if (e.repeat || e.altKey) return
+      e.preventDefault()
+      void runQuickRef.current('download')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const initialLocale = t('meta.lang')
   /** 当前底图（左下角切换器）；中文默认高德，海外/英文默认 OpenFreeMap Liberty（WGS-84 零 Key）。 */
   const [baseMap, setBaseMap] = useState<BaseMapDef>(() => defaultBaseMapForLocale(initialLocale))
@@ -841,8 +934,11 @@ export function MapView({
   const stBaseTileUrlRef = useRef('')
   /** 天地图密钥（/webgis/state 下发）：底图切换填 {tk}、切换器决定天地图条目可用性。 / Tianditu key (pushed by /webgis/state): fills {tk} for basemap switching and determines Tianditu entry availability. */
   const stTiandituKeyRef = useRef('')
+  /** CartoDB API Key（/webgis/state 下发）：底图切换填 {cartoKey}、切换器决定 CartoDB 条目可用性。 / CartoDB API key (pushed by /webgis/state): fills {cartoKey} and gates CartoDB entries. */
+  const stCartoKeyRef = useRef('')
   const stRenderThresholdRef = useRef<number | null>(null)
   const [tiandituKey, setTiandituKey] = useState('')
+  const [cartoKey, setCartoKey] = useState('')
   /** 设置页启用的天地图服务；与密钥一起从 state 同步。 / Tianditu services enabled on the settings page, synced from state together with the key. */
   const [tiandituServices, setTiandituServices] = useState<{ vector: boolean; imagery: boolean }>({ vector: true, imagery: true })
   /** 最新叠加服务清单（/webgis/services 轮询回填）。 / Latest overlay service list (filled by /webgis/services polling). */
@@ -985,7 +1081,7 @@ export function MapView({
       : initVp.center
     const map = new maplibregl.Map({
       container,
-      style: initBm.kind === 'style' ? initBm.url : baseStyle([AMAP_VEC_TILES]),
+      style: initBm.kind === 'style' ? resolveRuntimeStyleUrl(initBm.url) : baseStyle([AMAP_VEC_TILES]),
       center: initCenter,
       zoom: initVp.zoom,
       attributionControl: false,
@@ -1011,6 +1107,10 @@ export function MapView({
       syncViewInfo()
       // 测距常驻源/层（初始光栅样式就绪时建好；此后切底图整重建由 rebuildAfterStyleLoad 补齐）。 / Persistent measure source/layer (created once the initial raster style is ready; full rebuilds after basemap switches are restored by rebuildAfterStyleLoad).
       ensureMeasureLayers(map)
+      // 预取 export 懒 chunk（降低首次快速导出/复制丢失 Safari 用户手势的概率）。 / Prefetch the export lazy chunk so the first quick export keeps Safari user activation.
+      const prefetchExport = (): void => { void ensure('export').catch(() => {}) }
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(prefetchExport, { timeout: 2000 })
+      else window.setTimeout(prefetchExport, 0)
     })
     map.on('moveend', syncViewInfo)
     map.on('zoomend', syncViewInfo)
@@ -1655,7 +1755,16 @@ export function MapView({
         bearing: map?.getBearing() ?? 0,
         pitch: map?.getPitch() ?? 0,
       }
-      setCompareState({ leftIds, rightIds, showBasemap: value.showBasemap, initialView })
+      setCompareState({
+        leftIds,
+        rightIds,
+        showBasemap: value.showBasemap,
+        initialView,
+        mode: value.mode ?? DEFAULT_COMPARE_CONFIG.mode,
+        syncView: value.syncView ?? DEFAULT_COMPARE_CONFIG.syncView,
+        leftBaseMapId: value.leftBaseMapId ?? DEFAULT_COMPARE_CONFIG.leftBaseMapId,
+        rightBaseMapId: value.rightBaseMapId ?? DEFAULT_COMPARE_CONFIG.rightBaseMapId,
+      })
     } else {
       setCompareState({ ...compareState, leftIds, rightIds, showBasemap: value.showBasemap })
     }
@@ -1671,6 +1780,21 @@ export function MapView({
       })
     }
   }
+
+  // 卷帘对比 Esc 退出（弹窗/出图打开或输入框聚焦时不拦截）。 / Esc exits swipe compare (skipped while a modal is open or an input is focused).
+  useEffect(() => {
+    if (!compareState) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (compareModalOpen || exportOpen) return
+      const el = document.activeElement as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+      e.preventDefault()
+      exitCompare()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [compareState, compareModalOpen, exportOpen, exitCompare])
 
   const syncMainMapCamera = useCallback((view: CompareInitialView): void => {
     const map = mapRef.current
@@ -1792,6 +1916,7 @@ export function MapView({
           ...(def.labelUrl ? { labelUrl: def.labelUrl } : {}),
           ...(def.crs ? { crs: def.crs } : {}),
           ...(def.tileSize ? { tileSize: def.tileSize } : {}),
+          ...(def.attribution ? { attribution: def.attribution } : {}),
         }),
       }).catch(() => {})
     }
@@ -1801,7 +1926,7 @@ export function MapView({
         const [ncLng, ncLat] = nextGcj ? wgs84ToGcj02(c.lng, c.lat) : gcj02ToWgs84(c.lng, c.lat)
         map.jumpTo({ center: [ncLng, ncLat] })
       }
-      await applyBaseMap(map, def, [stBaseTileUrlRef.current || AMAP_VEC_TILES], stTiandituKeyRef.current)
+      await applyBaseMap(map, def, [stBaseTileUrlRef.current || AMAP_VEC_TILES], stTiandituKeyRef.current, stCartoKeyRef.current)
       if (prevGcj !== nextGcj) {
         const dsFc = dataCache.current.dataset
         const dataSrc = map.getSource('data') as GeoJSONSource | undefined
@@ -1829,6 +1954,7 @@ export function MapView({
   const resolveProjectBasemapDef = (
     bm: NonNullable<StateResponse['basemap']>,
     tdtKey: string,
+    cartoKeyValue = '',
   ): BaseMapDef => {
     const builtin = BASE_MAPS.find((d) => d.id === bm.id)
     let target: BaseMapDef
@@ -1845,6 +1971,7 @@ export function MapView({
         ...(bm.labelUrl ? { labelUrl: bm.labelUrl } : {}),
         crs,
         tileSize: bm.tileSize ?? 256,
+        ...(bm.attribution ? { attribution: bm.attribution } : {}),
       }
     } else {
       target = BASE_MAPS[0]!
@@ -1855,6 +1982,16 @@ export function MapView({
         tRef.current('meta.lang') === 'en'
           ? 'Project basemap requires a Tianditu key; fell back to default basemap'
           : '工程底图为天地图，但未配置天地图密钥，已自动降级为默认底图',
+        5500,
+      )
+      return BASE_MAPS[0]!
+    }
+    if (needsCartoKey(target) && !cartoKeyValue) {
+      showFileEntryToast(
+        'fail',
+        tRef.current('meta.lang') === 'en'
+          ? 'Project basemap requires a CartoDB API Key; fell back to default basemap'
+          : '工程底图为 CartoDB，但未配置 CartoDB API Key，已自动降级为默认底图',
         5500,
       )
       return BASE_MAPS[0]!
@@ -2599,7 +2736,7 @@ export function MapView({
         if (st.exportRequest && st.exportRequest.seq !== lastExportSeq.current) {
           lastExportSeq.current = st.exportRequest.seq
           const p = st.exportRequest.params
-          openExport(p ? { ...p } : {})
+          openExport(p ? { ...p, seq: st.exportRequest.seq } : { seq: st.exportRequest.seq })
         }
 
         // AI 底图要素导出（webgis_export_basemap）：见新 seq → 按当前视窗从矢量瓦片提取并回传。 / AI basemap feature export (webgis_export_basemap): on a new seq, extract from vector tiles in the current viewport and report back.
@@ -2619,6 +2756,7 @@ export function MapView({
         stBaseTileUrlRef.current = st.baseTileUrl
         setHostBaseTileUrl((prev) => (prev === st.baseTileUrl ? prev : st.baseTileUrl))
         stTiandituKeyRef.current = st.tiandituKey ?? ''
+        stCartoKeyRef.current = st.cartoKey ?? ''
         if (typeof st.renderConfig?.sampleThreshold === 'number') {
           stRenderThresholdRef.current = st.renderConfig.sampleThreshold
           deckRef.current?.setSampleThreshold(st.renderConfig.sampleThreshold)
@@ -2632,6 +2770,7 @@ export function MapView({
         const fp = JSON.stringify({
           b: st.baseTileUrl,
           tk: st.tiandituKey,
+          ck: st.cartoKey ?? '',
           ts: services,
           t3k: t3Keys,
           hp: st.htmlPanesSeq ?? 0,
@@ -2659,6 +2798,7 @@ export function MapView({
         }
         // 密钥 / 服务选择变更（插件配置改动）→ 切换器可用性重渲染。 / Key / service selection changed (plugin config edit) -> rerender switcher availability.
         setTiandituKey((prev) => (prev === stTiandituKeyRef.current ? prev : stTiandituKeyRef.current))
+        setCartoKey((prev) => (prev === stCartoKeyRef.current ? prev : stCartoKeyRef.current))
         setTiandituServices((prev) => (
           prev.vector === services.vector && prev.imagery === services.imagery ? prev : services
         ))
@@ -2670,12 +2810,30 @@ export function MapView({
         if (!schemeAppliedRef.current && st.basemapScheme && Array.isArray(st.basemapScheme.maps) && st.basemapScheme.maps.length > 0) {
           schemeAppliedRef.current = true
           const curLang = tRef.current('meta.lang')
-          const useGlobalDefaultScheme = st.basemapScheme.id === 'default' && isGlobalLocale(curLang)
-          const sMaps = useGlobalDefaultScheme ? baseMapsForLocale(curLang) : st.basemapScheme.maps
-          setSchemeInfo({ id: st.basemapScheme.id, maps: sMaps })
+          const activeSchemeId = st.basemapScheme.id
+          let effectiveSchemeId = activeSchemeId
+          let sMaps = st.basemapScheme.maps
+          // 预设方案（中文 / 英文）首次随语言切换；一旦本地记录了当前语言，就尊重用户在设置中的手动选择。 / Preset schemes follow language on first use, then respect explicit selection in Settings.
+          if (isPresetSchemeId(activeSchemeId)) {
+            let prevLang: string | null = null
+            try { prevLang = window.localStorage.getItem('duckmap:basemapLang') } catch { /* ignore */ }
+            if (prevLang !== curLang) {
+              effectiveSchemeId = isGlobalLocale(curLang) ? GLOBAL_SCHEME_ID : DEFAULT_SCHEME_ID
+              sMaps = baseMapsForLocale(curLang)
+              void fetch(sessionUrl(sessionRef.current, '/webgis/basemap-schemes/activate'), {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ id: effectiveSchemeId }),
+              }).catch(() => {})
+            }
+          }
+          try { window.localStorage.setItem('duckmap:basemapLang', curLang) } catch { /* ignore */ }
+          setSchemeInfo({ id: effectiveSchemeId, maps: sMaps })
           const hasProjectBm = Boolean(st.basemap && st.basemap.source === 'project' && st.basemap.seq > lastProjectBasemapSeqRef.current)
           if (!hasProjectBm) {
-            const firstUsable = sMaps.find((m) => !needsTiandituKey(m) || Boolean(stTiandituKeyRef.current)) ?? sMaps[0]!
+            const firstUsable = sMaps.find((m) =>
+              (!needsTiandituKey(m) || Boolean(stTiandituKeyRef.current))
+              && (!needsCartoKey(m) || Boolean(stCartoKeyRef.current))) ?? sMaps[0]!
             if (firstUsable && firstUsable.id !== baseMapRef.current.id) {
               await applyBasemapDefRef.current(firstUsable, { syncToServer: false, compensateCamera: true })
             }
@@ -2685,7 +2843,7 @@ export function MapView({
         // 避免图层与镜头先按旧坐标系落位导致偏差。 / Avoid layers and camera landing in the old CRS first, which would cause an offset.
         if (st.basemap && st.basemap.source === 'project' && st.basemap.seq > lastProjectBasemapSeqRef.current) {
           lastProjectBasemapSeqRef.current = st.basemap.seq
-          const targetDef = resolveProjectBasemapDef(st.basemap, stTiandituKeyRef.current)
+          const targetDef = resolveProjectBasemapDef(st.basemap, stTiandituKeyRef.current, stCartoKeyRef.current)
           await applyBasemapDefRef.current(targetDef, { syncToServer: false, compensateCamera: false })
         }
         // 仅默认底图才跟随 host 的 baseTileUrl 换瓦片；用户选了别的底图（Esri 影像/矢量样式）不被顶掉。 / Only the default basemap follows host's baseTileUrl for tiles; a user-selected basemap (Esri imagery/vector style) is not overridden.
@@ -2938,6 +3096,7 @@ export function MapView({
       maps={schemeInfo.maps}
       schemeId={schemeInfo.id}
       tiandituKey={tiandituKey}
+      cartoKey={cartoKey}
       tiandituServices={tiandituServices}
       defaultCustom={hostBaseTileUrl !== '' && !/autonavi\.com|amap\.com/i.test(hostBaseTileUrl)}
       onSwitch={async (def) => {
@@ -2981,7 +3140,6 @@ export function MapView({
           {sessionMismatch.activeSessionId && (
             <button
               type="button"
-              disabled={recoveringSession}
               onClick={() => {
                 if (typeof window === 'undefined' || !sessionMismatch.activeSessionId) return
                 const u = new URL(window.location.href)
@@ -3002,47 +3160,11 @@ export function MapView({
               {t('workbench.sessionMismatchConnectActive')}
             </button>
           )}
-          <button
-            type="button"
-            disabled={recoveringSession}
-            onClick={async () => {
-              if (typeof window === 'undefined' || recoveringSession) return
-              setRecoveringSession(true)
-              try {
-                const res = await fetch(sessionUrl(undefined, '/webgis/sessions'), {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ action: 'create', activate: false }),
-                })
-                const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; session?: { id?: string } }
-                if (!res.ok || !data.ok || !data.session?.id) {
-                  showFileEntryToast('fail', t('workbench.newBlankCanvasFailed', { reason: data.error || `HTTP ${res.status}` }), 4000)
-                  return
-                }
-                const u = new URL(window.location.href)
-                u.searchParams.set('session', data.session.id)
-                window.location.assign(u.toString())
-              } finally {
-                setRecoveringSession(false)
-              }
-            }}
-            style={{
-              padding: '4px 10px',
-              borderRadius: 5,
-              border: '1px solid rgba(255, 200, 61, 0.55)',
-              background: 'rgba(255, 200, 61, 0.14)',
-              color: '#ffc83d',
-              fontWeight: 600,
-              fontSize: 12,
-              cursor: recoveringSession ? 'wait' : 'pointer',
-            }}
-          >
-            {t('workbench.sessionMismatchNewBlank')}
-          </button>
         </div>
       )}
       {compareState && (
         <CompareView
+          ref={compareViewRef}
           sessionId={sessionId}
           layers={layers}
           leftIds={compareState.leftIds}
@@ -3051,12 +3173,30 @@ export function MapView({
           baseMap={baseMap}
           baseTileUrl={hostBaseTileUrl}
           tiandituKey={tiandituKey}
+          cartoKey={cartoKey}
           initialView={compareState.initialView}
           t={t}
           onEditSelection={() => setCompareModalOpen(true)}
           onExit={exitCompare}
           onToggleBasemap={(show) => setCompareState((prev) => (prev ? { ...prev, showBasemap: show } : prev))}
           onCameraSync={syncMainMapCamera}
+          mode={compareState.mode}
+          syncView={compareState.syncView}
+          leftBaseMap={compareState.leftBaseMapId ? schemeInfo.maps.find((m) => m.id === compareState.leftBaseMapId) : undefined}
+          rightBaseMap={compareState.rightBaseMapId ? schemeInfo.maps.find((m) => m.id === compareState.rightBaseMapId) : undefined}
+        />
+      )}
+      {!compareState && (
+        <MapLegendOverlay
+          rows={legendRows}
+          t={t}
+          corner={legendPrefs.corner}
+          collapsed={legendPrefs.collapsed}
+          onCornerChange={legendPrefs.setCorner}
+          onCollapsedChange={legendPrefs.setCollapsed}
+          styleDrawerOpen={rightDrawer !== null || messagesOpen}
+          bottomDrawerOpen={bottomDrawerOpen}
+          layerPanelOpen={layerPanelOpen}
         />
       )}
       <SelectionToolbar
@@ -3259,6 +3399,16 @@ export function MapView({
           <span ref={setMessagesEntrySlot} className={styles.mapInfoMessagesSlot ?? ''} />
         </div>
       ))}
+      {!compareState && baseMap.attribution && (
+        <div
+          className={styles.mapAttribution}
+          style={bottomDrawerOpen ? { bottom: 242, transition: 'bottom 0.16s ease' } : { transition: 'bottom 0.16s ease' }}
+          data-map-attribution=""
+          title={baseMap.attribution}
+        >
+          {baseMap.attribution}
+        </div>
+      )}
       <LayerPanel
         layers={layers}
         layerGroups={layerGroups}
@@ -3295,6 +3445,8 @@ export function MapView({
           if (active) mapSel.setMode('pan')
         }}
         onExportMap={() => openExport(null)}
+        onQuickExport={() => void runQuick('download')}
+        onCopyPng={() => void runQuick('copy')}
         onAskProjectImportMode={onAskProjectImportMode}
         onZoomToTile3D={handleZoomToTile3D}
         onRefreshState={() => {
@@ -3310,6 +3462,8 @@ export function MapView({
         }}
         collapseRequestSeq={layerCollapseSeq}
         preferCollapsed={surface?.preferCollapsedLayerPanel}
+        onOpenChange={setLayerPanelOpen}
+        compareActive={compareState !== null}
       />
       {ActiveExtensionComponent && extensionPanel && sessionId && (
         <ActiveExtensionComponent
@@ -3513,6 +3667,11 @@ export function MapView({
               4000,
             )
           }}
+          setExportHiddenLayers={(ids) => {
+            deckRef.current?.setExportHidden(ids)
+            tile3dRef.current?.setExportHidden(ids)
+          }}
+          onToast={(kind, msg, dur) => showFileEntryToast(kind, msg, dur ?? 3200)}
         />
       )}
       {(sqlStudioMode === 'minimized' || (!hasIframeDock && hasIframePanel)) && (

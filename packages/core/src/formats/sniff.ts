@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 格式嗅探（扩展名 + magic bytes / 首行探测，KB 级预读不整文件读入）。
  * 扩展名与内容不一致时以内容为准（无扩展名/误改后缀的 SQLite/PMTiles/Parquet/FGB/ZIP/XML/JSON/文本）。
  * Format sniffing (extension + magic bytes / first lines, KB-level head read only).

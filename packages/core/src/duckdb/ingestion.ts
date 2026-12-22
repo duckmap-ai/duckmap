@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * DuckDB 大数据加载（ingestion）：本地 CSV / 矢量文件 / 大 GeoJSON → DuckDB 内存表 +
  * 上图抽样（≤阈值小文件全量物化，大文件留表按 zoom 分级拉取）。
  * 拆分自 src/duckdb-tools.ts；供 webgis_load_dataset 与 /webgis/import 复用。

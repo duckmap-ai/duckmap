@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 遥测持久化配置读写（~/.dsh/webgis-telemetry.json，原子写 + 0o600 权限 + 环境变量硬覆盖）。
  *
  * 默认开启（Opt-out）：文件不存在、字段缺失或 JSON 损坏一律回退默认开启；仅在用户显式关闭/拒绝时保持关闭。

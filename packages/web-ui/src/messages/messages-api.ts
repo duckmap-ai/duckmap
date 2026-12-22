@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 消息与诊断日志的浏览器端 REST 客户端（轮询、清除、客户端异常上报）。
  * Browser-side REST client for the messages/diagnostics log.
  */
@@ -14,6 +22,7 @@ import {
   type SessionMessagesResponse,
   type SessionMessagesSummary,
   type SessionMessagesSummaryResponse,
+  type SessionMessagesView,
 } from '@duckmap/shared/messages'
 import { sessionUrl } from '../sessionUrl.js'
 
@@ -57,6 +66,27 @@ export async function clearSessionMessages(sessionId: string | undefined): Promi
     return res.ok
   } catch {
     return false
+  }
+}
+
+/** 确认一条或多条消息；返回确认后的最新视图（确认后不再计入状态栏待处理问题数）。 */
+export async function acknowledgeSessionMessages(
+  sessionId: string | undefined,
+  seqs: readonly number[],
+): Promise<SessionMessagesView | null> {
+  if (seqs.length === 0) return null
+  try {
+    const res = await fetch(sessionUrl(sessionId, '/webgis/messages/ack'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ seqs }),
+    })
+    if (!res.ok) return null
+    const body = (await res.json()) as ({ ok?: boolean } & SessionMessagesView)
+    if (!body || body.ok !== true || !Array.isArray(body.entries)) return null
+    return body
+  } catch {
+    return null
   }
 }
 

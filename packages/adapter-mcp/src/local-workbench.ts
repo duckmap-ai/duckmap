@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * MCP 进程内嵌本地 WebGIS Workbench 管理器。
  * 严守 MCP STDIO 协议铁律：所有日志全部输出到 stderr，绝不向 stdout 写入非 JSON-RPC 字节。
  */

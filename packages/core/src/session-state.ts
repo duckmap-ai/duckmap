@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 按 DSH 会话隔离的地图状态存储（MapSessionStateStore）。
  * DSH session-isolated map state store (MapSessionStateStore).
  *
@@ -162,6 +170,8 @@ export interface SessionBasemapSpec {
   labelUrl?: string
   crs?: BaseMapCrs
   tileSize?: number
+  /** 底图版权标记（MapView 右下角展示）。 / Basemap attribution (shown at bottom-right of MapView). */
+  attribution?: string
   /** 写入来源：'client' = 用户切换底图同步；'project' = 打开 .rgis 工程下发恢复指令。 / Origin of update: 'client' = synced from user UI switch; 'project' = restoration command from .rgis import. */
   source: 'client' | 'project'
 }

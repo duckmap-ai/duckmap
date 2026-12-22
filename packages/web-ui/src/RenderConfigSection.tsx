@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import {
@@ -178,12 +188,18 @@ export function RenderConfigSection({ t }: { t: WebgisT }): JSX.Element {
                       setNotice('')
                     }}
                     style={{
-                      padding: '3px 9px',
+                      padding: '3px 8px',
                       borderRadius: 6,
-                      border: active ? '1px solid #f97316' : '1px solid rgba(148,163,184,0.3)',
-                      background: active ? 'rgba(249,115,22,0.16)' : 'transparent',
-                      color: 'inherit',
-                      fontSize: 11.5,
+                      border: active
+                        ? '1px solid var(--dm-brand-cyan-border, rgba(46, 211, 198, 0.55))'
+                        : '1px solid var(--dm-border-strong, rgba(148,163,184,0.3))',
+                      background: active
+                        ? 'var(--dm-brand-cyan-soft, rgba(46, 211, 198, 0.18))'
+                        : 'var(--dm-btn-bg, transparent)',
+                      color: active
+                        ? 'var(--dm-brand-cyan-text, #2ed3c6)'
+                        : 'inherit',
+                      fontSize: 11,
                       fontWeight: active ? 600 : 400,
                       cursor: 'pointer',
                     }}

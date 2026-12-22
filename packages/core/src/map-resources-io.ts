@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 全局地图资源持久化 I/O（仅 host 侧）：
  * - `~/.dsh/webgis-map-services.json`（自定义在线地图服务，首次自动从 `~/.dsh/webgis-services.json` 幂等迁移并留 .bak 备份）
  * - `~/.dsh/webgis-basemap-schemes.json`（基础底图方案 + activeSchemeId）
@@ -12,7 +20,7 @@ import {
   type CustomMapService,
 } from '@duckmap/shared/map-services-catalog'
 import {
-  DEFAULT_SCHEME_ID,
+  isPresetSchemeId,
   emptyBasemapSchemesState,
   parseBasemapSchemes,
   type BasemapSchemesState,
@@ -75,7 +83,7 @@ export async function writeBasemapSchemes(
   schemesFile: string,
 ): Promise<void> {
   const userSchemes = state.schemes
-    .filter((s) => s.id !== DEFAULT_SCHEME_ID)
+    .filter((s) => !isPresetSchemeId(s.id))
     .map(({ readonly: _r, ...rest }) => rest)
   await writeFileAtomic(
     schemesFile,

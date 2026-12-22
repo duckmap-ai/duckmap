@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 可查询在线地图服务（WFS / OGC API Features / ArcGIS FeatureServer / WMS 点查）：
  * - 探测与添加（重新抓取元数据，不信任客户端字段）
  * - 视口 BBOX 抓取 → 临时 GeoJSON 落盘 → session TEMP TABLE 原子替换（事务内 RENAME）

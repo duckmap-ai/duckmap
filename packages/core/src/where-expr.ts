@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL WHERE 条件表达式解析、内存求值与 DuckDB SQL 安全编译模块（零外部依赖、零 eval）。
  *
  * 供「按属性选择」功能共用：

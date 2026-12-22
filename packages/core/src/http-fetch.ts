@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SSRF 防护的数据抓取层：供 `webgis_load_dataset` 与 SQL Console 在线服务（WFS / OGC API Features / ArcGIS / WMS）使用。
  * SSRF-protected data fetching layer used by `webgis_load_dataset` and SQL Console online services (WFS / OGC API Features / ArcGIS / WMS).
  *

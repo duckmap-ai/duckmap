@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * DuckMap 官方 MCP Server（基于 @modelcontextprotocol/sdk）。
  * 一套实现同时对接 Claude Code、Claude Desktop、Codex CLI、Cursor、Windsurf 与 Antigravity：
  * - Tools：暴露 66 个 `@duckmap/core` 空间/DuckDB/SQL/工程工具 + 5 个 MCP 原生编排工具（总计 71 个）；

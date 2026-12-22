@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 杂项路由：services 清单（GET/POST/remove/visibility）、白名单静态资源、SSE /events 推送订阅。
  * 拆分自 src/index.ts 的 HTTP 路由大 handler；行为零变化。
  * Miscellaneous routes: overlay services list (GET/POST/remove/visibility), allowlisted static assets, and SSE /events push subscription.

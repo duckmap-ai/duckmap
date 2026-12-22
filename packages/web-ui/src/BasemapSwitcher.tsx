@@ -1,7 +1,17 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import type { JSX } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BASE_MAPS, needsTiandituKey, type BaseMapDef } from '@duckmap/shared/basemaps'
+import { BASE_MAPS, needsCartoKey, needsTiandituKey, type BaseMapDef } from '@duckmap/shared/basemaps'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
 
@@ -27,6 +37,7 @@ export function BasemapSwitcher({
   schemeId = 'default',
   onSwitch,
   tiandituKey = '',
+  cartoKey = '',
   tiandituServices,
   defaultCustom = false,
   t,
@@ -40,6 +51,8 @@ export function BasemapSwitcher({
   defaultCustom?: boolean
   /** 天地图密钥（/webgis/state 下发）；空串 = 未配置。 / Tianditu key (delivered by /webgis/state); empty string = not configured. */
   tiandituKey?: string
+  /** CartoDB API Key（/webgis/state 下发）；空串 = 未配置。 / CartoDB API Key (delivered by /webgis/state); empty string = not configured. */
+  cartoKey?: string
   /** 设置页选择启用的天地图服务；默认都启用，兼容尚未下发该字段的旧 host。 / Tianditu services enabled in settings; both default to enabled for older hosts that do not send this field. */
   tiandituServices?: { vector: boolean; imagery: boolean }
   t: WebgisT
@@ -125,14 +138,16 @@ export function BasemapSwitcher({
   const isCustomScheme = schemeId !== 'default'
 
   const renderItem = (d: BaseMapDef, showTag = false): JSX.Element => {
-    const locked = needsTiandituKey(d) && !tiandituKey
+    const needTdt = needsTiandituKey(d) && !tiandituKey
+    const needCarto = needsCartoKey(d) && !cartoKey
+    const locked = needTdt || needCarto
     return (
       <button
         key={d.id}
         type="button"
         className={`${styles.baseSwitcherItem}${d.id === baseMap.id ? ` ${styles.baseSwitcherItemActive}` : ''}`}
         disabled={locked}
-        title={locked ? t('basemap.needTiandituKey') : undefined}
+        title={locked ? (needTdt ? t('basemap.needTiandituKey') : t('basemap.needCartoKey')) : undefined}
         onClick={() => {
           if (locked) return
           onSwitch(d)

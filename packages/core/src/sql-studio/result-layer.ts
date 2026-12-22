@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL 结果上图与目录项几何预览：
  * - GEOMETRY（已由 session-conn 转为 GeoJSON 文本）或经纬度列 → GeoJSON FeatureCollection
  * - 生成结果图层（makeResultLayer / appendLayer），返回 bbox 与几何来源

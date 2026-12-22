@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 主线程重计算调度器:把长同步 GIS 算法丢进独立 V8 isolate,使其**不冻结事件循环**、且能被硬终止。
  *
  * ## 为什么必须能 terminate

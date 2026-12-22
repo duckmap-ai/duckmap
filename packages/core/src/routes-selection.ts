@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 要素选择、底图状态同步与选中要素导出路由模块：
  * Feature selection, basemap state sync, and selected-feature export route handlers:
  * - POST /webgis/basemap                  → handleBasemapSync
@@ -404,6 +412,7 @@ export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname,
         labelUrl?: unknown
         crs?: unknown
         tileSize?: unknown
+        attribution?: unknown
       }
       const id = typeof data.id === 'string' ? data.id.trim() : ''
       if (!id) return void jsonError(res, 400, '缺少底图标识 id')
@@ -430,6 +439,7 @@ export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname,
         ...(cleanLabelUrl ? { labelUrl: cleanLabelUrl } : {}),
         ...(crs ? { crs } : {}),
         ...(tileSize !== undefined ? { tileSize } : {}),
+        ...(typeof data.attribution === 'string' && data.attribution.trim() ? { attribution: data.attribution.trim().slice(0, 500) } : {}),
         source: 'client',
       }
       state.basemap = next

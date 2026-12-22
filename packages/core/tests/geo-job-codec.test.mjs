@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 扁平编解码（src/geo-job-codec.ts）等价性测试。
  *
  * 这是本次 worker 改造里**最重要的一根杠杆**：编解码是纯函数、不需要 worker、毫秒级、可穷举。

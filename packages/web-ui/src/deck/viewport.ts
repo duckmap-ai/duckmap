@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 视口裁剪纯函数（客户端，deck controller 与 node 单测共用）：
  * bbox 面积比 / 覆盖判定 / 外扩 / 序列化。无任何运行时 import，可在 node 直接加载。
  *

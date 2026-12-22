@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 宿主无关 HTTP 路由契约（重构自 dsh-duckmap/src/route-shared.ts）。
  * 核心变化：彻底移除 Cordis `ctx: Context`，改由 `runtime: HostRuntime` 提供凭据/配置/工作区/视觉服务；
  * 保留纯 node:http 表驱动路由模型，使一套路由可直接挂载于 DSH webServer、MCP 本地服务或 Electron 主进程。

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GeoParquet 解析器（DuckDB 内建 read_parquet + parquet_kv_metadata + wkx WKB 采样，不依赖 spatial）。
  * 解析 `geo` 元数据（primary_column / encoding / geometry_types / crs / bbox / covering），
  * 普通 parquet（缺少 geo 元数据）按 geometry/geom/wkb_geometry BLOB 列嗅探并警告。

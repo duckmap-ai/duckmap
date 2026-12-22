@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 自动化测试共用夹具生成器（纯 JS，不落库、不联网）：
  * MVT / MBTiles / PMTiles v3 / GPKG / FGB / KMZ / GeoParquet 等最小夹具。
  * Shared fixture builders for tests (pure JS, no network): MVT / MBTiles / PMTiles v3 / GPKG / FGB / KMZ / GeoParquet.

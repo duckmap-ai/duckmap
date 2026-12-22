@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -130,6 +140,52 @@ describe('messages sanitize & store', () => {
     assert.equal(tooLargeHttp.category, 'info')
     assert.match(tooLargeHttp.title, /Load map from local/)
   })
+
+  it('acknowledges messages and excludes them from pending problems while keeping total count', () => {
+    let now = 2_000_000
+    const store = new SessionMessageStore({ now: () => now })
+    const error = store.record('ack-s', { category: 'error', title: '渲染失败', source: 'ui', sourceKind: 'client' })
+    now += 5000
+    const warning = store.record('ack-s', { category: 'warning', title: '抽样提示', source: 'ui', sourceKind: 'client' })
+    now += 5000
+    const info = store.record('ack-s', { category: 'info', title: '图层已加载', source: 'ui', sourceKind: 'client' })
+
+    let summary = store.summary('ack-s')
+    assert.equal(summary.total, 3)
+    assert.equal(summary.pendingProblems, 2)
+    assert.equal(summary.pendingProblemCategory, 'error')
+
+    let view = store.acknowledge('ack-s', [error.seq])
+    assert.equal(view.entries.find((e) => e.seq === error.seq).acknowledged, true)
+    summary = store.summary('ack-s')
+    assert.equal(summary.total, 3)
+    assert.equal(summary.pendingProblems, 1)
+    assert.equal(summary.pendingProblemCategory, 'warning')
+
+    // 确认 info 不改变待处理问题数；确认 warning 后归零。 / Confirming info does not change pending count; confirming warning clears it.
+    view = store.acknowledge('ack-s', [info.seq, warning.seq])
+    assert.equal(view.entries.filter((e) => e.acknowledged).length, 3)
+    summary = store.summary('ack-s')
+    assert.equal(summary.total, 3)
+    assert.equal(summary.pendingProblems, 0)
+    assert.equal(summary.pendingProblemCategory, undefined)
+    assert.equal(store.view('ack-s').entries.find((e) => e.seq === info.seq).acknowledged, true)
+
+    // 确认状态经快照 / sidecar 解析 / restore 保留。 / Acknowledgement survives snapshot, sidecar parsing, and restore.
+    const snapshot = store.snapshot('ack-s')
+    assert.ok(snapshot.entries.every((e) => e.acknowledged === true))
+    const parsed = parsePersistedMessages(JSON.stringify({
+      schema: SESSION_MESSAGE_SIDECAR_SCHEMA,
+      savedAt: new Date().toISOString(),
+      entries: snapshot.entries,
+    }))
+    assert.ok(parsed && parsed.entries.every((e) => e.acknowledged === true))
+    const restored = new SessionMessageStore({ now: () => now })
+    restored.restore('restored', { entries: parsed.entries })
+    assert.equal(restored.summary('restored').total, 3)
+    assert.equal(restored.summary('restored').pendingProblems, 0)
+    assert.ok(restored.view('restored').entries.every((e) => e.acknowledged === true))
+  })
 })
 
 describe('messages HTTP routes, persistence sidecar and capture', () => {
@@ -248,6 +304,21 @@ describe('messages HTTP routes, persistence sidecar and capture', () => {
       })
       const reported = await res.json()
       assert.equal(reported.ok, true)
+      // 确认客户端错误后从待处理问题中移除 / Acknowledge client error to clear it from pending problems
+      res = await fetch(`${srv.url}/webgis/messages?session=client-s&summary=1`)
+      const pendingBefore = (await res.json()).summary.pendingProblems
+      assert.equal(pendingBefore, 1)
+      res = await fetch(`${srv.url}/webgis/messages/ack?session=client-s`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ seq: reported.seq }),
+      })
+      const acked = await res.json()
+      assert.equal(acked.ok, true)
+      assert.equal(acked.pendingProblems, 0)
+      assert.equal(acked.entries.find((e) => e.seq === reported.seq).acknowledged, true)
+      res = await fetch(`${srv.url}/webgis/messages?session=client-s&summary=1`)
+      assert.equal((await res.json()).summary.pendingProblems, 0)
       res = await fetch(`${srv.url}/webgis/messages?session=client-s`)
       body = await res.json()
       assert.equal(body.entries.length, 1)

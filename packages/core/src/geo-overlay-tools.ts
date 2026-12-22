@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * dsh-duckmap GIS 工具层 · 叠加类域（仅面；每侧先 union 成一个要素）：clip / intersect /
  * difference / union。注册逻辑与工具行为与拆分前 geo-tools.ts 完全一致，
  * 仅把 sess/schema/文案等共享件来源从大闭包改为 runtime 参数 rt。

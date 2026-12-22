@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 自建固定行高虚拟滚动结果表格：排序 / 前端过滤 / 行点击上图 / CSV·GeoJSON 导出（支持 5 万行）。
  * Self-built fixed-row-height virtual table: sort, filter, row-click highlight, CSV/GeoJSON export.
  */

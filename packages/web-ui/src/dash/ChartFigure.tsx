@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 展示态纯 SVG 图表（bar / line / scatter / pie），与离线导出 chartSvgString 同样的几何逻辑与配色。
  * Presentational pure-SVG chart (bar / line / scatter / pie) matching the offline exporter geometry and palette.
  */

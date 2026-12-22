@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * deck 懒 chunk 入口（首个 deck 渲染图层出现才 load）：deck.gl 特效 + 大图层 arrow 渲染运行时。
  * 这里值 import DeckController → 把 deck.gl / deck-charts / geoarrow-charts / apache-arrow 全部
  * 打进 deck.js；MapView（gis chunk）只经 ensure('deck') 的 createDeckController 工厂拿控制器实例，

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 遥测本地 HTTP 路由（/webgis/telemetry-*，受 isTrustedLocalRequest 回环围栏保护）：
  * - GET  /webgis/telemetry-config         读开关与脱敏 UID 视图（白名单：插件关闭亦可用）
  * - POST /webgis/telemetry-config         切开关 / 确认首次提示（ack-notice） / 重置匿名 ID（白名单：插件关闭亦可用）

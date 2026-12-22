@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * DuckDB host 引擎（:memory: 懒建 + 连接/建表/查询/Arrow IPC/抽样）。
  * 拆分自 src/duckdb.ts；类型见 ./types.js、几何与行转换见 ./geometry.js。
  * DuckDB host engine (lazy `:memory:` initialization + connection/table creation/query/Arrow IPC/sampling).
@@ -67,6 +75,8 @@ export class DuckDbEngine {
   private readonly tempDirectory: string
   private spatialLoaded = false
   private spatialFailedAt = 0
+  private sqliteLoaded = false
+  private sqliteFailedAt = 0
   private h3Loaded = false
   private h3FailedAt = 0
   private httpfsLoaded = false
@@ -108,6 +118,11 @@ export class DuckDbEngine {
   /** spatial 扩展是否已加载（in-polygon 等几何函数可用）。 / Whether the `spatial` extension is loaded (enabling geometry functions such as point-in-polygon). */
   get hasSpatial(): boolean {
     return this.spatialLoaded
+  }
+
+  /** sqlite 扩展是否已加载（SQLite 只读附加可用）。 / Whether the `sqlite` extension is loaded (enables read-only SQLite attach). */
+  get hasSqlite(): boolean {
+    return this.sqliteLoaded
   }
 
   /** h3 扩展是否已加载（百万级 H3 六边形网格聚合可用）。 / Whether the `h3` extension is loaded. */
@@ -199,6 +214,33 @@ export class DuckDbEngine {
     } catch {
       this.spatialFailedAt = Date.now()
       ;(this as unknown as { spatialTried?: boolean }).spatialTried = true
+      return false
+    }
+  }
+
+
+  /**
+   * 惰性加载 `sqlite` 扩展（SQLite 数据库只读附加）：本地缓存优先，失败回退联网安装，5 分钟失败退避。
+   * Lazily load the `sqlite` extension (read-only SQLite attach): cached load first, install fallback, 5-minute retry window.
+   */
+  async ensureSqlite(): Promise<boolean> {
+    if (this.sqliteLoaded) return true
+    if (this.sqliteFailedAt && Date.now() - this.sqliteFailedAt < SPATIAL_RETRY_MS) return false
+    await this.init()
+    try {
+      await this.exec('LOAD sqlite')
+      this.sqliteLoaded = true
+      this.sqliteFailedAt = 0
+      return true
+    } catch { /* 本地缓存未命中，尝试联网安装 / not cached locally; try installing */ }
+    try {
+      await this.exec('INSTALL sqlite')
+      await this.exec('LOAD sqlite')
+      this.sqliteLoaded = true
+      this.sqliteFailedAt = 0
+      return true
+    } catch {
+      this.sqliteFailedAt = Date.now()
       return false
     }
   }

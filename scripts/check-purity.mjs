@@ -1,5 +1,13 @@
 #!/usr/bin/env node
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 仓库纯度门禁脚本：
  * 1. 依赖导入边界检查（shared / core / web-ui / adapter-mcp）
  * 2. 全仓文本扫描：禁止私有扩展仓名、商业扩展符号、商业授权/计费措辞、路线图占位与个人绝对路径

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 文档导出器（纯字符串，无 DOM/Node 依赖）：笔记本 4 种导出 + 看板离线 HTML + 图表 SVG 字符串。
  * 所有输出默认零脚本、含严格 CSP meta、文本逐节点转义、外链图片剥离。
  *

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 统一格式注册表与执行入口：
  * - inspectSource：扩展名 + magic 嗅探 → 格式专属轻量探测 → LayerCandidate 列表 → 阈值判定 → plan-store 计划；
  * - loadSelectedLayers：选层校验 → 逐层加载（ST_Read 主路径 / 纯 JS 回退 / GeoParquet / 瓦片令牌）→ 独立 try/catch；

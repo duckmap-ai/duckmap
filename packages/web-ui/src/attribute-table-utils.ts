@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 属性表纯函数工具：图层资格判断、多图层标签页解析与默认过滤状态。
  * 不依赖 React / DOM，便于 Node 单测与抽屉组件共用。
  *

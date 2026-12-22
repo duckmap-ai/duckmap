@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 分析动作（SQL Console / 空间大数据）共享契约：
  * 动作目录、生命周期状态、摘要结构清洗与持久化归一化（零 Node / 零 DOM / 零 React）。
  * Shared contracts for SQL Console & spatial big-data analysis actions pushed to the message center.

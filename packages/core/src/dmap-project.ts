@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * `.dmap` / `.dmapkg` 地图文件双向编解码器与便携打包器。
  * Bidirectional codec and portable bundler for `.dmap` (MapLibre Style JSON v8 + `metadata.duckmap`)
  * and `.dmapkg` (ZIP container with `<project>.dmap` + `data/*` + `<project>.dmap.logs/messages.json`).

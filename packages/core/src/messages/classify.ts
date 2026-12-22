@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 工具执行结果与 HTTP 失败响应的消息分类器（错误 / 警告 / 信息 / 网络故障 / 数据损失）。
  * Classifies tool outcomes and failed HTTP responses into message categories.
  */

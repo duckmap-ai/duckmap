@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 3D Tiles 图层服务：
  * - 支持 4 类数据源：公开 HTTP(S) `tileset.json`、本地工作区 `tileset.json` 目录、Cesium Ion Asset、Google Photorealistic 3D Tiles；
  * - 本地目录经 128-bit 随机令牌签发只读静态路由 `/webgis/tiles3d/<token>/*`（realpath 防逃逸，支持 .b3dm/.pnts/.i3dm/.cmpt/.subtree/.glb/.gltf/.ktx2）；

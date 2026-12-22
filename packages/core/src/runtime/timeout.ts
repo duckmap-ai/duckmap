@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 宿主无关的截止时间与取消信号合并原语（替代 `@deepseek-ai/dsh-timeout` 的 `deadline` / `timeoutOf`）。
  * 将上游 AbortSignal 与本地超时融合成单一 AbortSignal，并用结构化 TimeoutReason 区分“本地超时”与“上游取消”。
  */

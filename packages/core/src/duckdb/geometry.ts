@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * DuckDB 几何与行转换（纯函数）：坐标/几何列探测、几何表达式与 CRS 归一、Arrow 视口 WHERE、
  * 行 → GeoJSON 转换、值归一化、错误友好化，以及 SQL 标识符引用与保留行号列常量。
  * 拆分自 src/duckdb.ts；无引擎实例依赖，可被 tools 层与单测直接引用。

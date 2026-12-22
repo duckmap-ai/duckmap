@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 看板卡片新增/编辑对话框：类型/标题/宽度/高度、SQL 测试运行、KPI/图表/表格/Markdown 专属字段与实时预览。
  * Dashboard card add/edit dialog with test-run, field pickers and live Markdown preview.
  */

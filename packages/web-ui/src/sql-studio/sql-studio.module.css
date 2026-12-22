@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 /* ============ DuckMap SQL Console 双套主题色板（默认深色 / html[data-duckmap-theme="light"] 浅色，与 webgis.module.css 对齐） ============ */
 
 :global(:root) {
@@ -4723,3 +4733,321 @@
 .editorWrap :global(.cm-editor) {
   background: var(--st-pre-bg);
 }
+
+/* ---- 附加数据库 / 保存为数据库弹窗与目录项 / Attach & save database dialogs and catalog entries ---- */
+.dbDialogCard {
+  width: min(580px, calc(100vw - 32px));
+  max-width: 580px;
+}
+
+.dbDialogDesc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--st-text-secondary);
+}
+
+.dbDialogPathRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dbDialogInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--st-border-strong);
+  border-radius: 6px;
+  background: var(--st-surface);
+  color: var(--st-text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.dbDialogInput:focus {
+  border-color: var(--st-accent);
+  box-shadow: var(--st-focus-ring);
+}
+
+.dbDialogBrowseBtn,
+.dbDialogSecondaryBtn,
+.dbDialogMiniBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--st-border);
+  border-radius: 6px;
+  background: var(--st-bg);
+  color: var(--st-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.dbDialogBrowseBtn:hover:not(:disabled),
+.dbDialogSecondaryBtn:hover:not(:disabled),
+.dbDialogMiniBtn:hover:not(:disabled) {
+  background: var(--st-surface-hover);
+  border-color: var(--st-border-strong);
+}
+
+.dbDialogBrowseBtn:disabled,
+.dbDialogSecondaryBtn:disabled,
+.dbDialogMiniBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dbDialogMiniBtn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.dbDialogHint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--st-text-muted);
+}
+
+.dbDialogCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--st-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.dbDialogCheck input {
+  accent-color: var(--st-accent);
+}
+
+.dbDialogCheck input:disabled {
+  cursor: not-allowed;
+}
+
+.dbDialogBrowser {
+  border: 1px solid var(--st-border);
+  border-radius: 6px;
+  background: var(--st-surface-subtle);
+  overflow: hidden;
+}
+
+.dbDialogBrowserHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--st-border-subtle);
+  background: var(--st-surface);
+  font-size: 11.5px;
+  color: var(--st-text-secondary);
+}
+
+.dbDialogDir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.dbDialogFileList {
+  max-height: 200px;
+  overflow: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dbDialogFileRow {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--st-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dbDialogFileRow:hover {
+  background: var(--st-surface-hover);
+}
+
+.dbDialogFileIcon {
+  flex: none;
+  width: 16px;
+  text-align: center;
+}
+
+.dbDialogFileName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbDialogFileMeta {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--st-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dbDialogEmpty {
+  padding: 10px 8px;
+  font-size: 11.5px;
+  color: var(--st-text-muted);
+  text-align: center;
+}
+
+.dbDialogFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--st-border-subtle);
+  background: var(--st-surface-subtle);
+  flex: none;
+}
+
+.dbDialogPrimaryBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--st-accent);
+  border-radius: 6px;
+  background: var(--st-accent);
+  color: var(--st-text-on-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.dbDialogPrimaryBtn:hover:not(:disabled) {
+  background: var(--st-accent-hover);
+  border-color: var(--st-accent-hover);
+}
+
+.dbDialogPrimaryBtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 已附加数据库目录项 / Attached database catalog entries */
+.catalogDbItem {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--st-border-subtle);
+  border-radius: 5px;
+  background: var(--st-surface-subtle);
+}
+
+.catalogDbHead {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.catalogDbToggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--st-text-muted);
+  font-size: 10px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.catalogDbAlias {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.catalogDbPath {
+  font-size: 10.5px;
+  color: var(--st-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalogDbTables {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--st-border-subtle);
+}
+
+.catalogDbTableRow {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 4px 3px 14px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--st-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.catalogDbTableRow:hover {
+  background: var(--st-surface-hover);
+  color: var(--st-text);
+}
+
+.catalogDbTableName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+

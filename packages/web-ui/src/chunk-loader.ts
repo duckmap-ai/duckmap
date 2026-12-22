@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 可插拔懒 chunk 加载器：同时兼容 DSH 8-chunk (`window.__ModuleLoader__`) 与 Vite 原生 ESM 动态 `import()`。
  *
  * - DSH 适配层在 shell `apply()` 时调用 `registerChunkLoader(dshLoader)` 接管加载；

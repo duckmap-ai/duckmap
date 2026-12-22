@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * host 侧数据集加载：Excel(.xlsx) / shapefile(zip/.shp) / CSV / GeoJSON 文本 → GeoJSON FeatureCollection。
  * 拆分自 src/index.ts：纯模块级 helper，供 apply()（默认数据集/load_dataset 工具）、/webgis/import、/webgis/load-local 与单测复用。
  */

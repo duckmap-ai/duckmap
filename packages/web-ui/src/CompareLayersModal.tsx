@@ -1,14 +1,29 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import type { LayerSummary } from './gis-types.js'
 import type { WebgisT } from './webgis-i18n.js'
-import { isCompareEligibleLayer } from './compare-logic.js'
+import { isCompareEligibleLayer, type CompareMode } from './compare-logic.js'
 import styles from './webgis.module.css'
 
 export interface CompareSelectionValue {
   leftIds: string[]
   rightIds: string[]
   showBasemap: boolean
+  /** P1 预留：并排/卷帘模式；P0 弹窗不传，默认 swipe。 / P1: layout mode; omitted in P0, defaults to swipe. */
+  mode?: CompareMode
+  syncView?: boolean
+  leftBaseMapId?: string | null
+  rightBaseMapId?: string | null
 }
 
 export interface CompareLayersModalProps {
@@ -49,7 +64,7 @@ export function CompareLayersModal({
     wasOpenRef.current = true
     setError('')
     setShowBasemap(initialShowBasemap)
-    const eligible = layers.filter(isCompareEligibleLayer)
+    const eligible = layers.filter((l) => isCompareEligibleLayer(l))
     const valid = new Set(eligible.map((l) => l.id))
     const initLeft = (initialLeftIds ?? []).filter((id) => valid.has(id))
     const initRight = (initialRightIds ?? []).filter((id) => valid.has(id))
@@ -103,7 +118,7 @@ export function CompareLayersModal({
     })
   }
 
-  const eligibleCount = layers.filter(isCompareEligibleLayer).length
+  const eligibleCount = layers.filter((l) => isCompareEligibleLayer(l)).length
 
   return (
     <div

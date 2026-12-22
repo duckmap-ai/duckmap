@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 地图全屏与主界面左侧任务栏（跨代码包共享，挂在 globalThis 单例上：地图层与图层面板各在自己的代码包里）。
  *
  * 左侧任务栏由 DSH 主程序管理，本插件只读取它的页面结构：

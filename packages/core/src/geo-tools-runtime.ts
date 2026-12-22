@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * dsh-duckmap GIS 工具层运行时：把七个域工具文件（geo-*-tools.ts）注册时「跨域共享但无 ctx
  * 依赖」的部分收敛成 createGeoToolRuntime(stateFor, hooks?)——会话注册表操作闭包 sess、
  * 结果图层产出 pushResult、展示方式/样式切换（applyMode/applyStyle）、共享文案与 schema。

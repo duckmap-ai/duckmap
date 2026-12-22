@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GPX 解析器（fast-xml-parser，纯 JS 回退路径）：wpt → waypoints 点层、trk/trkseg → tracks 线层、
  * rte/rtept → routes 线层。层名与 GDAL GPX 驱动的主层一致（waypoints/routes/tracks）。
  */

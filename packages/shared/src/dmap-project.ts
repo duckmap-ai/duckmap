@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * `.dmap` / `.dmapkg` 空间地图文件协议（MapLibre Style Specification v8 + `metadata.duckmap` 扩展层）。
  * Pure zero-Node/zero-DOM types and constants for `.dmap` (MapLibre Style JSON v8) and `.dmapkg` (ZIP package).
  *

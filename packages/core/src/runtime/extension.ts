@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 通用插件扩展槽契约（DuckMapExtension & ExtensionRegistry）。
  * 物理隔离规则：@duckmap/core 只声明中性接口，绝不反向依赖任何外部扩展包；
  * 外部插件通过 ExtensionRegistry 单向注入 HTTP 路由、跨宿主工具、UI 槽位声明与可选能力钩子。

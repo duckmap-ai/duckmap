@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * dash 懒 chunk 入口（停靠面板渲染看板 / 看板卡片网格 / 离线 HTML 导出）。
  * 只依赖 react / react/jsx-runtime 与纯 studio-docs 模块，不携带编辑器运行时。
  * Lazy `dash` chunk entry (dock dashboard pane / dashboard cards / offline HTML export).

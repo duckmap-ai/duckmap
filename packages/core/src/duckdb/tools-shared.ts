@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * DuckDB 工具层公共件（从 duckdb-tools.ts 拆出）：渲染片段、幂等重试、加载错误文案、
  * 图层几何源摘要、围栏 WKT 解析、点化源判定。与工具注册无关，可被各 tools/*.ts 复用。
  * DuckDB tool-layer shared utilities (split from `duckdb-tools.ts`): content helpers, idempotent query retry,

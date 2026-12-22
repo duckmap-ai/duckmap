@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GIS 客户端共享类型（纯类型模块：无任何运行时 import，编译期整体擦除）。
  *
  * MapView 里需要跨模块标注的类型集中放这里（DisplayMode / LayerSummary / FeaturePayload）。
@@ -88,7 +96,9 @@ export interface Tile3DSpec {
  */
 export interface ThematicSpec {
   field: string
-  method: 'jenks' | 'quantile' | 'equal' | 'category' | 'manual'
+  method: 'jenks' | 'quantile' | 'equal' | 'category' | 'manual' | 'continuous'
+  /** 显式连续色带标记（可选；与 method='continuous' 任一命中即按连续色带处理）。 / Explicit continuous-ramp flag (optional; either this or method='continuous' enables continuous rendering). */
+  continuous?: boolean
   /** 长度 = breaks.length + 1（数值）或 = categories.length（分类）。 / Length = breaks.length + 1 (numeric) or = categories.length (categorical). */
   colors: string[]
   /** 数值型：升序内部分界点。 / Numeric: ascending internal breakpoints. */
@@ -170,7 +180,7 @@ export interface LayerSummary {
   groupId?: string
   /** 是否可选（参与点击查询/框选）；缺省 true。 / Whether selectable (participates in click queries/box selection); defaults to true. */
   selectable?: boolean
-  /** 是否在出图图例中显示；缺省 true。 / Whether to show in the map-export legend; defaults to true. */
+  /** 是否显示图例（画布浮层与导出图例共用）；缺省 true。 / Whether to show in the legend (shared by the on-canvas overlay and export legends); defaults to true. */
   showLegend?: boolean
   /** 可见范围（maplibre minzoom/maxzoom）；缺省无限制。 / Visible zoom range (maplibre minzoom/maxzoom); unlimited by default. */
   zoomRange?: { min?: number; max?: number }

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console 工作文件 Schema（`.nb` 笔记本 / `.dash` 看板 / `.sql` 文本）：纯 TypeScript，无 Node/DOM/React 依赖。
  * 服务端写校验与客户端读写共享同一份实现，避免两处漂移。
  *

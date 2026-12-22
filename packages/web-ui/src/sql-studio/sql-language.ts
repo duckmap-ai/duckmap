@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * CodeMirror 6 SQL 语言配置：语法高亮、括号匹配、多行/撤销、自动补全（Catalog 表/列 + DuckDB ST_*）。
  * 仅在 SQL Console 懒 chunk 内引用，绝不被 shell 静态导入。
  *

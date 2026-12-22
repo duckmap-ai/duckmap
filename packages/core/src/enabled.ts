@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * WebGIS 插件启停开关（运行态 + 持久化）。
  * WebGIS plugin enable/disable switch (runtime state + persistence).
  *
@@ -66,6 +74,7 @@ export const ENABLED_ALLOWLIST: ReadonlySet<string> = new Set([
   '/webgis/vision-config',
   '/webgis/amap-config',
   '/webgis/tianditu-config',
+  '/webgis/carto-config',
   '/webgis/tile3d-config',
   '/webgis/postgis-config',
   '/webgis/postgis-action',
@@ -73,6 +82,7 @@ export const ENABLED_ALLOWLIST: ReadonlySet<string> = new Set([
   '/webgis/render-config',
   '/webgis/status',
   '/webgis/messages',
+  '/webgis/messages/ack',
   '/webgis/messages/clear',
   '/webgis/messages/client',
   '/webgis/telemetry-config',
@@ -88,6 +98,7 @@ export const ENABLED_ALLOWLIST: ReadonlySet<string> = new Set([
   '/webgis/basemap-schemes',
   '/webgis/basemap-schemes/activate',
   '/webgis/basemap-schemes/remove',
+  '/webgis/esri-vector-style',
   '/webgis/datasources',
   '/webgis/datasources/test',
   '/webgis/datasources/remove',

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console 常量与限制（host 侧；与客户端约定共享的部分以纯数字/字符串导出）。
  * SQL Console limits & constants (host side; shared contract values exported as plain numbers/strings).
  */
@@ -19,6 +27,10 @@ export const STUDIO_MAX_SQL_BYTES = 200_000
 export const STUDIO_MAX_SYNC_LAYER_FEATURES = 100_000
 /** 外部文件挂载数量上限。 / Max external mounts per session. */
 export const STUDIO_MAX_MOUNTS = 30
+
+/** 附加只读数据库数量上限 / 每个数据库展示表数量上限。 / Max attached read-only databases and listed tables per database. */
+export const STUDIO_MAX_ATTACHED_DATABASES = 10
+export const STUDIO_MAX_ATTACHED_TABLES = 200
 /** Excel 文件大小 / 行数上限。 / Excel file size & row caps. */
 export const STUDIO_MAX_XLSX_BYTES = 64 * 1024 * 1024
 export const STUDIO_MAX_XLSX_ROWS = 500_000

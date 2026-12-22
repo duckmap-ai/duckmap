@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console HTTP 客户端：统一附加 session 参数、解析错误码与消息。
  * SQL Console HTTP client: attaches session parameter and normalizes error codes/messages.
  */
@@ -146,6 +154,14 @@ export const studioApi = {
     request<{ ok: boolean }>(sessionId, '/mounts/remove', { method: 'POST', body: { mountId } }),
   mountsRefresh: (sessionId: string | undefined, mountId: string, context?: StudioRequestContext) =>
     request<{ ok: boolean; mount: CatalogExternalItem }>(sessionId, '/mounts/refresh', { method: 'POST', body: withContext({ mountId }, context) }),
+  databasesAttach: (sessionId: string | undefined, body: { path: string; cwdHint?: string }, context?: StudioRequestContext) =>
+    request<import('./types.js').AttachDatabaseResponse>(sessionId, '/databases/attach', { method: 'POST', body: withContext(body, context) }),
+  databasesDetach: (sessionId: string | undefined, alias: string, context?: StudioRequestContext) =>
+    request<{ ok: boolean; databases: import('./types.js').CatalogAttachedDatabase[] }>(sessionId, '/databases/detach', { method: 'POST', body: withContext({ alias }, context) }),
+  databasesRefresh: (sessionId: string | undefined, alias: string, context?: StudioRequestContext) =>
+    request<import('./types.js').AttachDatabaseResponse>(sessionId, '/databases/refresh', { method: 'POST', body: withContext({ alias }, context) }),
+  saveDatabase: (sessionId: string | undefined, body: { path: string; overwrite?: boolean; cwdHint?: string }, context?: StudioRequestContext) =>
+    request<import('./types.js').SaveDatabaseResponse>(sessionId, '/databases/save', { method: 'POST', body: withContext(body, context) }),
   servicesProbe: (sessionId: string | undefined, body: { url: string; kind?: string; version?: string }, context?: StudioRequestContext) =>
     request<ProbeResponse>(sessionId, '/services/probe', { method: 'POST', body: withContext(body, context) }),
   servicesAdd: (

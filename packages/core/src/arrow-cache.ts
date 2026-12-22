@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * Arrow 分档 IPC 缓存 + 图层外部资源释放。
  * 拆分自 src/index.ts：
  *  - 键层级：sessionId -> layerId -> tier（0=全量）。不用分隔符拼接（session/layer id 可能含任意字符）。

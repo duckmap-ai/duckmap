@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * gis 懒 chunk 入口（进 GIS 模式才 load）：地图核心 = maplibre + MapView 及地图 UI 全家。
  * 首次执行时注入 maplibre 样式表（此前在 shell index.tsx 无条件注入，现在挪到这——
  * 不进 GIS 就不拉 maplibre css）。host 白名单路由提供 /webgis/maplibre-gl.css。

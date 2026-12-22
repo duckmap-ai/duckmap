@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * MBTiles 只读归档：Node 内置 node:sqlite（零 native 依赖）只读点查、TMS Y 轴翻转、
  * 元数据解析、format 归一与嗅探、缺失 vector_layers 自动采样发现、gzip 解压防炸弹上限。
  * MBTiles read-only archive: Node built-in node:sqlite point lookups (zero native deps), TMS Y-flip,

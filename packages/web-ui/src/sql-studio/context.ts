@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console 请求上下文与来源字符串辅助：统一注入前端动作来源（view / docPath / cellId / cardId）。
  * Shared helpers for Studio request context and privacy-safe origin strings.
  */

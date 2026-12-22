@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 地图内消息与诊断抽屉：铃铛入口（带数量/错误徽标）、筛选计数、可展开消息卡片、
  * 复制诊断信息、清除、报告问题弹窗（可编辑诊断信息 + GitHub Issue 预填，目标 peterMaa/duckmap）。
  * In-map messages & diagnostics drawer with bell entry, filter counts, expandable cards,
@@ -40,7 +48,6 @@ import {
   formatMessageDuration,
   formatMessageDateTime,
   formatRepeatCount,
-  pickPrimaryMessageSummary,
   sourceFilterLabelKey,
   type MessageFilter,
   type MessageSourceFilter,
@@ -127,6 +134,7 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <path d="M14 3h7v7M10 14 21 3M21 14v7H3V3h7" />
     </>
   ),
+  check: <path d="M20 6 9 17l-5-5" />,
   close: <path d="M18 6 6 18M6 6l12 12" />,
   clock: (
     <>
@@ -200,15 +208,19 @@ function EntryCard({
   entry,
   expanded,
   copied,
+  acknowledging,
   onToggle,
   onCopy,
+  onAcknowledge,
   t,
 }: {
   entry: SessionMessageEntry
   expanded: boolean
   copied: 'ok' | 'fail' | null
+  acknowledging: boolean
   onToggle: () => void
   onCopy: (includeSql?: boolean) => void
+  onAcknowledge: () => void
   t: WebgisT
 }): ReactNode {
   const analysis = entry.analysis
@@ -279,6 +291,7 @@ function EntryCard({
                 )}
                 <span title={formatMessageDateTime(entry.ts)}>{formatMessageClock(entry.ts)}</span>
                 {duration && <span>{duration}</span>}
+                {entry.acknowledged && <span className={css.ackBadge}>{t('messages.acknowledged')}</span>}
               </span>
             </>
           ) : (
@@ -292,6 +305,7 @@ function EntryCard({
                 <span className={`${css.badge} ${css.badgeMono ?? ''}`} title={entry.source}>{entry.source}</span>
                 <span title={formatMessageDateTime(entry.ts)}>{formatMessageClock(entry.ts)}</span>
                 {duration && <span>{duration}</span>}
+                {entry.acknowledged && <span className={css.ackBadge}>{t('messages.acknowledged')}</span>}
               </span>
             </>
           )}
@@ -350,6 +364,17 @@ function EntryCard({
                 </details>
               )}
               <div className={css.detailActions}>
+                <button
+                  type="button"
+                  className={`${css.ackBtn}${entry.acknowledged ? ` ${css.ackBtnDone ?? ''}` : ''}`}
+                  onClick={onAcknowledge}
+                  disabled={entry.acknowledged || acknowledging}
+                  title={entry.acknowledged ? t('messages.acknowledgedTip') : t('messages.acknowledgeTip')}
+                  data-messages-ack-entry=""
+                >
+                  <Icon name="check" size={11} />
+                  <span>{entry.acknowledged ? t('messages.acknowledged') : acknowledging ? t('messages.acknowledging') : t('messages.acknowledge')}</span>
+                </button>
                 <button type="button" className={css.copyBtn} onClick={() => onCopy(false)} data-messages-copy-entry="">
                   <Icon name="copy" size={11} />
                   <span>
@@ -382,6 +407,17 @@ function EntryCard({
                 )}
               </div>
               <div className={css.detailActions}>
+                <button
+                  type="button"
+                  className={`${css.ackBtn}${entry.acknowledged ? ` ${css.ackBtnDone ?? ''}` : ''}`}
+                  onClick={onAcknowledge}
+                  disabled={entry.acknowledged || acknowledging}
+                  title={entry.acknowledged ? t('messages.acknowledgedTip') : t('messages.acknowledgeTip')}
+                  data-messages-ack-entry=""
+                >
+                  <Icon name="check" size={11} />
+                  <span>{entry.acknowledged ? t('messages.acknowledged') : acknowledging ? t('messages.acknowledging') : t('messages.acknowledge')}</span>
+                </button>
                 <button type="button" className={css.copyBtn} onClick={() => onCopy(false)}>
                   <Icon name="copy" size={11} />
                   <span>
@@ -567,7 +603,22 @@ function ReportIssueModal({
 export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, entrySlot, t }: MessagesLayerProps): ReactNode {
   useClientErrorCapture(sessionId)
   const state = useSessionMessages(sessionId, open)
-  const { view, counts, analysis, total, cap, dropped, persisted, loading, error, refresh, clear } = state
+  const {
+    view,
+    counts,
+    analysis,
+    total,
+    cap,
+    dropped,
+    pendingProblems,
+    pendingProblemCategory,
+    persisted,
+    loading,
+    error,
+    refresh,
+    clear,
+    acknowledge,
+  } = state
 
   const [filter, setFilter] = useState<MessageFilter>('all')
   const [sourceFilter, setSourceFilter] = useState<MessageSourceFilter>('all')
@@ -575,6 +626,7 @@ export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, ent
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
   const [diagCopy, setDiagCopy] = useState<'ok' | 'fail' | null>(null)
   const [copiedEntry, setCopiedEntry] = useState<{ seq: number; ok: boolean } | null>(null)
+  const [acknowledgingSeq, setAcknowledgingSeq] = useState<number | null>(null)
   const [clearing, setClearing] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
   const diagTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -587,6 +639,7 @@ export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, ent
     setIncludeSqlDiag(false)
     setDiagCopy(null)
     setCopiedEntry(null)
+    setAcknowledgingSeq(null)
   }, [sessionId])
 
   useEffect(() => {
@@ -635,6 +688,16 @@ export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, ent
     entryTimer.current = setTimeout(() => setCopiedEntry(null), 1800)
   }
 
+  const handleAcknowledge = async (entry: SessionMessageEntry): Promise<void> => {
+    if (entry.acknowledged || acknowledgingSeq !== null) return
+    setAcknowledgingSeq(entry.seq)
+    try {
+      await acknowledge(entry.seq)
+    } finally {
+      setAcknowledgingSeq(null)
+    }
+  }
+
   const handleCopyDiagnostics = async (): Promise<void> => {
     if (!view) return
     const ok = await copyTextToClipboard(buildDiagnosticsText({ view, meta: view.meta, t, includeSql: includeSqlDiag }))
@@ -651,13 +714,14 @@ export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, ent
     setClearing(false)
   }
 
-  const primary = pickPrimaryMessageSummary(counts)
-  const primaryBadge = primary ? (primary.count > 99 ? '99+' : String(primary.count)) : ''
+  const pendingCategory: MessageCategory | null = pendingProblems > 0
+    ? (pendingProblemCategory ?? 'warning')
+    : null
   const entryClass = [
     css.entryButton ?? '',
     open ? css.entryOpen ?? '' : '',
-    primary ? entryCategoryClass(primary.category) : '',
-    primary ? css.entryHasMessages ?? '' : '',
+    pendingCategory ? entryCategoryClass(pendingCategory) : '',
+    total > 0 ? css.entryHasMessages ?? '' : '',
   ].filter(Boolean).join(' ')
 
   const entryButton = (
@@ -665,21 +729,22 @@ export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, ent
       type="button"
       className={entryClass}
       onClick={handleBell}
-      title={primary ? `${t(categoryLabelKey(primary.category))} ${primaryBadge} · ${t('messages.openTip')}` : t('messages.openTip')}
+      title={total > 0
+        ? `${t('messages.entryCountsTip', { problems: pendingProblems, total })} · ${t('messages.openTip')}`
+        : t('messages.openTip')}
       aria-label={t('messages.bellTitle', { n: total })}
       aria-expanded={open}
       aria-controls="duckmap-messages-drawer"
       onDoubleClick={(e) => e.stopPropagation()}
       data-duckmap-messages-bell=""
-      data-messages-entry-category={primary?.category}
-      data-messages-entry-count={primary?.count}
+      data-messages-entry-category={pendingCategory ?? undefined}
+      data-messages-pending={pendingProblems}
+      data-messages-total={total}
     >
       <span className={css.entryIcon}><Icon name="bell" size={13} /></span>
-      {primary && (
+      {total > 0 && (
         <span className={css.entrySummary}>
-          <span className={`${css.entryDot} ${dotCategoryClass(primary.category)}`} />
-          <span className={css.entryType}>{t(categoryLabelKey(primary.category))}</span>
-          <span className={css.entryCount}>{primaryBadge}</span>
+          <span className={css.entryCount}>({pendingProblems}/{total})</span>
         </span>
       )}
       {analysis.running > 0 && (
@@ -827,8 +892,10 @@ export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, ent
                 entry={entry}
                 expanded={expanded.has(entry.seq)}
                 copied={copiedEntry && copiedEntry.seq === entry.seq ? (copiedEntry.ok ? 'ok' : 'fail') : null}
+                acknowledging={acknowledgingSeq === entry.seq}
                 onToggle={() => toggleEntry(entry.seq)}
                 onCopy={(includeSql) => { void handleCopyEntry(entry, includeSql) }}
+                onAcknowledge={() => { void handleAcknowledge(entry) }}
                 t={t}
               />
             ))}

@@ -1,137 +1,33 @@
 /**
- * 地图出图「版式/图例」纯逻辑：无 DOM，可 node 单测。
- * 实际 canvas 绘制在 ExportMapDialog / MapView 里按这里算出的几何/色块/刻度进行。
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
+ * 地图出图「版式/图例/比例尺」纯逻辑：无 DOM，可 node 单测。
+ * 实际 canvas 绘制在 map-export / legend-draw 里按这里算出的几何与展示行进行。
  * 本模块不得运行时 import 任何 i18n/locale 值（node 单测直接 import）；本地化文案以
  * 可选 `t` 函数参数注入，缺省保持中文原样（tests 锁定该默认值）。
  *
- * Pure layout/legend logic for map export: no DOM access, unit-testable under Node.
- * Actual canvas drawing happens in ExportMapDialog / MapView using the geometry, color chips, and ticks computed here.
- * This module must not import any i18n/locale values at runtime (Node unit tests import it directly); localized copy is injected through the optional `t` function parameter, defaulting to the original Chinese strings (locked by tests).
+ * Pure layout/legend/scale logic for map export: no DOM access, unit-testable under Node.
+ * Canvas drawing lives in map-export / legend-draw using the geometry and display rows computed here.
+ * This module must not import any i18n/locale values at runtime; localized copy is injected via the
+ * optional `t` function parameter, defaulting to the original Chinese strings.
  */
 import type { WebgisT } from './webgis-i18n.js'
-import { colorForSublayerId } from '@duckmap/shared/tile-style'
+import {
+  legendOverflowRow,
+  legendSymbolGap,
+  legendSymbolWidth,
+  type LegendDisplayRow,
+  type LegendGroup,
+} from './legend-model.js'
 
-/** 出图图例的来源图层（结构兼容 MapView 的 LayerSummary，只取需要的字段）。 / Source layer for export legend items (structurally compatible with MapView's LayerSummary; only required fields are read). */
-export interface LegendSource {
-  id: string
-  name: string
-  visible?: boolean
-  /** 是否在图例中显示；缺省 true（false 时从图例排除）。 / Whether to include this layer in the legend; defaults to true (false excludes it). */
-  showLegend?: boolean
-  color?: string
-  fillColor?: string
-  visualStyle?: { fillColor?: string; strokeColor?: string; showBorder?: boolean }
-  geometryTypes?: string[]
-  materialized?: boolean
-  featureCount?: number
-  totalCount?: number
-  /** 本地离线瓦片层元数据（mode === 'tile'）。 / Local offline tile layer metadata (mode === 'tile'). */
-  tile?: {
-    provider: string
-    tileKind: string
-    minzoom?: number
-    maxzoom?: number
-    sublayers?: Array<{ id: string; label?: string; visible?: boolean; color?: string; geometryType?: string }>
-  }
-}
-
-export type LegendKind = 'fill' | 'line' | 'circle'
-
-export interface LegendItem {
-  name: string
-  /** 主色块（面=填充、点=圆填充、线=线色）。 / Primary color chip (polygon = fill, point = circle fill, line = stroke color). */
-  fill: string
-  /** 描边/线色（面/点的边界；线图例即线色）。 / Stroke/line color (polygon/point border; for line features this is the color shown in the legend). */
-  stroke: string
-  kind: LegendKind
-  /** 抽样注记（如“共 130176，抽样”），无则空。 / Sampling note (e.g. "130176 total, sampled"); empty when not sampled. */
-  note: string
-}
-
-/** 图层几何 → 图例形态：面优先，其次线，最后点。 / Layer geometry -> legend shape: polygon first, then line, finally point. */
-function kindOf(geometryTypes: string[] | undefined): LegendKind {
-  if (geometryTypes?.some((t) => t === 'Polygon' || t === 'MultiPolygon')) return 'fill'
-  if (geometryTypes?.some((t) => t === 'LineString' || t === 'MultiLineString')) return 'line'
-  return 'circle'
-}
-
-/**
- * 从图层摘要生成图层级图例项（保持图层顺序）。
- * opts.ids：仅列指定 id 的层；缺省列全部。仅列可见层（visible!==false）。
- *
- * Build layer-level legend items from layer summaries, preserving layer order.
- * opts.ids limits output to the given layer ids (all by default); only visible layers (visible!==false) are included.
- */
-export function legendItemsFromLayers(
-  layers: readonly LegendSource[],
-  opts: { ids?: readonly string[]; t?: WebgisT } = {},
-): LegendItem[] {
-  const selected = opts.ids ? new Set(opts.ids) : null
-  const items: LegendItem[] = []
-  for (const layer of layers) {
-    if (layer.visible === false) continue
-    if (layer.showLegend === false) continue
-    if (selected && !selected.has(layer.id)) continue
-    if (layer.tile) {
-      const tile = layer.tile
-      const prov = tile.provider === 'mbtiles' ? 'MBTiles' : tile.provider === 'pmtiles' ? 'PMTiles' : String(tile.provider ?? '')
-      const hasZoom = tile.minzoom != null || tile.maxzoom != null
-      const zoomSuffix = hasZoom
-        ? (opts.t
-            ? opts.t('legend.tileZoom', { min: String(tile.minzoom ?? 0), max: String(tile.maxzoom ?? 24) })
-            : `（z${tile.minzoom ?? 0}–z${tile.maxzoom ?? 24}）`)
-        : ''
-      const provLabel = opts.t
-        ? opts.t('legend.tileProvider', { provider: prov })
-        : `${prov} 瓦片`
-      if (tile.tileKind === 'vector') {
-        for (const sl of tile.sublayers ?? []) {
-          if (sl.visible === false) continue
-          const col = sl.color && /^#[0-9a-fA-F]{3,8}$/.test(sl.color) ? sl.color : colorForSublayerId(sl.id)
-          const g = String(sl.geometryType ?? '').toLowerCase()
-          const kind: LegendKind = g.includes('polygon') ? 'fill' : g.includes('line') ? 'line' : 'circle'
-          items.push({
-            name: `${layer.name} · ${sl.label || sl.id}`,
-            fill: col,
-            stroke: col,
-            kind,
-            note: provLabel + zoomSuffix,
-          })
-        }
-      } else {
-        const col = layer.fillColor ?? layer.color ?? '#64748b'
-        items.push({
-          name: layer.name,
-          fill: col,
-          stroke: layer.visualStyle?.strokeColor ?? layer.color ?? col,
-          kind: 'fill',
-          note: provLabel + zoomSuffix,
-        })
-      }
-      continue
-    }
-    const kind = kindOf(layer.geometryTypes)
-    const fill = layer.visualStyle?.fillColor ?? layer.fillColor ?? layer.color ?? '#f97316'
-    const stroke = layer.visualStyle?.showBorder === false
-      ? fill
-      : (layer.visualStyle?.strokeColor ?? layer.color ?? fill)
-    const sampled = layer.materialized === false && layer.totalCount != null && layer.featureCount != null
-      && layer.totalCount > layer.featureCount
-    items.push({
-      name: layer.name,
-      fill,
-      stroke,
-      kind,
-      // 有 t 走本地化注记；无 t（node 单测/旧调用）保持中文原样。 / Use the localized note when `t` is provided; keep the original Chinese for Node tests/legacy callers without `t`.
-      note: sampled
-        ? (opts.t
-            ? opts.t('legend.sampled', { total: layer.totalCount, count: layer.featureCount })
-            : `（共 ${layer.totalCount}，抽样 ${layer.featureCount}）`)
-        : '',
-    })
-  }
-  return items
-}
+/** 一个排版矩形。 / A layout rectangle. */
+export interface LayoutRect { x: number; y: number; w: number; h: number }
 
 /** 指北针外轮廓点集（中心 cx,cy；size=总高度一半），画 fill 后即得箭头。 / North-arrow outline points (center cx,cy; size = half the total height); filling them yields the arrow. */
 export function northArrowPath(cx: number, cy: number, size: number): Array<[number, number]> {
@@ -184,7 +80,7 @@ export function scalebarBar(
   return { meters: cand, pixels: cand / safe, label: formatMeters(cand) }
 }
 
-/** 导出文件名：清洗非法字符，空标题兜底，追加日期。非法则 ASCII 化处理保留中文。 / Export filename: strip illegal characters, fall back when the title is empty, and append the date; illegal characters are replaced with underscores and Chinese characters are preserved. */
+/** 导出文件名：清洗非法字符，空标题兜底，追加日期。 / Export filename: strip illegal characters, fall back when the title is empty, and append the date. */
 export function exportFilename(title: string | undefined, now: Date = new Date()): string {
   const date = now.toISOString().slice(0, 10)
   const base = (title ?? '')
@@ -197,88 +93,6 @@ export function exportFilename(title: string | undefined, now: Date = new Date()
   return `${name}-${date}.png`
 }
 
-/** 一个排版矩形。 / A layout rectangle. */
-export interface LayoutRect { x: number; y: number; w: number; h: number }
-
-/** 图例行（含色块坐标；name 文本由绘制方 measureText 定位）。 / Legend row (including chip geometry; the `name` label is positioned by the renderer via measureText). */
-export interface LegendRowLayout extends LayoutRect {
-  fill: string
-  stroke: string | null
-  kind: LegendKind
-}
-
-export interface ExportLayout {
-  margin: number
-  title?: LayoutRect
-  legend?: { box: LayoutRect; rows: LegendRowLayout[] }
-  north?: LayoutRect
-  scale?: LayoutRect
-  note?: LayoutRect
-}
-
-/** 把标题/图例/指北针/比例尺/注记摆进画布，返回各矩形（图例含逐行）。确定性、便于单测。 / Lay out the title/legend/north arrow/scale bar/note on the canvas and return their rectangles (legend includes per-row layout). Deterministic and unit-test friendly. */
-export function layoutBoxes(
-  w: number,
-  h: number,
-  items: readonly LegendItem[],
-  opts: { title?: string; legend?: boolean; north?: boolean; scale?: boolean; note?: string },
-): ExportLayout {
-  const out: ExportLayout = { margin: 0 }
-  if (w <= 0 || h <= 0) return out
-  const m = Math.max(8, Math.round(Math.min(w, h) * 0.02))
-  out.margin = m
-
-  const titleH = opts.title ? Math.max(22, Math.round(h * 0.045)) : 0
-  if (opts.title && titleH > 0) {
-    out.title = { x: m, y: m, w: Math.max(0, w - 2 * m), h: titleH }
-  }
-
-  // 图例行高必须跟随实际字号：绘制端字号是 outW * 0.018（4K 下约 69px）， / Legend row height must follow the actual font size: the renderer uses outW * 0.018 (about 69px at 4K),
-  // 旧公式 (w+h)*0.006 在 4K 下只有 36px，字比行高，相邻两行会叠字。 / while the old formula (w+h)*0.006 yielded only 36px at 4K, making text overlap between adjacent rows.
-  const legendFontPx = Math.max(10, Math.round(w * 0.018))
-  const rowH = Math.max(18, Math.round(legendFontPx * 1.6))
-  const pad = Math.max(6, rowH * 0.5)
-  const legendRows = opts.legend
-    ? items.map((it) => ({ x: 0, y: 0, w: 0, h: rowH, fill: it.fill, stroke: it.stroke, kind: it.kind }))
-    : []
-  if (legendRows.length > 0) {
-    const rowW = Math.round(w * 0.3)
-    const boxH = pad * 2 + legendRows.length * rowH
-    const legendX = m
-    const legendY = Math.max(0, h - m - boxH - (opts.scale ? Math.max(20, rowH) : 0))
-    legendRows.forEach((r, i) => {
-      r.x = legendX + pad
-      r.y = legendY + pad + i * rowH
-      r.w = rowW - pad * 2
-    })
-    out.legend = { box: { x: legendX, y: legendY, w: rowW, h: boxH }, rows: legendRows }
-  }
-
-  if (opts.north) {
-    const size = Math.max(16, Math.round(Math.min(w, h) * 0.03))
-    const n = size * 1.6
-    const top = (out.title ? out.title.y + out.title.h + m : m)
-    out.north = { x: Math.max(0, w - m - n), y: top, w: n, h: n }
-  }
-
-  if (opts.scale) {
-    const barH = Math.max(14, Math.round(rowH * 0.6))
-    const y = h - m - barH
-    out.scale = { x: m, y, w: Math.min(w * 0.3, 240), h: barH }
-  }
-
-  if (opts.note) {
-    const nh = Math.max(14, Math.round(rowH * 0.7))
-    out.note = {
-      x: m,
-      y: Math.max(0, (out.scale ? out.scale.y - nh - m * 0.5 : h - m - nh)),
-      w: Math.max(0, w - 2 * m),
-      h: nh,
-    }
-  }
-  return out
-}
-
 /* ---------------- 纸张 / 方向 / 分辨率 / 布局样式 / Paper, orientation, resolution & layout styles ---------------- */
 
 export type ExportPaperId =
@@ -288,14 +102,14 @@ export type ExportLayoutStyle = 'classic' | 'editorial' | 'mapRight' | 'mapLeft'
 
 export const EXPORT_LAYOUT_STYLES: readonly ExportLayoutStyle[] = ['classic', 'editorial', 'mapRight', 'mapLeft']
 export const EXPORT_DPIS: readonly number[] = [96, 150, 300]
-/** 输出画布单边上限：超过后按比例缩小（A0、A1 在 300 DPI 下会超过）。 / Maximum output canvas dimension per side; larger sizes are scaled down proportionally (A0/A1 at 300 DPI would exceed it). */
+/** 输出画布单边上限：超过后按比例缩小（A0、A1 在 300 DPI 下会超过）。 / Maximum output canvas dimension per side; larger sizes are scaled down proportionally. */
 export const MAX_EXPORT_PX = 8192
 
 export interface ExportPaperDef {
   id: ExportPaperId
-  /** window=跟随地图窗口；paper=纸张（毫米，可选方向）；screen=屏幕尺寸（像素，固定横向）。 / window = follow the map window; paper = paper size in mm with optional orientation; screen = screen size in pixels with fixed landscape orientation. */
+  /** window=跟随地图窗口；paper=纸张（毫米，可选方向）；screen=屏幕尺寸（像素，固定横向）。 */
   group: 'window' | 'paper' | 'screen'
-  /** 纸张为毫米（短边、长边），屏幕为像素（宽、高），跟随窗口时为 0。 / Paper sizes are in millimeters (short edge, long edge); screen sizes are in pixels (width, height); 0 when following the window. */
+  /** 纸张为毫米（短边、长边），屏幕为像素（宽、高），跟随窗口时为 0。 */
   w: number
   h: number
 }
@@ -319,12 +133,12 @@ export function exportPaperOf(id: string): ExportPaperDef {
   return EXPORT_PAPERS.find((p) => p.id === id) ?? EXPORT_PAPERS[0]!
 }
 
-/** 只有纸张可以选方向；跟随窗口随地图窗口，屏幕尺寸固定横向。 / Only paper sizes support orientation; the window-follow mode uses the map window and screen sizes are always landscape. */
+/** 只有纸张可以选方向；跟随窗口随地图窗口，屏幕尺寸固定横向。 / Only paper sizes support orientation. */
 export function paperSupportsOrientation(id: string): boolean {
   return exportPaperOf(id).group === 'paper'
 }
 
-/** 把任意输入（界面、AI 工具参数）收敛成合法的纸张 / 方向 / 分辨率 / 样式。 / Normalize arbitrary input (UI or AI tool parameters) into a valid paper, orientation, resolution, and layout style. */
+/** 把任意输入（界面、AI 工具参数）收敛成合法的纸张 / 方向 / 分辨率 / 样式。 / Normalize paper/orientation/DPI/style inputs. */
 export function normalizeExportPaper(v: unknown): ExportPaperId {
   return typeof v === 'string' && EXPORT_PAPERS.some((p) => p.id === v) ? (v as ExportPaperId) : 'A4'
 }
@@ -361,7 +175,6 @@ export function exportOutputSize(
     w = Math.max(1, Math.round(windowSize.w))
     h = Math.max(1, Math.round(windowSize.h))
   } else if (paper.group === 'screen') {
-    // 屏幕尺寸固定横向 / Screen sizes are always landscape.
     w = paper.w
     h = paper.h
   } else {
@@ -378,11 +191,62 @@ export function exportOutputSize(
   return { w, h }
 }
 
-/** 文字宽度估算（纯逻辑模块里没有 canvas）：中日韩字符按 1 个字号宽，其余按 0.58。 / Text width estimate (no canvas in this pure-logic module): CJK characters count as one em, all others as 0.58 em. */
-function estimateTextWidth(text: string, fontPx: number): number {
+/* ---------------- 比例尺纯函数 / Scale-bar pure functions ---------------- */
+
+/** WGS-84 赤道周长（米），与 MapLibre 内部使用一致。 / WGS-84 equatorial circumference in meters (same as MapLibre). */
+export const EARTH_CIRCUMFERENCE_M = 40075016.68557849
+/** MapLibre GL JS 世界瓦片尺寸（CSS px，固定 512，不随 256px 栅格瓦片服务变化）。 / MapLibre world tile size in CSS px (always 512). */
+export const MAPLIBRE_TILE_SIZE = 512
+
+/** 纬度 latDeg、缩放 zoom 下每 CSS 像素代表的米数。 / Meters per CSS pixel at the given latitude and zoom. */
+export function metersPerCssPixel(latDeg: number, zoom: number): number {
+  const latRad = (latDeg * Math.PI) / 180
+  return (EARTH_CIRCUMFERENCE_M * Math.cos(latRad)) / (MAPLIBRE_TILE_SIZE * 2 ** zoom)
+}
+
+/** 排版地图矩形对实际光栅的 cover 缩放 s：每 1 个光栅像素铺成 s 个输出像素。 / Cover scale s: output pixels per raster pixel. */
+export function rasterCoverScale(mapRectW: number, mapRectH: number, rasterW: number, rasterH: number): number {
+  const rw = Math.max(1, rasterW)
+  const rh = Math.max(1, rasterH)
+  return Math.max(mapRectW / rw, mapRectH / rh)
+}
+
+/**
+ * 每个输出像素代表的米数：
+ *   mPerOut = (40075016.68557849 * cos(lat°) / (512 * 2^zoom)) / dpr / max(mapW/rasterW, mapH/rasterH)
+ * 旧实现使用 256px 瓦片系数（156543.03392）并把 s 乘反，误差恒为 2*s²。
+ *
+ * Meters per output pixel. The legacy implementation used the 256px tile factor and multiplied by s instead of dividing, off by 2*s^2.
+ */
+export function exportMetersPerOutputPixel(args: {
+  latDeg: number
+  zoom: number
+  dpr: number
+  mapRectW: number
+  mapRectH: number
+  rasterW: number
+  rasterH: number
+}): number {
+  const dpr = Number.isFinite(args.dpr) && args.dpr > 0 ? args.dpr : 1
+  const s = rasterCoverScale(args.mapRectW, args.mapRectH, args.rasterW, args.rasterH)
+  return metersPerCssPixel(args.latDeg, args.zoom) / dpr / Math.max(1e-9, s)
+}
+
+/* ---------------- 文字估算与图例辅助 / Text estimate & legend helpers ---------------- */
+
+/** 文字宽度估算（纯逻辑模块里没有 canvas）：中日韩字符按 1 个字号宽，其余按 0.58。 / Text width estimate (no canvas): CJK chars count as one em, others 0.58 em. */
+export function estimateTextWidth(text: string, fontPx: number): number {
   let units = 0
   for (const ch of text) units += ch.charCodeAt(0) > 0x2e7f ? 1 : 0.58
   return units * fontPx
+}
+
+/** 展示行文本（含注记）宽度估算；entry 额外包含符号与间距。 / Estimated display-row width (text + note; entry includes symbol + gap). */
+export function legendRowWidth(row: LegendDisplayRow, fs: number): number {
+  const text = row.kind === 'overflow' ? row.text : (row.text + (row.note ? ` ${row.note}` : ''))
+  const textW = Math.round(estimateTextWidth(text, fs))
+  if (row.kind === 'entry') return legendSymbolWidth(fs) + legendSymbolGap(fs) + textW
+  return textW
 }
 
 export interface PageLayoutOpts {
@@ -393,13 +257,21 @@ export interface PageLayoutOpts {
   north?: boolean
   scale?: boolean
   note?: string
-  /** 定位器（缩小范围的概览图）；只有社论样式会摆放。 / Locator (overview map showing a reduced extent); only the editorial layout places it. */
+  /** 定位器（缩小范围的概览图）；只有社论样式会摆放。 / Locator (overview map); only the editorial layout places it. */
   locator?: boolean
+}
+
+export interface LegendRowLayout extends LayoutRect {
+  /** 输入 rows 的下标；overflow 行为 -1。 / Index into the input rows; -1 for the overflow row. */
+  rowIndex: number
+  kind: LegendDisplayRow['kind']
 }
 
 export interface RampStepLayout extends LayoutRect {
   fill: string
   stroke: string
+  /** 刻度文字（组标题）。 / Tick label (group title). */
+  text?: string
   /** 刻度文字矩形（位于色块下方）。 / Tick label rectangle (below the color chip). */
   label: LayoutRect
 }
@@ -407,43 +279,185 @@ export interface RampStepLayout extends LayoutRect {
 export interface PageLayout {
   style: ExportLayoutStyle
   margin: number
-  /** 正文字号（像素），标题、副标题、注记按它的倍数取。 / Body font size in pixels; title, subtitle, and note sizes are multiples of it. */
+  /** 正文字号（像素），标题、副标题、注记按它的倍数取。 / Body font size in pixels. */
   fontPx: number
   map: LayoutRect
   title?: LayoutRect
   subtitle?: LayoutRect
-  /** 标题下方的分隔线。 / Divider line below the title. */
   rule?: LayoutRect
-  /** 经典样式底部放图例 / 比例尺 / 注记的方框。 / Box at the bottom of the classic style holding the legend / scale bar / note. */
+  /** 经典样式底部放图例 / 比例尺 / 注记的方框。 / Classic-style bottom box for legend / scale / note. */
   infoBox?: LayoutRect
-  legend?: { box: LayoutRect; rows: LegendRowLayout[]; numbered: boolean }
-  /** 色带图例：每个图层一格（模块化样式用）。 / Ramp legend: one step per layer (used by modular styles). */
+  legend?: {
+    box: LayoutRect
+    /** 实际显示的行（末尾可能追加 overflow 行）。 / Rows actually drawn (may end with an overflow row). */
+    rows: LegendDisplayRow[]
+    layouts: LegendRowLayout[]
+    numbered: boolean
+    hiddenCount: number
+    compact: boolean
+  }
+  /** 模块化色带：每组一格。 / Modular color ramp: one step per group. */
   ramp?: { box: LayoutRect; steps: RampStepLayout[] }
   north?: LayoutRect
   scale?: LayoutRect
-  /** 注记：align 为 'right' 时靠矩形右边绘制。 / Note: when align is 'right', draw it aligned to the right edge of the rectangle. */
   note?: LayoutRect & { align: 'left' | 'right' }
-  /** 定位器及其中的当前范围框（相对整幅画布）。 / Locator and its current-extent frame (relative to the full canvas). */
   locator?: { box: LayoutRect; extent: LayoutRect }
+}
+
+interface FlowPos { line: number; x: number; w: number }
+
+function simulateFlow(rows: readonly LegendDisplayRow[], zoneW: number, fs: number): { lines: number; positions: FlowPos[]; usedW: number } {
+  const positions: FlowPos[] = []
+  let line = 0
+  let x = 0
+  let maxX = 0
+  for (const row of rows) {
+    const rw = Math.min(zoneW, Math.max(1, legendRowWidth(row, fs)))
+    if (x > 0 && x + rw > zoneW) {
+      line += 1
+      x = 0
+    }
+    positions.push({ line, x, w: rw })
+    x += rw
+    if (x > maxX) maxX = x
+  }
+  return { lines: positions.length > 0 ? line + 1 : 0, positions, usedW: maxX }
+}
+
+type StackResult = { rows: LegendDisplayRow[]; hiddenCount: number; lineH: number; compact: boolean; visibleCount: number }
+
+/**
+ * 竖向图例（editorial / modular）的通用截断：正常 → 紧凑 → 预留 overflow 行。
+ * Shared vertical legend fitting: normal → compact → explicit overflow row.
+ */
+function fitVerticalRows(rows: readonly LegendDisplayRow[], availH: number, rowH: number, compactRowH: number, t?: WebgisT): StackResult {
+  if (rows.length === 0) return { rows: [], hiddenCount: 0, lineH: rowH, compact: false, visibleCount: 0 }
+  const fitNormal = Math.floor(availH / rowH)
+  if (rows.length <= fitNormal) {
+    return { rows: [...rows], hiddenCount: 0, lineH: rowH, compact: false, visibleCount: rows.length }
+  }
+  const fitCompact = Math.floor(availH / compactRowH)
+  if (rows.length <= fitCompact) {
+    return { rows: [...rows], hiddenCount: 0, lineH: compactRowH, compact: true, visibleCount: rows.length }
+  }
+  if (fitCompact <= 0) {
+    if (availH >= 1) {
+      return {
+        rows: [legendOverflowRow(rows.length, t)],
+        hiddenCount: rows.length,
+        lineH: Math.min(compactRowH, availH),
+        compact: true,
+        visibleCount: 0,
+      }
+    }
+    return { rows: [], hiddenCount: rows.length, lineH: compactRowH, compact: true, visibleCount: 0 }
+  }
+  const kept = Math.max(0, fitCompact - 1)
+  const shown = [...rows.slice(0, kept), legendOverflowRow(rows.length - kept, t)]
+  return { rows: shown, hiddenCount: rows.length - kept, lineH: compactRowH, compact: true, visibleCount: kept }
+}
+
+function layoutStack(
+  box: LayoutRect,
+  rows: readonly LegendDisplayRow[],
+  lineH: number,
+  startY: number,
+  rowIndexBase = 0,
+): LegendRowLayout[] {
+  return rows.map((row, i) => ({
+    x: box.x,
+    y: startY + i * lineH,
+    w: box.w,
+    h: lineH,
+    rowIndex: row.kind === 'overflow' ? -1 : rowIndexBase + i,
+    kind: row.kind,
+  }))
+}
+
+interface GroupRep { id: string; label: string; fill: string; stroke: string }
+
+function groupRepsFromRows(rows: readonly LegendDisplayRow[]): GroupRep[] {
+  const order: string[] = []
+  const acc = new Map<string, { label?: string; fill?: string; stroke?: string; hasEntry: boolean }>()
+  for (const row of rows) {
+    if (row.kind === 'overflow') continue
+    if (!acc.has(row.groupId)) {
+      acc.set(row.groupId, { hasEntry: false })
+      order.push(row.groupId)
+    }
+    const item = acc.get(row.groupId)!
+    if (row.kind === 'header' && item.label == null) item.label = row.text
+    if (row.kind === 'entry') {
+      item.hasEntry = true
+      if (item.label == null) item.label = row.text
+      if (item.fill == null) {
+        const sym = row.symbol
+        if (sym.kind === 'fill') { item.fill = sym.fill; item.stroke = sym.stroke ?? sym.fill }
+        else if (sym.kind === 'circle') { item.fill = sym.fill; item.stroke = sym.stroke ?? sym.fill }
+        else if (sym.kind === 'line') { item.fill = sym.stroke; item.stroke = sym.stroke }
+        else if (sym.kind === 'gradient') {
+          const mid = sym.colors[Math.floor(sym.colors.length / 2)] ?? '#94a3b8'
+          item.fill = mid
+          item.stroke = sym.stroke ?? mid
+        } else if (sym.kind === 'chart') {
+          const c = sym.chart.series[0]?.color ?? '#94a3b8'
+          item.fill = c
+          item.stroke = c
+        } else {
+          item.fill = sym.fallbackFill
+          item.stroke = sym.fallbackStroke ?? sym.fallbackFill
+        }
+      }
+    }
+  }
+  return order
+    .filter((id) => acc.get(id)!.hasEntry && acc.get(id)!.fill != null)
+    .map((id) => {
+      const a = acc.get(id)!
+      return { id, label: a.label ?? id, fill: a.fill!, stroke: a.stroke ?? a.fill! }
+    })
+}
+
+/** 供测试/外部按需从模型取色带代表（不参与布局）。 / Exported helper used by tests. */
+export function rampRepsFromLegendGroups(groups: readonly LegendGroup[]): GroupRep[] {
+  const rows: LegendDisplayRow[] = []
+  for (const g of groups) {
+    if (g.showTitle) rows.push({ kind: 'header', groupId: g.id, text: g.title, ...(g.note ? { note: g.note } : {}) })
+    for (const e of g.entries) {
+      rows.push({
+        kind: 'entry', groupId: g.id, entryId: e.id, layerId: e.layerId, role: e.role,
+        text: e.label, symbol: e.symbol,
+      })
+    }
+  }
+  return groupRepsFromRows(rows)
 }
 
 /**
  * 按布局样式把地图、标题、副标题、图例、色带、指北针、比例尺、注记、定位器摆进画布。
- * 文字和地图分开摆放，地图铺满自己的矩形；返回各矩形，确定性、便于单测。
+ * 图例永不静默截断：先紧凑行高、再换行，仍放不下时以「另有 N 项未显示」行收尾。
  *
- * Lay out the map, title, subtitle, legend, ramp, north arrow, scale bar, note, and locator according to the layout style.
- * Text and map occupy separate rectangles, with the map filling its own rectangle; returns deterministic rectangles for unit tests.
+ * Lay out map, title, subtitle, legend, ramp, north arrow, scale bar, note, and locator.
+ * Legend rows are never silently dropped: compact rows, wrap, then an explicit overflow row.
  */
-export function layoutPage(w: number, h: number, items: readonly LegendItem[], opts: PageLayoutOpts): PageLayout {
+export function layoutPage(
+  w: number,
+  h: number,
+  rows: readonly LegendDisplayRow[],
+  opts: PageLayoutOpts,
+  t?: WebgisT,
+): PageLayout {
   const short = Math.max(1, Math.min(w, h))
   const fs = Math.max(10, Math.round(short * 0.02))
   const m = Math.max(8, Math.round(short * 0.03))
   const gap = Math.round(fs * 0.8)
   const rowH = Math.round(fs * 1.6)
+  const compactRowH = Math.max(10, Math.round(fs * 1.28))
   const pad = Math.round(fs * 0.7)
   const out: PageLayout = { style: opts.style, margin: m, fontPx: fs, map: { x: m, y: m, w: w - 2 * m, h: h - 2 * m } }
   if (w <= 0 || h <= 0) return out
   const R = (x: number, y: number, rw: number, rh: number): LayoutRect => ({ x, y, w: Math.max(0, rw), h: Math.max(0, rh) })
+  const wantLegend = opts.legend !== false && rows.length > 0
 
   const hasTitle = Boolean(opts.title)
   const hasSub = Boolean(opts.subtitle)
@@ -460,41 +474,109 @@ export function layoutPage(w: number, h: number, items: readonly LegendItem[], o
   const northIn = (map: LayoutRect): LayoutRect =>
     R(map.x + map.w - northSize - gap, map.y + gap, northSize, Math.round(northSize * 1.3))
 
-  const legendRows = (): LegendRowLayout[] =>
-    opts.legend && items.length > 0
-      ? items.map((it) => ({ x: 0, y: 0, w: 0, h: rowH, fill: it.fill, stroke: it.stroke, kind: it.kind }))
-      : []
-
   if (opts.style === 'classic') {
-    const rows = legendRows()
-    const infoH = rows.length > 0 || opts.scale || opts.note ? pad * 2 + rowH : 0
-    out.map = R(m, headerBottom, w - 2 * m, h - m - infoH - (infoH > 0 ? gap : 0) - headerBottom)
-    if (hasTitle || hasSub) out.rule = R(m, headerBottom - Math.round(gap * 0.5), w - 2 * m, Math.max(2, Math.round(fs * 0.06)))
+    const boxW = w - 2 * m
+    const noteW = opts.note ? Math.round(estimateTextWidth(opts.note, Math.round(fs * 0.9))) : 0
+    const scaleReserve = opts.scale ? Math.round(fs * 7) : 0
+    const metaBudgetRaw = (noteW > 0 ? noteW + gap : 0) + (scaleReserve > 0 ? scaleReserve + gap : 0)
+    const metaBudget = Math.min(Math.round(boxW * 0.45), metaBudgetRaw)
+    const zoneW = wantLegend ? Math.max(Math.round(fs * 8), boxW - pad * 2 - metaBudget) : 0
+
+    let stack: StackResult | null = null
+    let flowPositions: FlowPos[] = []
+    if (wantLegend) {
+      const mapMinH = Math.min(Math.round(h * 0.35), Math.max(0, h - 2 * m - headerH - gap))
+      const capByMap = h - m - headerH - gap - mapMinH
+      const maxInfoH = Math.max(pad * 2 + compactRowH, Math.min(Math.round(h * 0.42), capByMap))
+      const normalSim = simulateFlow(rows, zoneW, fs)
+      const normalNeededH = pad * 2 + normalSim.lines * rowH
+      if (normalNeededH <= maxInfoH) {
+        stack = { rows: [...rows], hiddenCount: 0, lineH: rowH, compact: false, visibleCount: rows.length }
+        flowPositions = normalSim.positions
+      } else {
+        const maxLinesCompact = Math.max(1, Math.floor((maxInfoH - pad * 2) / compactRowH))
+        const compactSim = simulateFlow(rows, zoneW, fs)
+        if (pad * 2 + compactSim.lines * compactRowH <= maxInfoH) {
+          stack = { rows: [...rows], hiddenCount: 0, lineH: compactRowH, compact: true, visibleCount: rows.length }
+          flowPositions = compactSim.positions
+        } else {
+          let kept = 0
+          let bestSim: { lines: number; positions: FlowPos[]; usedW: number } | null = null
+          for (let k = rows.length - 1; k >= 0; k--) {
+            const cand: LegendDisplayRow[] = [...rows.slice(0, k), legendOverflowRow(rows.length - k, t)]
+            const sim = simulateFlow(cand, zoneW, fs)
+            if (sim.lines <= maxLinesCompact) {
+              kept = k
+              bestSim = sim
+              break
+            }
+          }
+          if (!bestSim) {
+            kept = 0
+            bestSim = simulateFlow([legendOverflowRow(rows.length, t)], zoneW, fs)
+          }
+          stack = {
+            rows: [...rows.slice(0, kept), legendOverflowRow(rows.length - kept, t)],
+            hiddenCount: rows.length - kept,
+            lineH: compactRowH,
+            compact: true,
+            visibleCount: kept,
+          }
+          flowPositions = bestSim.positions
+        }
+      }
+    }
+
+    const linesUsed = flowPositions.reduce((mx, p) => Math.max(mx, p.line), 0) + 1
+    const infoH = stack && stack.rows.length > 0
+      ? pad * 2 + linesUsed * stack.lineH
+      : (opts.scale || opts.note ? pad * 2 + rowH : 0)
+    out.map = R(m, headerBottom, boxW, h - m - infoH - (infoH > 0 ? gap : 0) - headerBottom)
+    if (hasTitle || hasSub) out.rule = R(m, headerBottom - Math.round(gap * 0.5), boxW, Math.max(2, Math.round(fs * 0.06)))
     if (opts.north) out.north = northIn(out.map)
     if (infoH > 0) {
-      const box = R(m, h - m - infoH, w - 2 * m, infoH)
+      const box = R(m, h - m - infoH, boxW, infoH)
       out.infoBox = box
-      let cx = box.x + pad
-      const midY = box.y + box.h / 2
-      if (rows.length > 0) {
-        rows.forEach((row, i) => {
-          const item = items[i]!
-          const chipW = Math.max(6, Math.round(rowH * 0.6))
-          const textW = Math.round(estimateTextWidth(item.name + (item.note ? ` ${item.note}` : ''), fs))
-          row.x = cx
-          row.y = midY - rowH / 2
-          row.w = chipW + Math.round(fs * 0.8) + textW
-          cx += row.w + gap
-        })
-        out.legend = { box, rows, numbered: false }
-      }
+      const metaRight = box.x + box.w - pad
+      const finalNoteW = opts.note ? Math.min(noteW, Math.max(0, Math.round((box.w - 2 * pad) * 0.45))) : 0
       if (opts.note) {
-        const noteW = Math.round(estimateTextWidth(opts.note, Math.round(fs * 0.9)))
-        out.note = { ...R(box.x + box.w - pad - noteW, box.y + (box.h - noteH) / 2, noteW, noteH), align: 'right' }
+        out.note = {
+          ...R(metaRight - finalNoteW, box.y + (box.h - noteH) / 2, finalNoteW, noteH),
+          align: 'right',
+        }
       }
+      const metaLeft = out.note ? out.note.x - gap : metaRight
       if (opts.scale) {
-        const avail = (out.note ? out.note.x - gap : box.x + box.w - pad) - cx - gap
-        out.scale = R(cx + (rows.length > 0 ? gap : 0), box.y + pad, Math.max(fs * 3, Math.min(fs * 7, avail)), rowH)
+        const zoneRight = box.x + pad + zoneW
+        const available = metaLeft - gap - zoneRight
+        const scaleW = wantLegend
+          ? Math.max(Math.round(fs * 3), Math.min(scaleReserve, Math.max(0, available)))
+          : Math.max(Math.round(fs * 3), Math.min(scaleReserve, available))
+        out.scale = R(metaLeft - scaleW, box.y + (box.h - rowH) / 2, scaleW, rowH)
+      }
+      if (stack) {
+        const lineH = stack.lineH
+        const layouts: LegendRowLayout[] = stack.rows.map((row, i) => {
+          const pos = flowPositions[i] ?? { line: 0, x: 0, w: zoneW }
+          const x = box.x + pad + pos.x
+          const maxW = Math.max(0, Math.min(zoneRightOf(box, pad, zoneW) - x, pos.w))
+          return {
+            x,
+            y: box.y + pad + pos.line * lineH,
+            w: maxW,
+            h: lineH,
+            rowIndex: row.kind === 'overflow' ? -1 : i,
+            kind: row.kind,
+          }
+        })
+        out.legend = {
+          box,
+          rows: stack.rows,
+          layouts,
+          numbered: false,
+          hiddenCount: stack.hiddenCount,
+          compact: stack.compact,
+        }
       }
     }
     return out
@@ -516,74 +598,93 @@ export function layoutPage(w: number, h: number, items: readonly LegendItem[], o
       const lh = Math.round(colW * 0.75)
       out.locator = {
         box: R(colX, cursor, colW, lh),
-        // 定位器比主图缩小 3 级：当前范围占定位器的 1/8，居中 / The locator is zoomed out 3 levels from the main map: the current extent occupies 1/8 of it, centered.
         extent: R(colX + colW * 0.4375, cursor + lh * 0.4375, colW * 0.125, lh * 0.125),
       }
       cursor += lh + gap
     }
-    const rows = legendRows()
-    if (rows.length > 0) {
-      const bottom = (out.scale ? out.scale.y - gap : out.note ? out.note.y - gap : h - m)
-      const fit = Math.max(0, Math.floor((bottom - cursor) / rowH))
-      rows.slice(0, fit).forEach((row, i) => {
-        row.x = colX
-        row.y = cursor + i * rowH
-        row.w = colW
-      })
-      const kept = rows.slice(0, fit)
-      if (kept.length > 0) out.legend = { box: R(colX, cursor, colW, kept.length * rowH), rows: kept, numbered: false }
+    if (wantLegend) {
+      const bottom = out.scale ? out.scale.y - gap : out.note ? out.note.y - gap : h - m
+      const availH = Math.max(0, bottom - cursor)
+      const stack = fitVerticalRows(rows, availH, rowH, compactRowH, t)
+      if (stack.rows.length > 0) {
+        const boxH = Math.min(availH, stack.rows.length * stack.lineH)
+        const box = R(colX, cursor, colW, boxH)
+        const layouts = layoutStack(box, stack.rows, stack.lineH, cursor)
+        layouts.forEach((l, i) => { l.h = Math.max(0, Math.min(stack.lineH, cursor + boxH - l.y)); if (stack.rows[i]?.kind === 'overflow') l.rowIndex = -1 })
+        out.legend = {
+          box,
+          rows: stack.rows,
+          layouts,
+          numbered: false,
+          hiddenCount: stack.hiddenCount,
+          compact: stack.compact,
+        }
+      }
     }
     return out
   }
 
-  // 模块化-右图 / 模块化-左图：地图占一侧，另一侧是图例面板和色带 / Modular-right / modular-left: the map occupies one side and the legend panel plus ramp occupy the other.
+  // 模块化-右图 / 模块化-左图
   const mapLeft = opts.style === 'mapLeft'
   const mapTop = mapLeft ? headerBottom : m
   out.map = mapLeft
     ? R(m, mapTop, Math.round(w * 0.58) - m, h - m - (noteH > 0 ? noteH + gap : 0) - mapTop)
     : R(Math.round(w * 0.42), mapTop, w - m - Math.round(w * 0.42), h - m - (noteH > 0 ? noteH + gap : 0) - mapTop)
-  // 右图：面板栏在地图左侧；左图：面板栏在地图右侧 / Right-map variant: the panel column is left of the map; left-map variant: the panel column is right of the map.
   const sideX = mapLeft ? Math.round(w * 0.68) : m
   const sideW = mapLeft ? w - m - sideX : out.map.x - gap - m
-  // 标题只在「模块化-右图」里与地图并排，宽度不能伸进地图 / The title sits beside the map only in the modular-right layout, so its width must not extend into the map.
   const headerW = (mapLeft ? sideX : out.map.x) - gap - m
   if (out.title) out.title.w = Math.max(0, Math.min(out.title.w, headerW))
   if (out.subtitle) out.subtitle.w = Math.max(0, Math.min(out.subtitle.w, headerW))
   if (opts.north) out.north = northIn(out.map)
-  if (opts.note) {
-    out.note = { ...R(out.map.x, h - m - noteH, out.map.w, noteH), align: mapLeft ? 'left' : 'right' }
-  }
+  if (opts.note) out.note = { ...R(out.map.x, h - m - noteH, out.map.w, noteH), align: mapLeft ? 'left' : 'right' }
   const scaleH = Math.round(fs * 2.6)
   if (opts.scale) out.scale = R(sideX, h - m - scaleH, Math.min(sideW, fs * 8), scaleH)
-  const rows = legendRows()
+
+  const reps = wantLegend ? groupRepsFromRows(rows) : []
   const rampH = Math.round(fs * 2.6)
-  const rampTop = h - m - (opts.scale ? scaleH + gap : 0) - (rows.length > 0 ? rampH : 0)
-  if (rows.length > 0) {
+  const rampTop = h - m - (opts.scale ? scaleH + gap : 0) - (wantLegend && reps.length > 0 ? rampH : 0)
+  if (wantLegend && reps.length > 0) {
     const stepGap = Math.round(fs * 0.2)
-    const stepW = Math.max(1, (sideW - stepGap * (rows.length - 1)) / rows.length)
+    const stepW = Math.max(1, (sideW - stepGap * (reps.length - 1)) / reps.length)
     const barH = Math.round(fs * 1.1)
-    const steps: RampStepLayout[] = rows.map((row, i) => {
+    const steps: RampStepLayout[] = reps.map((rep, i) => {
       const x = sideX + i * (stepW + stepGap)
       return {
         ...R(x, rampTop, stepW, barH),
-        fill: row.fill,
-        stroke: row.stroke ?? row.fill,
+        fill: rep.fill,
+        stroke: rep.stroke,
+        text: rep.label,
         label: R(x - stepGap / 2, rampTop + barH + Math.round(fs * 0.25), stepW + stepGap, Math.round(fs * 1.1)),
       }
     })
     out.ramp = { box: R(sideX, rampTop, sideW, rampH), steps }
-    // 图例面板在色带上方；放不下的行不显示 / Legend panel sits above the ramp; rows that do not fit are not shown.
+  }
+
+  if (wantLegend) {
     const capH = Math.round(fs * 1.5)
     const panelTop = headerBottom
     const panelW = sideW
-    const availRows = Math.max(0, Math.floor((rampTop - gap - panelTop - pad * 2 - capH) / rowH))
-    const kept = rows.slice(0, availRows)
-    kept.forEach((row, i) => {
-      row.x = sideX + pad
-      row.y = panelTop + pad + capH + i * rowH
-      row.w = panelW - pad * 2
-    })
-    if (kept.length > 0) out.legend = { box: R(sideX, panelTop, panelW, pad * 2 + capH + kept.length * rowH), rows: kept, numbered: true }
+    const availH = Math.max(0, rampTop - gap - panelTop - pad * 2 - capH)
+    const stack = fitVerticalRows(rows, availH, rowH, compactRowH, t)
+    if (stack.rows.length > 0) {
+      const innerBox = R(sideX + pad, panelTop + pad + capH, Math.max(0, panelW - pad * 2), 0)
+      const boxH = pad * 2 + capH + stack.rows.length * stack.lineH
+      const box = R(sideX, panelTop, panelW, boxH)
+      const layouts = layoutStack(innerBox, stack.rows, stack.lineH, innerBox.y)
+      layouts.forEach((l, i) => { if (stack.rows[i]?.kind === 'overflow') l.rowIndex = -1 })
+      out.legend = {
+        box,
+        rows: stack.rows,
+        layouts,
+        numbered: true,
+        hiddenCount: stack.hiddenCount,
+        compact: stack.compact,
+      }
+    }
   }
   return out
+}
+
+function zoneRightOf(box: LayoutRect, pad: number, zoneW: number): number {
+  return box.x + pad + zoneW
 }

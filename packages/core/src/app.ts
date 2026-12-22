@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * @duckmap/core 统一应用装配器（createDuckMapApp）。
  * 替代原 1,215 行耦合 DSH 的 src/index.ts，将状态存储、DuckDB、SQL Console、多数据源、
  * 60+ HTTP 路由（含回环/同源信任围栏）与 50+ 跨宿主 Agent 工具收敛为单一宿主无关入口：
@@ -52,6 +60,7 @@ import {
   classifyHttpFailure,
   AnalysisActionRecorder,
   classifyToolOutcome,
+  handleMessagesAck,
   handleMessagesClear,
   handleMessagesClient,
   handleMessagesGet,
@@ -77,6 +86,8 @@ import {
   handleRenderConfigPost,
   handleTiandituConfigGet,
   handleTiandituConfigPost,
+  handleCartoConfigGet,
+  handleCartoConfigPost,
   handleTile3DConfigGet,
   handleTile3DConfigPost,
   handleVisionConfigGet,
@@ -114,6 +125,7 @@ import {
   handleBasemapSchemesRemove,
   handleMapServicesCustomPost,
   handleMapServicesCustomRemove,
+  handleEsriVectorStyle,
   handleMapServicesGet,
   handleMapServicesTest,
 } from './routes-map-resources.js'
@@ -191,6 +203,7 @@ import { createSqlStudioManager } from './sql-studio/manager.js'
 import { TelemetryEngine, type TelemetryContextResolverLike } from './telemetry/engine.js'
 import { createTelemetryRouteHandlers } from './telemetry/routes-telemetry.js'
 import type { TiandituConfig } from './tianditu-config.js'
+import type { CartoConfig } from './carto-config.js'
 import {
   handleTile3DAdd,
   handleTile3DAsset,
@@ -342,6 +355,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   const dbSchemaFile = join(dataDir, 'webgis-dbschema.json')
   const amapFile = join(dataDir, 'webgis-amap.json')
   const tiandituFile = join(dataDir, 'webgis-tianditu.json')
+  const cartoFile = join(dataDir, 'webgis-carto.json')
   const tile3dFile = join(dataDir, 'webgis-tile3d.json')
   const servicesFile = join(dataDir, 'webgis-services.json')
   const mapServicesFile = join(dataDir, 'webgis-map-services.json')
@@ -349,12 +363,14 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   const datasourcesFile = join(dataDir, 'webgis-datasources.json')
   const enabledFile = join(dataDir, 'webgis-enabled.json')
   const renderFile = join(dataDir, 'webgis-render.json')
+  const databasesFile = join(dataDir, 'webgis-studio-databases.json')
   const postgisPasswordRef = 'WEBGIS_POSTGIS_PASSWORD'
 
   let visionVal: VisionConfig | null = null
   let postgisVal: PostgisConfig | null = null
   let amapVal: AmapConfig | null = null
   let tiandituVal: TiandituConfig | null = null
+  let cartoVal: CartoConfig | null = null
   let tile3dVal: Tile3DConfig | null = null
   let customServicesVal: CustomMapService[] = []
   let basemapSchemesVal: BasemapSchemesState = emptyBasemapSchemesState()
@@ -635,6 +651,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     tiandituVal
       ? { ...tiandituVal, key: tiandituVal.key || (config.tiandituKey ?? '') }
       : { key: config.tiandituKey ?? '', vector: true, imagery: true }
+  const effectiveCarto = (): CartoConfig => ({ key: cartoVal?.key ?? config.cartoKey ?? '' })
   const effectiveTile3D = (): Tile3DConfig => ({
     cesiumIonToken: tile3dVal?.cesiumIonToken ?? config.cesiumIonToken ?? '',
     googleMapsApiKey: tile3dVal?.googleMapsApiKey ?? config.googleMapsApiKey ?? '',
@@ -663,6 +680,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     engine: getDuckDb(config.duckdb),
     stateFor,
     tmpRoot: join(procTempRoot, 'sql-studio'),
+    databasesFile,
     sessionWorkDir: async (sid, hint) => (await resolveSessionWorkDirDetailed(runtime, sid, hint)) ?? undefined,
     ...(config.duckdb?.timeoutMs ? { queryTimeoutMs: config.duckdb.timeoutMs } : {}),
   })
@@ -694,6 +712,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     effectiveVision,
     effectiveAmap,
     effectiveTianditu,
+    effectiveCarto,
     effectiveTile3D,
     tile3dCfg: { get: () => tile3dVal, set: (v) => { tile3dVal = v } },
     tile3dFile,
@@ -703,6 +722,8 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     bumpActivateGis,
     tiandituCfg: { get: () => tiandituVal, set: (v) => { tiandituVal = v } },
     tiandituFile,
+    cartoCfg: { get: () => cartoVal, set: (v) => { cartoVal = v } },
+    cartoFile,
     dropLayerResources,
     visionCfg: { get: () => visionVal, set: (v) => { visionVal = v } },
     postgisCfg: { get: () => postgisVal, set: (v) => { postgisVal = v } },
@@ -1086,6 +1107,8 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     route('POST', '/webgis/amap-config', handleAmapConfigPost),
     route('GET', '/webgis/tianditu-config', handleTiandituConfigGet),
     route('POST', '/webgis/tianditu-config', handleTiandituConfigPost),
+    route('GET', '/webgis/carto-config', handleCartoConfigGet),
+    route('POST', '/webgis/carto-config', handleCartoConfigPost),
     route('GET', '/webgis/tile3d-config', handleTile3DConfigGet),
     route('POST', '/webgis/tile3d-config', handleTile3DConfigPost),
     route('POST', '/webgis/tile3d/add', handleTile3DAdd),
@@ -1116,6 +1139,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     route('POST', '/webgis/basemap-schemes', handleBasemapSchemesPost),
     route('POST', '/webgis/basemap-schemes/activate', handleBasemapSchemesActivate),
     route('POST', '/webgis/basemap-schemes/remove', handleBasemapSchemesRemove),
+    route('GET', '/webgis/esri-vector-style', handleEsriVectorStyle),
     route('GET', '/webgis/telemetry-config', (req, res, url) => telemetryRoutes.handleConfigGet(req, res, url)),
     route('POST', '/webgis/telemetry-config', (req, res) => telemetryRoutes.handleConfigPost(req, res)),
     route('POST', '/webgis/telemetry/privacy-delete', (req, res) => telemetryRoutes.handlePrivacyDelete(req, res)),
@@ -1124,6 +1148,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     { match: (p) => STATIC_ASSET_PATHS.has(p), h: handleStaticAsset },
     route(null, '/webgis/events', handleEvents),
     route('GET', '/webgis/messages', handleMessagesGet),
+    route('POST', '/webgis/messages/ack', handleMessagesAck),
     route('POST', '/webgis/messages/clear', handleMessagesClear),
     route('POST', '/webgis/messages/client', handleMessagesClient),
     ...sqlStudioRouteDefs(),

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * PostgreSQL/PostGIS 工具层：库结构读取 + 只读查询，结果走图层注册表上图。
  *
  * 与 geo-tools 的 turf 工具共用同一条「产出 FeatureCollection → 注册图层(source) → 客户端

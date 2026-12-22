@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * KML 解析器（fast-xml-parser，纯 JS 回退路径）：支持 Document/Folder 内的 Placemark，
  * Point/LineString/LinearRing/Polygon/MultiGeometry（递归），ExtendedData/SchemaData 属性；
  * 坏 Placemark 跳过计数；禁用 DTD/实体。

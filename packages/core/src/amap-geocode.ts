@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 空间位置解析与地理编码统一引擎（离线中国省市区县匹配 + 高德开放平台 Web 服务 API）：
  * - 地址转点（Geocoding）：优先调用高德 `/v3/geocode/geo`（GCJ-02 自动转正为 WGS-84），未配 Key 或离线时降级内置省市区县库；
  * - 政区转面（District Polygon）：优先调用高德 `/v3/config/district?extensions=all` 拉取真实边界多边形并转为 WGS-84，

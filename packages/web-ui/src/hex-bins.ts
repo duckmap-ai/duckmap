@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 蜂窝热力图六边形归并（纯函数，浏览器/Node 双端可测）。
  *
  * 把点要素归入六边形格（pointy-top 轴向坐标系，Red Blob Games 同款），

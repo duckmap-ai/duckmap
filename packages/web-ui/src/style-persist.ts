@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 图层样式持久化屏障：样式面板 / 图层面板的样式写入是防抖 + 异步 fetch；
  * 在「保存地图 / 另存为 / 导出工程」前必须先把待冲刷的防抖编辑立即发送，并等待所有在途样式写请求完成，
  * 否则服务端序列化工程时可能仍拿到旧样式 / 旧聚合开关（保存后轮询还会把画布拉回旧样式）。

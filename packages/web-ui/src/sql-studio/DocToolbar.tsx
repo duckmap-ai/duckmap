@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 三类标签共用的文件工具栏：类型图标 + 相对路径 / 未保存 + dirty • + 保存 / ⋯ 菜单。
  * Shared file toolbar for all tab kinds: type icon, relative path / unsaved, dirty dot, save, ⋯ menu.
  */

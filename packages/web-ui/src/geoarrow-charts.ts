@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * deck.gl GeoArrow 图层构造：大文件点/线图层按 Arrow 二进制直吃（@geoarrow/deck.gl-geoarrow）。
  *
  * >10 万图层走「deck 原始数据」渲染路径时，客户端 fetch /webgis/arrow → tableFromIPC 还原 GeoArrow

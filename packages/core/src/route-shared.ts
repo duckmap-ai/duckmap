@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 宿主无关的完整 WebGIS 配置与路由共享上下文（RouteApi）。
  * 彻底移除 Cordis `ctx: Context`，改以 `runtime: HostRuntime` 统一提供日志、凭据、工作区与视觉能力。
  */
@@ -20,6 +28,7 @@ import type { SessionRegistry } from './session-registry.js'
 import type { SqlStudioManager } from './sql-studio/manager.js'
 import type { TelemetryPluginConfig } from './telemetry/types.js'
 import type { TiandituConfig } from './tianditu-config.js'
+import type { CartoConfig } from './carto-config.js'
 import type { Tile3DConfig } from './tile3d-config.js'
 import type { VisionConfig } from './vision-chain.js'
 import type { BindProjectToWorkspaceResult } from './workspace-autosave.js'
@@ -30,6 +39,7 @@ export interface DuckMapConfig {
   baseTileUrl: string
   amapKey?: string
   tiandituKey?: string
+  cartoKey?: string
   cesiumIonToken?: string
   googleMapsApiKey?: string
   defaultDataset?: string
@@ -62,6 +72,7 @@ export interface RouteApi {
   effectiveVision: () => VisionConfig | null
   effectiveAmap: () => AmapConfig
   effectiveTianditu: () => TiandituConfig
+  effectiveCarto: () => CartoConfig
   effectiveTile3D: () => Tile3DConfig
   tile3dCfg: { get: () => Tile3DConfig | null; set: (cfg: Tile3DConfig) => void }
   tile3dFile: string
@@ -71,6 +82,8 @@ export interface RouteApi {
   bumpActivateGis: (sessionId?: string) => void
   tiandituCfg: { get: () => TiandituConfig | null; set: (cfg: TiandituConfig) => void }
   tiandituFile: string
+  cartoCfg: { get: () => CartoConfig | null; set: (cfg: CartoConfig) => void }
+  cartoFile: string
   dropLayerResources: (layer: GisLayer) => void
   visionCfg: { get: () => VisionConfig | null; set: (cfg: VisionConfig | null) => void }
   postgisCfg: { get: () => PostgisConfig | null; set: (cfg: PostgisConfig | null) => void }

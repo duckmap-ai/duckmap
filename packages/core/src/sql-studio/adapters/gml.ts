@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GML 3.2 / 2.1 解析（fast-xml-parser）→ GeoJSON 几何 + 属性；支持 CRS84 / EPSG:4326 轴向处理。
  * GML 3.2 / 2.1 parsing (fast-xml-parser) into GeoJSON geometries + properties; handles CRS84 / EPSG:4326 axis order.
  */

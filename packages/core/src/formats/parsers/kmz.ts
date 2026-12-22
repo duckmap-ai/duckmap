@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * KMZ（ZIP + KML）解包器：使用 fflate 仅读取中央目录并解压选中的 KML 条目，
  * 不落用户可控路径（临时文件由调用方用随机名生成），限制条目数/单条目体积/总体积/压缩比。
  * KMZ (ZIP + KML) extractor: uses fflate to list entries then inflate only the chosen KML entry.

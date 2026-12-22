@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 多图层矢量统一执行器：
  * - `loadJsVectorLayer`：JS 解析器（KML/GPX/TopoJSON/FGB/GPKG 回退/GeoJSONL）流式行 → ≤阈值全量物化 GeoJSON；
  *   >阈值分批写入 DuckDB WKB BLOB 表（__rid/__wkb + 属性列，不依赖 spatial）+ 前 N 行抽样展示；

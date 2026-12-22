@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 像素↔经纬度换算工具（`webgis_project` / `webgis_unproject`）。 / Pixel <-> lng/lat conversion tools (`webgis_project` / `webgis_unproject`).
  *
  * ## ⚠️ 已停止开放（2026-09-13 用户决定） / ## ⚠️ No longer exposed (user decision, 2026-09-13)

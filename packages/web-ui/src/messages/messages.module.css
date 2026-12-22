@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 /* ============ 消息与诊断抽屉（地图内右侧抽屉 + 报告问题弹窗） / Messages & diagnostics drawer + report issue modal ============ */
 :global(:root) {
   --dm-msg-error: #f87171;
@@ -234,6 +244,7 @@
 .filterChip:focus-visible,
 .btn:focus-visible,
 .copyBtn:focus-visible,
+.ackBtn:focus-visible,
 .cardHead:focus-visible,
 .modalClose:focus-visible,
 .reportReset:focus-visible {
@@ -476,6 +487,17 @@
   color: var(--msg-cat);
 }
 
+.ackBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--dm-msg-success-soft, rgba(52, 211, 153, 0.16));
+  color: var(--dm-msg-success, #34d399);
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .chevron {
   flex: 0 0 auto;
   color: var(--dm-text-muted, #7b8ba3);
@@ -549,6 +571,37 @@
 .copyBtn:hover {
   border-color: var(--dm-border-strong, rgba(255, 255, 255, 0.15));
   color: var(--dm-text-strong, #ffffff);
+}
+
+.ackBtn {
+  appearance: none;
+  border: 1px solid var(--dm-msg-success, #34d399);
+  background: var(--dm-msg-success-soft, rgba(52, 211, 153, 0.16));
+  color: var(--dm-msg-success, #34d399);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+}
+
+.ackBtn:hover:not(:disabled) {
+  border-color: var(--dm-msg-success, #34d399);
+  filter: brightness(1.08);
+}
+
+.ackBtn:disabled,
+.ackBtnDone {
+  border-color: var(--dm-border, rgba(255, 255, 255, 0.1));
+  background: var(--dm-surface, rgba(255, 255, 255, 0.06));
+  color: var(--dm-text-secondary, #94a3b8);
+  cursor: default;
+  opacity: 0.85;
 }
 
 .emptyState {

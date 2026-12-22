@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 地图出图「浏览器侧」：截图（按版式比例临时调整容器重渲、定位器小图）、按布局样式合成 PNG
  * （地图 / 标题 / 副标题 / 图例 / 色带 / 指北针 / 比例尺 / 注记 / 定位器）。
  * 版式与几何来自 export-layout（纯函数）。本模块依赖 DOM canvas，仅在浏览器运行，不做 node 单测。
@@ -10,13 +18,14 @@
 import {
   layoutPage,
   northArrowPath,
+  rasterCoverScale,
   scalebarBar,
   type ExportLayoutStyle,
-  type LegendItem,
   type LayoutRect,
-  type LegendRowLayout,
   type PageLayout,
 } from './export-layout.js'
+import type { LegendDisplayRow } from './legend-model.js'
+import { drawLegendTextRow } from './legend-draw.js'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
 export interface ExportComposeOpts {
@@ -43,7 +52,7 @@ export interface ExportImageInput {
   /** 输出画布宽高。 / Output canvas width/height. */
   outW: number
   outH: number
-  items: LegendItem[]
+  rows: LegendDisplayRow[]
   opts: ExportComposeOpts
   /** 定位器截图（缩小范围的地图）；没有则不画定位器。 / Locator screenshot (the map zoomed out); no locator is drawn when absent. */
   locatorRaster?: HTMLCanvasElement | null
@@ -85,73 +94,15 @@ function drawCover(ctx: CanvasRenderingContext2D, raster: HTMLCanvasElement, rec
   ctx.restore()
 }
 
-/** 每个输出像素对应几个地图光栅像素（比例尺换算用）。 / How many map raster pixels correspond to one output pixel (used for scale-bar conversion). */
-export function exportPixelsPerRasterPixel(layout: PageLayout, raster: HTMLCanvasElement): number {
+/** 排版地图矩形对实际光栅的 cover 缩放 s：每 1 个光栅像素铺成 s 个输出像素（比例尺换算用）。 / Cover scale s: output pixels per raster pixel (used for scale-bar conversion). */
+export function exportRasterScale(layout: PageLayout, raster: { width: number; height: number }): number {
   if (raster.width <= 0 || raster.height <= 0) return 1
-  return Math.max(layout.map.w / raster.width, layout.map.h / raster.height)
+  return rasterCoverScale(layout.map.w, layout.map.h, raster.width, raster.height)
 }
 
 function roundRectPath(ctx: CanvasRenderingContext2D, rect: LayoutRect, radius: number): void {
   ctx.beginPath()
   ctx.roundRect(rect.x, rect.y, rect.w, rect.h, radius)
-}
-
-function drawLegendRow(
-  ctx: CanvasRenderingContext2D,
-  row: LegendRowLayout,
-  item: LegendItem,
-  fs: number,
-  numbered: boolean,
-  index: number,
-): void {
-  let chipX = row.x
-  const chipH = row.h * 0.6
-  const chipW = Math.max(6, chipH)
-  if (numbered) {
-    // 编号圆点与地图上的要素序号对应，这里只做面板里的序号 / Numbered dots correspond to feature indices on the map; this only renders the index inside the panel.
-    const r = fs * 0.55
-    ctx.beginPath()
-    ctx.arc(row.x + r, row.y + row.h / 2, r, 0, Math.PI * 2)
-    ctx.fillStyle = '#0f172a'
-    ctx.fill()
-    ctx.fillStyle = '#fff'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.font = `600 ${Math.round(fs * 0.8)}px ${SANS}`
-    ctx.fillText(String(index + 1), row.x + r, row.y + row.h / 2 + 1)
-    ctx.textAlign = 'start'
-    ctx.textBaseline = 'alphabetic'
-    chipX = row.x + fs * 1.6
-  }
-  const chipY = row.y + row.h * 0.2
-  if (item.kind === 'circle') {
-    ctx.beginPath()
-    ctx.arc(chipX + chipW / 2, row.y + row.h / 2, chipH / 2 - 1, 0, Math.PI * 2)
-    ctx.fillStyle = item.fill
-    ctx.fill()
-    ctx.lineWidth = Math.max(1, fs * 0.06)
-    ctx.strokeStyle = item.stroke
-    ctx.stroke()
-  } else if (item.kind === 'line') {
-    ctx.beginPath()
-    ctx.moveTo(chipX, row.y + row.h / 2)
-    ctx.lineTo(chipX + chipW, row.y + row.h / 2)
-    ctx.lineWidth = Math.max(2, chipH / 3)
-    ctx.strokeStyle = item.stroke
-    ctx.stroke()
-  } else {
-    ctx.fillStyle = item.fill
-    ctx.fillRect(chipX, chipY, chipW, chipH)
-    ctx.strokeStyle = item.stroke
-    ctx.lineWidth = 1
-    ctx.strokeRect(chipX + 0.5, chipY + 0.5, chipW - 1, chipH - 1)
-  }
-  const textX = chipX + chipW + fs * 0.5
-  ctx.fillStyle = '#1e293b'
-  ctx.textBaseline = 'middle'
-  ctx.font = `400 ${fs}px ${SANS}`
-  ctx.fillText(fitText(ctx, item.name + (item.note ? ` ${item.note}` : ''), Math.max(0, row.x + row.w - textX)), textX, row.y + row.h / 2)
-  ctx.textBaseline = 'alphabetic'
 }
 
 function drawNorth(ctx: CanvasRenderingContext2D, rect: LayoutRect): void {
@@ -199,7 +150,7 @@ function drawScaleBar(ctx: CanvasRenderingContext2D, rect: LayoutRect, metersPer
 function drawPage(
   ctx: CanvasRenderingContext2D,
   layout: PageLayout,
-  items: LegendItem[],
+  rows: readonly LegendDisplayRow[],
   opts: ExportComposeOpts,
   raster: HTMLCanvasElement,
   locatorRaster: HTMLCanvasElement | null,
@@ -260,10 +211,19 @@ function drawPage(
       ctx.fillText(fitText(ctx, opts.legendCaption, box.w - fs * 1.4), box.x + fs * 0.7, box.y + fs * 0.7 + fs * 0.95)
     }
   }
-  const rows = layout.legend?.rows ?? []
-  rows.forEach((row, i) => {
-    const item = items[i]
-    if (item) drawLegendRow(ctx, row, item, fs, layout.legend!.numbered, i)
+  const shownRows = layout.legend?.rows ?? []
+  const layouts = layout.legend?.layouts ?? []
+  shownRows.forEach((row, i) => {
+    const rect = layouts[i]
+    if (!rect) return
+    if (layout.legend?.numbered && row.kind === 'entry') {
+      // 编号圆点与地图上的要素序号对应 / Numbered dots correspond to feature indices on the map.
+      let lastEntryIndex = -1
+      for (let j = 0; j <= i; j++) if (shownRows[j]?.kind === 'entry') lastEntryIndex += 1
+      drawLegendTextRow(ctx, row, rect, fs, { numbered: { index: Math.max(0, lastEntryIndex) } })
+    } else {
+      drawLegendTextRow(ctx, row, rect, fs)
+    }
   })
 
   // 色带图例 / Color ramp legend.
@@ -278,11 +238,9 @@ function drawPage(
     ctx.fillStyle = '#64748b'
     ctx.font = `400 ${Math.round(fs * 0.8)}px ${SANS}`
     ctx.textAlign = 'center'
-    layout.ramp.steps.forEach((step, i) => {
-      const item = items[i]
-      if (!item) return
+    layout.ramp.steps.forEach((step) => {
       const cx = step.label.x + step.label.w / 2
-      ctx.fillText(fitText(ctx, item.name, step.label.w), cx, step.label.y + step.label.h * 0.8)
+      ctx.fillText(fitText(ctx, step.text ?? '', step.label.w), cx, step.label.y + step.label.h * 0.8)
     })
     ctx.textAlign = 'start'
   }
@@ -319,12 +277,16 @@ function drawPage(
 /** 等 map 空闲（含 3s 兜底超时）。 / Waits until the map is idle (with a 3s fallback timeout). */
 export function waitMapIdle(map: MapLibreMap, timeoutMs = 3000): Promise<void> {
   return new Promise((resolve) => {
-    const timer = setTimeout(done, timeoutMs)
-    function done(): void {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
+      map.off('idle', done)
       resolve()
     }
-    map.once('idle', done)
+    const timer = setTimeout(done, timeoutMs)
+    map.on('idle', done)
   })
 }
 
@@ -419,13 +381,13 @@ export async function captureMapLocator(map: MapLibreMap, aspect: number, zoomOu
  * Returns a new canvas; the caller handles download/upload.
  */
 export function composeExportImage(input: ExportImageInput): HTMLCanvasElement {
-  const { raster, outW, outH, items, opts, locatorRaster = null } = input
+  const { raster, outW, outH, rows, opts, locatorRaster = null } = input
   const out = createCanvas(outW, outH)
   const ctx = out.getContext('2d')
   if (!ctx) return out
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, outW, outH)
-  const layout = layoutPage(outW, outH, items, {
+  const layout = layoutPage(outW, outH, rows, {
     style: opts.layoutStyle,
     title: opts.title,
     subtitle: opts.subtitle,
@@ -435,7 +397,7 @@ export function composeExportImage(input: ExportImageInput): HTMLCanvasElement {
     note: opts.note,
     locator: opts.locator && opts.layoutStyle === 'editorial',
   })
-  drawPage(ctx, layout, items, opts, raster, locatorRaster)
+  drawPage(ctx, layout, rows, opts, raster, locatorRaster)
   return out
 }
 

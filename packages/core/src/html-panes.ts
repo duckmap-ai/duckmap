@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 地图 iframe panes 分屏视图：宿主机安全只读静态文件服务 + 会话状态管理 + AI 工具。
  * Map iframe split-pane view: secure host read-only static file server, session state management, and AI tools.
  *

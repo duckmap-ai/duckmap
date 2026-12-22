@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 笔记本标签主容器：运行控制（单格/全部/停止/错误策略）、添加单元格、4 种导出、快照状态与文件工具栏。
  * Notebook tab container: runner controls (single/run-all/stop/on-error), add cells, 4 exports, DocToolbar.
  */

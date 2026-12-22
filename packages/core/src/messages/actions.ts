@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 分析动作记录器（SQL Console / 空间大数据 → 消息中心）。
  * 负责动作目录白名单、生命周期（begin → 终态）、标题/详情生成、错误归类与客户端上报。
  * Analysis-action recorder: begin/finish lifecycle, summary whitelists, error classification.

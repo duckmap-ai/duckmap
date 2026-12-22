@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 高德开放平台配置：Web 服务 API Key 只存 DSH 凭据存储（GUI 配置文件仅保留凭据引用，绝不落盘明文）。
  * 设置页 GET 只回掩码（「前 4 + **** + 后 4」）；地理编码与行政区边界服务在宿主进程内直接消费内存完整值。
  *

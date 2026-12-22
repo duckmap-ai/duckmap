@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import type { JSX } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import styles from './webgis.module.css'
@@ -20,7 +30,6 @@ import {
   DEFAULT_CONTINUOUS_RAMP_ID,
   defaultChartSymbol,
   defaultVisualStyle,
-  formatGraduatedRange,
   getContinuousRamp,
   isDefaultVisualStyle,
   MAP_STYLE_PRESETS,
@@ -29,6 +38,7 @@ import {
 } from '@duckmap/shared/map-style-presets'
 import { postLayerAction } from './layers-rev.js'
 import { registerStyleFlush, trackStylePersist } from './style-persist.js'
+import { thematicClassLabels } from './legend-model.js'
 import { DEFAULT_CLUSTER_TOLERANCE_M } from '@duckmap/shared/coincident-cluster'
 
 const PERSIST_DEBOUNCE_MS = 180
@@ -70,18 +80,6 @@ function resolveInitialStyle(layer: LayerSummary): LayerVisualStyle {
     strokeWidth: layer.pointStrokeWidth,
     labelField: detected,
   })
-}
-
-/** 计算每一级的可读区间文案（如 `2 – 2.56`）。 / Build human-readable range labels for each graduated class (e.g. `2 – 2.56`). */
-function classRangeLabels(th: ThematicSpec): string[] {
-  const n = th.colors.length
-  const out: string[] = []
-  for (let i = 0; i < n; i++) {
-    const lo = i === 0 ? (th.min ?? null) : (th.breaks[i - 1] ?? null)
-    const hi = i === n - 1 ? (th.max ?? null) : (th.breaks[i] ?? null)
-    out.push(formatGraduatedRange(lo, hi))
-  }
-  return out
 }
 
 export interface StyleDrawerProps {
@@ -619,7 +617,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     if (chartDraft) commitChart(undefined, true)
   }
 
-  const rangeLabels = useMemo(() => (gradSpec ? classRangeLabels(gradSpec) : []), [gradSpec])
+  const rangeLabels = useMemo(() => (gradSpec ? thematicClassLabels(gradSpec) : []), [gradSpec])
 
   const selectedFillColor = useMemo(() => {
     if (!gradSpec || gradSpec.colors.length === 0) return '#3b82f6'

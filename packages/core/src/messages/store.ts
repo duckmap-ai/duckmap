@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 按会话隔离的内存消息日志存储（环形上限 500、2 秒内同类事件合并、最近命令环形缓冲）。
  * 分析动作（SQL Console / 空间大数据）以 actionId 为索引支持 begin → 终态原位更新。
  * Per-session in-memory message log store (ring cap 500, 2s duplicate merge, recent-command ring).
@@ -12,6 +20,7 @@ import {
   emptyMessageAnalysisCounts,
   emptyMessageCounts,
   isMessageCategory,
+  summarizePendingProblems,
   type AnalysisActionInfo,
   type AnalysisActionKey,
   type AnalysisActionLinked,
@@ -44,6 +53,7 @@ export interface RecordMessageInput {
   count?: number
   lastTs?: number
   redactions?: number
+  acknowledged?: boolean
   /** false 时禁用 2 秒合并（用于回放/显式导入）。 */
   dedupe?: boolean
   /** 结构化分析动作信息；存在时绕过 2 秒合并并进入 action 索引。 */
@@ -278,6 +288,7 @@ export class SessionMessageStore {
       count: Math.max(1, finitePositiveInt(input.count) ?? 1),
       ...(input.lastTs && Number.isFinite(input.lastTs) ? { lastTs: Math.floor(input.lastTs) } : {}),
       ...(redactions > 0 ? { redactions } : {}),
+      ...(input.acknowledged ? { acknowledged: true } : {}),
       ...(analysis ? { analysis } : {}),
     }
     b.entries.push(entry)
@@ -396,6 +407,8 @@ export class SessionMessageStore {
       else delete entry.code
       entry.durationMs = durationMs
       entry.lastTs = ts
+      // 终态结果可能产生新的问题，清除先前的确认状态让其重新提示。 / A final outcome may become a new problem, so clear prior acknowledgement.
+      if (entry.acknowledged) delete entry.acknowledged
       entry.analysis = cloneAnalysisActionInfo(info)
       if (redactions > 0) entry.redactions = (entry.redactions ?? 0) + redactions
       const idx = b.entries.indexOf(entry)
@@ -492,17 +505,21 @@ export class SessionMessageStore {
         cap: this.cap,
         dropped: 0,
         counts: emptyMessageCounts(),
+        pendingProblems: 0,
         analysis: emptyMessageAnalysisCounts(),
         persisted: null,
       }
     }
     const b = this.bucket(sessionId)
+    const pending = summarizePendingProblems(b.entries)
     return {
       rev: b.rev,
       total: b.entries.length,
       cap: this.cap,
       dropped: b.dropped,
       counts: this.countsOf(b.entries),
+      pendingProblems: pending.pendingProblems,
+      ...(pending.pendingProblemCategory ? { pendingProblemCategory: pending.pendingProblemCategory } : {}),
       analysis: analysisCountsOf(b.entries),
       persisted: b.persisted ? { ...b.persisted } : null,
     }
@@ -549,6 +566,22 @@ export class SessionMessageStore {
     b.dropped = 0
     b.analysisIndex.clear()
     b.rev += 1
+    return this.view(sessionId)
+  }
+
+  /** 确认消息（按 seq）：确认后的消息不再计入底部状态栏待处理问题数。 / Acknowledge messages by seq so they stop counting as pending problems in the bottom status bar. */
+  acknowledge(sessionId: string | undefined, seqs: readonly number[]): SessionMessagesView {
+    const b = this.buckets.get(bucketKey(sessionId))
+    if (!b) return this.view(sessionId)
+    const wanted = new Set(seqs.filter((seq) => Number.isFinite(seq)).map((seq) => Math.floor(seq)))
+    let changed = false
+    for (const entry of b.entries) {
+      if (wanted.has(entry.seq) && !entry.acknowledged) {
+        entry.acknowledged = true
+        changed = true
+      }
+    }
+    if (changed) b.rev += 1
     return this.view(sessionId)
   }
 

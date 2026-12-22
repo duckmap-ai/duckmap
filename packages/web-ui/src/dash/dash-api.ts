@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 停靠面板看板侧轻量 API（独立打包进 dash chunk；不依赖编辑器运行时）。
  * Lightweight dashboard API for the dock pane (bundled into dash chunk; no editor runtime dependency).
  */

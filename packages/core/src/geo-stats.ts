@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 空间统计（纯 TS / turf）：核密度、平均最近邻、全局 Moran's I。
  * 全部为纯函数、返回结构化结果（ok:false + 中文消息或 ok:true + 统计量），供 geo-tools 包装。
  *

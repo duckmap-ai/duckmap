@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 匿名身份与密码学派生模块：
  * - 惰性 3 层 UID 算法（仅在用户明确授权或主动提交反馈时触发，未同意期间绝对零系统探测！）
  * - 纯 64 位小写 Hex HMAC-SHA256，不可逆、零 PII、防碰撞、跨会话稳定

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 独立本地 HTTP 服务器（零 DSH 依赖）。
  * - `/webgis/*`：直接转发给 `DuckMapApp.handleHttpRequest`；
  * - 其余路径：若提供 `spaDir`（如 `@duckmap/web-ui/dist-spa`），则以安全静态文件服务直接托管完整浏览器工作台。

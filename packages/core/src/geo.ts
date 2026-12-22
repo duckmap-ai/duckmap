@@ -5,6 +5,14 @@
 // matrix indexing as possibly undefined; this module faithfully ports terrain-free camera math, verified
 // by standalone unit tests (roundtrip & numerical parity with MapLibre), while index.ts checks exported types.
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 纯函数投影数学：截图像素 ↔ 经纬度互转（host 侧）。
  *
  * 从 maplibre-gl 的 Transform（src/geo/transform.ts）移植，

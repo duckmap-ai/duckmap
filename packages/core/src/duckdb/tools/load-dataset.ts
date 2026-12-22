@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import { normalizeFC, type GisLayer, type LayerSummary } from '../../geo-processing.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
 /** 单一文件加载入口，所有 CSV（包括安全下载的远程文件）共用摄取逻辑。 / Single file-loading entry point; all CSVs (including safely downloaded remote files) share this ingestion logic. */

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 「保存到工作区」对话框：选择目录 + 文件名，自动校验文件名与扩展名。
  * "Save to workspace" dialog: pick a directory and file name, validates the file name.
  */

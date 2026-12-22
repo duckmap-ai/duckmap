@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 统一空间网格分层抽样引擎（DuckDB 空间轮询 SQL + 单遍流式 JS 空间均衡抽样器）。
  *
  * 彻底解决传统 `LIMIT 50000`（按文件/行政区排序截断导致地图半边空白）与朴素 `USING SAMPLE`

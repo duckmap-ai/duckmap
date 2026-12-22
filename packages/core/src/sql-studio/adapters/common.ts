@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 在线服务适配器公共工具：URL 校验/合并、受限抓取（经注入 fetch 实现 SSRF 防护）、错误映射、JSON/字段工具。
  * Shared adapter utilities: URL validation/merging, guarded fetch (through injected fetch with SSRF protection), error mapping, JSON/field helpers.
  */

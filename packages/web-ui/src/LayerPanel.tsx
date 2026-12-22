@@ -1,5 +1,16 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import type { JSX } from 'react'
 import { type ChangeEvent, type ComponentType, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import styles from './webgis.module.css'
 import { sessionUrl } from './sessionUrl.js'
@@ -32,6 +43,7 @@ import { useOptionalHostBridge } from './bridge/context.js'
 import { listUiExtensions } from './bridge/types.js'
 import { saveExportBlob } from './save-adapter.js'
 import type { WebgisKey, WebgisT } from './webgis-i18n.js'
+import { useWorkbenchTopbarSlot } from './workbench/topbar-slot.js'
 
 /** DrawToolbar（draw 懒 chunk）的 props（镜像自 DrawToolbar.tsx 实际签名）。 / Props of DrawToolbar (draw lazy chunk), mirroring the actual signature in DrawToolbar.tsx. */
 interface DrawToolbarProps {
@@ -199,9 +211,47 @@ function LayersIcon(): JSX.Element {
   )
 }
 
+/** 图层模块标题栏的小号图层图标。 / Compact layers icon for the layer module header. */
+function LayersMiniIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+      <path d="m3 12 9 5 9-5" />
+      <path d="m3 16 9 5 9-5" />
+    </svg>
+  )
+}
+
+/** 顶栏快速导出快捷键展示文案（纯展示，mac 用 ⌘⇧E，其他用 Ctrl+Shift+E）。 / Topbar quick-export shortcut label for display only. */
+function quickExportShortcutLabel(): string {
+  const platform = typeof navigator !== 'undefined' ? (navigator.platform || '') : ''
+  return /Mac|iPhone|iPad/.test(platform) ? '⌘⇧E' : 'Ctrl+Shift+E'
+}
+
+/** 快速下载 PNG 图标（相机/下载）。 / Quick-download PNG icon. */
+function QuickExportIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.8h4a1.5 1.5 0 0 1 1.2.6L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-8Z" />
+      <circle cx="12" cy="12.5" r="3.2" />
+    </svg>
+  )
+}
+
+/** 工作台顶栏地图菜单的地图定位图标。 / Map pin icon for the workbench topbar map menu. */
+function MapPinMiniIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z" />
+      <circle cx="12" cy="10" r="2.4" />
+    </svg>
+  )
+}
+
 /**
  * 图层面板：列出所有图层（dataset / result_* / db_* / import_*），支持显隐、右键菜单
  * （查看属性 / 导出 geojson|csv|shp / 删除）与文件导入（shp/zip/csv/geojson）。
+ * 保存菜单与顶栏快捷按钮提供快速下载 PNG / 复制 PNG / 排版出图；画布图例与出图图例共用 showLegend 语义；
  * 头部【出图】打开出图弹窗（MapView 持有，也可由 AI 工具 webgis_export_map 触发）；
  * 【创建】按钮按需展开绘图工具条（面板下方），创建要素保存为新图层。
  * 面板可收起为一个可拖动的悬浮图标；操作走 host 路由，变更由 MapView 的 1s 轮询回显。
@@ -243,6 +293,10 @@ export function LayerPanel(props: {
   mapRef: { current: MapLibreMap | null }
   onDrawingActive: (active: boolean) => void
   onExportMap?: () => void
+  /** 快速下载当前地图视口 PNG。 / Quick-download the current map viewport as PNG. */
+  onQuickExport?: () => void
+  /** 复制当前地图视口 PNG 到剪贴板。 / Copy the current map viewport PNG to the clipboard. */
+  onCopyPng?: () => void
   onAskProjectImportMode?: (fileName: string) => Promise<'merge' | 'replace' | null>
   onZoomToTile3D?: (layerId: string) => void
   onRefreshState?: () => void
@@ -254,12 +308,20 @@ export function LayerPanel(props: {
   collapseRequestSeq?: number
   /** 内嵌/窄屏形态建议默认折叠图层面板，保留画布空间。 */
   preferCollapsed?: boolean
+  /** 面板展开/收起状态变化（供画布图例避让等上层浮层使用）。 / Panel open/collapsed state changes (for overlay avoidance). */
+  onOpenChange?: (open: boolean) => void
+  /** 卷帘对比是否进行中（显示提示条；导出入口仍走 compare.exportBlocked 守卫）。 / Whether swipe compare is active (shows a banner; export entries still use the compare guard). */
+  compareActive?: boolean
 }): JSX.Element {
   const hostBridge = useOptionalHostBridge()
+  const topbarMenuSlot = useWorkbenchTopbarSlot()
   const layerPanelMenuExtensions = listUiExtensions(hostBridge, 'layer-panel-menu')
   const layerLayerMenuExtensions = listUiExtensions(hostBridge, 'layer-panel-layer-menu')
   /** 新开会话默认收起为精致 36px 胶囊；数据加载成功（图层数增加）时自动展开（内嵌窄屏保持收起）。 / New sessions start collapsed as a compact 36px pill; expands automatically when data loads successfully (stays collapsed in embedded compact mode). */
   const [open, setOpen] = useState(() => !props.preferCollapsed && props.layers.length > 0)
+  useEffect(() => {
+    props.onOpenChange?.(open)
+  }, [open, props.onOpenChange])
   /** 收起过渡态：先播放退出动画，结束后再切换为折叠胶囊，避免瞬间闪切。 / Closing transition: play the exit animation first, then swap to the collapsed pill to avoid an abrupt jump. */
   const [closing, setClosing] = useState(false)
   const closingRef = useRef(false)
@@ -935,7 +997,7 @@ export function LayerPanel(props: {
     }
   }
 
-  /** 新建空白画布（先冲刷当前有图层地图，再切空，遵循严格懒创建不生成空文件）。 */
+  /** 新建地图（同一会话 / 同一端口内切换工作区地图；先冲刷当前有图层地图，再切空，遵循严格懒创建不生成空文件）。 */
   const createNewWorkspaceMap = async (): Promise<void> => {
     setSwitcherPos(null)
     setBusy(true)
@@ -1464,36 +1526,6 @@ export function LayerPanel(props: {
     }
   }
 
-  if (!open) {
-    // 折叠态：固定停靠在左上角指北针控件（NavigationControl）下方，像「测量」一样常驻可点。
-    // 不参与拖动：拖动位置会让按钮跑出视野/被地图控件遮挡，导致"收起后找不回来"。
-    // Collapsed state: docked below the top-left compass control (NavigationControl), always clickable like "Measure".
-    // Not draggable: dragging could move the button out of view or behind map controls, making it "lost after collapsing".
-    return (
-      <button
-        type="button"
-        className={styles.layerPanelPill}
-        style={{ maxWidth: 'calc(100% - 70px)' }}
-        onClick={() => {
-          autoCollapsedByWidthRef.current = false
-          const mw = props.mapWidth ?? 0
-          manualOpenAtNarrowRef.current = mw > 0 && mw < minExpandMapW
-          if (mw > 0 && pos && pos.x + panelWidthNow + PANEL_RIGHT_SAFE > mw) {
-            setPos({ x: Math.max(PANEL_POS_DEFAULT.x, mw - panelWidthNow - PANEL_RIGHT_SAFE), y: pos.y })
-          }
-          cancelPanelClose()
-          setOpen(true)
-        }}
-        title={props.t('layer.panelIconTitle')}
-      >
-        <DuckMapMark />
-        <LayersIcon />
-        <span>{props.t('layer.panelToggle', { n: String(props.layers.length) })}</span>
-        <span className={styles.layerPanelPillArrow} aria-hidden="true">▸</span>
-      </button>
-    )
-  }
-
   const hasLayers = props.layers.length > 0
   // 绝不把未知/空状态美化成“已保存”：有图层但服务端未给出状态时，默认显示“未保存到工作区”
   const autoSaveStatus: WorkspaceAutoSaveStatus | null = hasLayers
@@ -1551,12 +1583,182 @@ export function LayerPanel(props: {
     ? Math.max(180, props.mapWidth - effPos.x - PANEL_RIGHT_SAFE)
     : undefined
 
+  // 地图一级菜单（地图切换 / 自动保存 / 添加 / 分析 / 导出）：优先 Portal 到工作台顶栏，
+  // 顶栏被显式关闭时降级为图层模块上方的独立工具条（保持与图层列表分离）。
+  // Map-level menu (map switcher / auto-save / Add / Analysis / Export): portaled into the workbench
+  // topbar; falls back to a standalone toolbar above the layer module when the topbar is explicitly off.
+  const mapMenuControls = (
+    <div className={styles.mapMenuGroup} role="toolbar" aria-label={props.t('layer.layersLabel')}>
+      <button
+        type="button"
+        className={styles.layerMapSwitcherBtn}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          clickIfNotDragged(() => {
+            setAddMenuPos(null)
+            setExportMenuPos(null)
+            setSaveMenuPos(null)
+            setSwitcherPos((prev) => {
+              if (prev) return null
+              void refreshWorkspaceMaps()
+              return { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }
+            })
+          })
+        }}
+        title={mapSwitcherTitle}
+      >
+        <span className={styles.mapMenuPin} aria-hidden="true"><MapPinMiniIcon /></span>
+        <span className={styles.layerPanelTitleName}>{props.mapName || props.t('layer.unsavedMap')}</span>
+        <span className={styles.layerMapSwitcherChevron} aria-hidden="true">▾</span>
+      </button>
+      {hasLayers && autoSaveStatus && autoSaveLabel && (
+        <button
+          type="button"
+          className={`${styles.autoSavePill}${
+            autoSaveStatus === 'error'
+              ? ` ${styles.autoSavePillError}`
+              : autoSaveStatus === 'unsaved' || autoSaveStatus === 'external' || autoSaveStatus === 'no-workspace'
+                ? ` ${styles.autoSavePillWarn}`
+                : ''
+          }`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => void flushWorkspaceAutoSaveNow()}
+          title={autoSaveTitle}
+        >
+          <span className={styles.autoSavePillDot} aria-hidden="true" />
+          <span className={styles.autoSavePillLabel}>{autoSaveLabel}</span>
+        </button>
+      )}
+      <span className={styles.mapMenuDivider} aria-hidden="true" />
+      <button
+        type="button"
+        className={styles.mapMenuIconBtn}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          clickIfNotDragged(() => {
+            setSwitcherPos(null)
+            setAddMenuPos(null)
+            setExportMenuPos(null)
+            setSaveMenuPos(null)
+            props.onQuickExport?.()
+          })
+        }}
+        disabled={!props.onQuickExport}
+        title={props.t('export.quickDownloadTip', { shortcut: quickExportShortcutLabel() })}
+        aria-label={props.t('export.quickDownload')}
+      >
+        <QuickExportIcon />
+      </button>
+      <button
+        type="button"
+        className={`${styles.mapMenuTrigger}${drawingOpen ? ` ${styles.mapMenuTriggerActive}` : ''}`}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          clickIfNotDragged(() => {
+            setSwitcherPos(null)
+            setExportMenuPos(null)
+            setSaveMenuPos(null)
+            setAddMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+          })
+        }}
+        disabled={busy}
+        title={props.t('layer.addMenuTitle')}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <span>{busy ? props.t('layer.importBusy') : props.t('layer.addBtn')}</span>
+        <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
+      </button>
+      <button
+        type="button"
+        className={styles.mapMenuTrigger}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          clickIfNotDragged(() => {
+            setSwitcherPos(null)
+            setAddMenuPos(null)
+            setSaveMenuPos(null)
+            setExportMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+          })
+        }}
+        title={props.t('layer.analysisMenuTitle')}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <span>{props.t('layer.analysisBtn')}</span>
+        <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
+      </button>
+      <button
+        type="button"
+        className={styles.mapMenuTrigger}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          clickIfNotDragged(() => {
+            setSwitcherPos(null)
+            setAddMenuPos(null)
+            setExportMenuPos(null)
+            setSaveMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+          })
+        }}
+        disabled={busy}
+        title={props.t('project.saveMenuTitle')}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <span>{props.t('project.saveBtn')}</span>
+        <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
+      </button>
+    </div>
+  )
+
   return (
     <>
+      {topbarMenuSlot && createPortal(mapMenuControls, topbarMenuSlot)}
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".xlsx,.xls,.shp,.zip,.csv,.geojson,.json,.geojsonl,.geojsonseq,.ndjson,.mbtiles,.pmtiles,.parquet,.geoparquet,.gpkg,.kml,.kmz,.gpx,.topojson,.fgb,.tab,.mif,.dmap,.dmapkg,.rgispkg"
+        hidden
+        onChange={(e) => void onFileChange(e)}
+      />
+      {!open ? (
+        <>
+          {!topbarMenuSlot && (
+            <div className={`${styles.mapMenuFallbackCard} ${styles.mapMenuFallbackCardCollapsed}`}>
+              {mapMenuControls}
+            </div>
+          )}
+          <button
+            type="button"
+            className={topbarMenuSlot ? styles.layerPanelPill : `${styles.layerPanelPill} ${styles.layerPanelPillWithMenu}`}
+            style={{ maxWidth: 'calc(100% - 70px)' }}
+            onClick={() => {
+              autoCollapsedByWidthRef.current = false
+              const mw = props.mapWidth ?? 0
+              manualOpenAtNarrowRef.current = mw > 0 && mw < minExpandMapW
+              if (mw > 0 && pos && pos.x + panelWidthNow + PANEL_RIGHT_SAFE > mw) {
+                setPos({ x: Math.max(PANEL_POS_DEFAULT.x, mw - panelWidthNow - PANEL_RIGHT_SAFE), y: pos.y })
+              }
+              cancelPanelClose()
+              setOpen(true)
+            }}
+            title={props.t('layer.panelIconTitle')}
+          >
+            <DuckMapMark />
+            <LayersIcon />
+            <span>{props.t('layer.panelToggle', { n: String(props.layers.length) })}</span>
+            <span className={styles.layerPanelPillArrow} aria-hidden="true">▸</span>
+          </button>
+        </>
+      ) : (
       <div
         className={`${styles.layerStack}${closing ? ` ${styles.layerStackClosing}` : ''}`}
         style={{ left: effPos.x, top: effPos.y }}
       >
+        {!topbarMenuSlot && (
+          <div className={styles.mapMenuFallbackCard}>
+            {mapMenuControls}
+          </div>
+        )}
         <div
           ref={panelRef}
           className={styles.layerPanel}
@@ -1568,7 +1770,6 @@ export function LayerPanel(props: {
           }}
         >
           <div className={styles.layerPanelHead} onPointerDown={startDrag} title={props.t('layer.panelDragTitle')}>
-          <div className={styles.layerPanelTitleRow}>
             <button
               type="button"
               className={styles.layerPanelCollapseBtn}
@@ -1585,48 +1786,11 @@ export function LayerPanel(props: {
               onPointerDown={(e) => e.stopPropagation()}
             >
               <span className={styles.layerPanelToggleArrow} aria-hidden="true">▴</span>
-              <DuckMapMark />
             </button>
-            <button
-              type="button"
-              className={styles.layerMapSwitcherBtn}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect()
-                clickIfNotDragged(() => {
-                  setAddMenuPos(null)
-                  setExportMenuPos(null)
-                  setSaveMenuPos(null)
-                  setSwitcherPos((prev) => {
-                    if (prev) return null
-                    void refreshWorkspaceMaps()
-                    return { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }
-                  })
-                })
-              }}
-              title={mapSwitcherTitle}
-            >
-              <span className={styles.layerPanelTitleName}>{props.mapName || props.t('layer.unsavedMap')}</span>
-              <span className={styles.layerMapSwitcherChevron} aria-hidden="true">▾</span>
-            </button>
-            {hasLayers && autoSaveStatus && autoSaveLabel && (
-              <button
-                type="button"
-                className={`${styles.autoSavePill}${
-                  autoSaveStatus === 'error'
-                    ? ` ${styles.autoSavePillError}`
-                    : autoSaveStatus === 'unsaved' || autoSaveStatus === 'external' || autoSaveStatus === 'no-workspace'
-                      ? ` ${styles.autoSavePillWarn}`
-                      : ''
-                }`}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => void flushWorkspaceAutoSaveNow()}
-                title={autoSaveTitle}
-              >
-                <span className={styles.autoSavePillDot} aria-hidden="true" />
-                <span>{autoSaveLabel}</span>
-              </button>
-            )}
+            <span className={styles.layerPanelHeadIcon} aria-hidden="true"><LayersMiniIcon /></span>
+            <span className={styles.layerPanelHeadTitle}>{props.t('layer.layersLabel')}</span>
+            <span className={styles.layerCountBadge}>{props.layers.length}</span>
+            <span className={styles.layerPanelHeadSpacer} />
             {/* 显示左侧栏：只在 DSH 左侧任务栏收起时出现，样式与图标沿用主程序自己的按钮 / Show sidebar: appears only when the DSH left sidebar is collapsed; style and icon reuse the host's own button */}
             {sidebarCollapsed && (
               <button
@@ -1643,74 +1807,11 @@ export function LayerPanel(props: {
               </button>
             )}
           </div>
-            <div className={styles.layerPanelHeadActions}>
-              <button
-                type="button"
-                className={`${styles.layerCreateBtn}${drawingOpen && styles.layerCreateBtnActive ? ` ${styles.layerCreateBtnActive}` : ''}`}
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  clickIfNotDragged(() => {
-                    setSwitcherPos(null)
-                    setExportMenuPos(null)
-                    setSaveMenuPos(null)
-                    setAddMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
-                  })
-                }}
-                disabled={busy}
-                title={props.t('layer.addMenuTitle')}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                {busy ? props.t('layer.importBusy') : `${props.t('layer.addBtn')} ▾`}
-              </button>
-              <button
-                type="button"
-                className={styles.layerImportBtn}
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  clickIfNotDragged(() => {
-                    setSwitcherPos(null)
-                    setAddMenuPos(null)
-                    setSaveMenuPos(null)
-                    setExportMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
-                  })
-                }}
-                title={props.t('layer.analysisMenuTitle')}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                {props.t('layer.analysisBtn')} ▾
-              </button>
-              <button
-                type="button"
-                className={styles.layerImportBtn}
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  clickIfNotDragged(() => {
-                    setSwitcherPos(null)
-                    setAddMenuPos(null)
-                    setExportMenuPos(null)
-                    setSaveMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
-                  })
-                }}
-                disabled={busy}
-                title={props.t('project.saveMenuTitle')}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                {props.t('project.saveBtn')} ▾
-              </button>
+          {props.compareActive && (
+            <div className={styles.layerCompareBanner} role="status" data-compare-banner="">
+              {props.t('layer.compareBanner')}
             </div>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".xlsx,.xls,.shp,.zip,.csv,.geojson,.json,.geojsonl,.geojsonseq,.ndjson,.mbtiles,.pmtiles,.parquet,.geoparquet,.gpkg,.kml,.kmz,.gpx,.topojson,.fgb,.tab,.mif,.dmap,.dmapkg,.rgispkg"
-              hidden
-              onChange={(e) => void onFileChange(e)}
-            />
-          </div>
-          <div className={styles.layerSubCard}>
-          <div className={styles.layerSubCardHead}>
-            <span>{props.t('layer.layersLabel')}</span>
-            <span className={styles.layerCountBadge}>{props.layers.length}</span>
-          </div>
+          )}
           <div
             className={styles.layerList}
             onDragOver={(e) => {
@@ -1953,7 +2054,6 @@ export function LayerPanel(props: {
               )
             })()}
           </div>
-          </div>
           <span
             className={`${styles.layerResizeHandle} ${styles.layerResizeRight}`}
             title={props.t('layer.panelResizeTitle')}
@@ -1985,6 +2085,7 @@ export function LayerPanel(props: {
           <div className={styles.layerEmpty}>{props.t('layer.drawLoading')}</div>
         ))}
       </div>
+      )}
       {switcherPos && (
         <div
           className={styles.layerMenuOverlay}
@@ -2217,6 +2318,48 @@ export function LayerPanel(props: {
             <button
               type="button"
               className={styles.layerMenuItem}
+              disabled={!props.onQuickExport}
+              title={props.t('export.quickDownloadTip', { shortcut: quickExportShortcutLabel() })}
+              onClick={() => {
+                setSaveMenuPos(null)
+                props.onQuickExport?.()
+              }}
+            >
+              <span>{props.t('export.quickDownload')}</span>
+              <span className={styles.layerMenuShortcut}>{quickExportShortcutLabel()}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.layerMenuItem}
+              disabled={!props.onCopyPng}
+              title={props.t('export.copyPngTip')}
+              onClick={() => {
+                setSaveMenuPos(null)
+                props.onCopyPng?.()
+              }}
+            >
+              <span>{props.t('export.copyPng')}</span>
+            </button>
+            {props.onExportMap && (
+              <>
+                <div className={styles.layerMenuDivider} />
+                <button
+                  type="button"
+                  className={styles.layerMenuItem}
+                  title={props.t('project.exportMap')}
+                  onClick={() => {
+                    setSaveMenuPos(null)
+                    props.onExportMap?.()
+                  }}
+                >
+                  <span>{props.t('export.layoutExport')}</span>
+                </button>
+              </>
+            )}
+            <div className={styles.layerMenuDivider} />
+            <button
+              type="button"
+              className={styles.layerMenuItem}
               disabled={busy}
               title={props.t('project.packageMapTip')}
               onClick={() => {
@@ -2225,18 +2368,6 @@ export function LayerPanel(props: {
               }}
             >
               {props.t('project.packageMap')}
-            </button>
-            <button
-              type="button"
-              className={styles.layerMenuItem}
-              disabled={!props.onExportMap}
-              title={props.t('layer.exportMap')}
-              onClick={() => {
-                setSaveMenuPos(null)
-                props.onExportMap?.()
-              }}
-            >
-              {props.t('project.exportMap')}
             </button>
             {props.projectPath && (
               <>

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * Deck.gl 原生 Tile3DLayer 独立懒加载控制器（打包进独立 assets/tile3d.js，按需加载）。
  * Standalone lazy-loaded controller for Deck.gl native `Tile3DLayer` (bundled into `assets/tile3d.js`).
  *
@@ -38,6 +46,8 @@ export interface Tile3DController {
   attach(map: MapLibreMap): void
   setKeys(keys: Tile3DKeys): void
   sync(layers: LayerSummary[]): void
+  /** 出图弹窗临时隐藏 3D Tiles 图层（null 恢复）。 / Temporarily hide 3D Tiles layers for export (null restores). */
+  setExportHidden(ids: string[] | null): void
   setOnTilesetLoad(cb: ((info: Tile3DLoadedInfo) => void) | null): void
   setOnTileError(cb: ((layerId: string, name: string, message: string) => void) | null): void
   /** 获取已加载 tileset 的中心位置（供图层面板「缩放至」按钮定位）。 / Get loaded tileset center target (for the layer panel's "Zoom to" action). */
@@ -90,6 +100,7 @@ export function createTile3DController(): Tile3DController {
   let overlay: MapboxOverlay | null = null
   let keys: Tile3DKeys = { cesiumIonToken: '', googleMapsApiKey: '' }
   let currentLayers: LayerSummary[] = []
+  let exportHidden: ReadonlySet<string> | null = null
   let onLoadCb: ((info: Tile3DLoadedInfo) => void) | null = null
   let onErrorCb: ((layerId: string, name: string, message: string) => void) | null = null
   const loadedTargets = new Map<string, Tile3DLoadedInfo>()
@@ -108,7 +119,7 @@ export function createTile3DController(): Tile3DController {
   }
 
   const rebuild = (): void => {
-    const t3Layers = currentLayers.filter((l) => l.mode === 'tile3d' && l.visible && l.tile3d)
+    const t3Layers = currentLayers.filter((l) => l.mode === 'tile3d' && l.visible && l.tile3d && !exportHidden?.has(l.id))
     if (t3Layers.length === 0) {
       if (overlay) {
         try { overlay.setProps({ layers: [] }) } catch { /* ignore */ }
@@ -223,6 +234,14 @@ export function createTile3DController(): Tile3DController {
         }
       }
       rebuild()
+    },
+    setExportHidden(ids) {
+      const next = ids && ids.length > 0 ? new Set(ids) : null
+      const same = (!exportHidden && !next)
+        || (!!exportHidden && !!next && exportHidden.size === next.size && [...exportHidden].every((id) => next.has(id)))
+      if (same) return
+      exportHidden = next
+      if (overlay) rebuild()
     },
     setOnTilesetLoad(cb) {
       onLoadCb = cb

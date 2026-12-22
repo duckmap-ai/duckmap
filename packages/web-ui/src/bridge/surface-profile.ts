@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 运行态承载形态与浏览器能力探测（Surface Profile）。
  * 自动区分独立桌面浏览器（desktop）、Agent/Harness 内嵌 WebView-iframe（embedded）与 DSH 宿主插件（host-plugin），
  * 并提供零依赖纯函数探测 + 响应式 React Hook，供布局互斥、保存降级、顶栏瘦身与 WebGL 容错共用。
@@ -14,7 +22,7 @@ export interface SurfaceProfile {
   readonly mode: SurfaceMode
   /** 是否处于紧凑模式（内嵌态、URL ?compact=1 或视口宽度 < 960px）。 */
   readonly compact: boolean
-  /** 是否展示独立工作台顶栏（?topbar=0 或 host-plugin 显式关闭时为 false）。 */
+  /** 是否展示工作台顶栏（独立 / 内嵌 / DSH 宿主默认展示；仅显式 ?topbar=0 或调用方传入 showTopBar=false 时关闭）。 */
   readonly showTopBar: boolean
   /** 当前是否运行在 iframe 内部。 */
   readonly isIframe: boolean
@@ -123,7 +131,7 @@ export function detectSurfaceProfile(input: SurfaceDetectInput = {}): SurfacePro
     ? topbarParam
     : input.explicitShowTopBar !== undefined
       ? input.explicitShowTopBar
-      : mode !== 'host-plugin'
+      : true
 
   const hasPickerFn = input.hasSaveFilePicker ?? Boolean(
     win && typeof (win as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker === 'function',

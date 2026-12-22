@@ -1,15 +1,25 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import type { JSX, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature, MapMouseEvent, StyleSpecification } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
-import { AMAP_VEC_TILES, fillTiandituKey, isGcj02Basemap, type BaseMapDef } from '@duckmap/shared/basemaps'
+import { AMAP_VEC_TILES, fillBasemapKeys, isGcj02Basemap, type BaseMapDef } from '@duckmap/shared/basemaps'
 import { transformGeoJsonCoords, wgs84ToGcj02, gcj02ToWgs84 } from '@duckmap/shared/crs-gcj02'
 import { applyBaseMap, baseStyle, ensureDataLayers, EMPTY_COLLECTION } from './map-style.js'
 import { createLayerSync, type LayerSync } from './layer-sync.js'
 import type { DeckController } from './deck/controller.js'
 import type { OverlayService } from '@duckmap/shared/webgis-services'
-import { compareSummaries, clampComparePct } from './compare-logic.js'
+import { compareSummaries, clampComparePct, type CompareMode } from './compare-logic.js'
 import { RENDER_LAYER_KEY, RENDER_ROW_KEY } from './map-render-spec.js'
 import { buildClusterPopupContent, buildPopupContent } from './map-popup.js'
 import { isSelectionLayerId } from './map-highlight.js'
@@ -34,12 +44,29 @@ export interface CompareViewProps {
   baseMap: BaseMapDef
   baseTileUrl: string
   tiandituKey: string
+  cartoKey?: string
   initialView: CompareInitialView
   t: WebgisT
   onEditSelection: () => void
   onExit: () => void
   onToggleBasemap: (show: boolean) => void
   onCameraSync?: (view: CompareInitialView) => void
+  /** P1 预留：布局模式；P0 仅实现卷帘（sideBySide 仍按卷帘渲染）。 / P1: layout mode; P0 renders swipe even when sideBySide is requested. */
+  mode?: CompareMode
+  /** 左右相机同步开关（默认 true）。 / Left-to-right camera sync toggle (default true). */
+  syncView?: boolean
+  /** P1 预留：每侧独立底图；缺省回落 baseMap。 / P1: per-side basemap; falls back to baseMap. */
+  leftBaseMap?: BaseMapDef
+  rightBaseMap?: BaseMapDef
+  /** P1 预留：允许 Deck 图层参与对比。 / P1: allow Deck layers in compare. */
+  allowDeck?: boolean
+}
+
+export interface CompareViewHandle {
+  getMaps(): { left: MapLibreMap | null; right: MapLibreMap | null }
+  getSplitPct(): number
+  setSplitPct(pct: number): void
+  resetSplit(): void
 }
 
 type GisSeenMap = Record<string, {
@@ -78,11 +105,11 @@ interface ComparePopupState {
   key: number
 }
 
-/** 解析当前底图定义（填充默认瓦片与天地图 tk）。 / Resolve current basemap definition with default tiles and Tianditu key filled. */
-function effectiveBaseMapOf(def: BaseMapDef, baseTileUrl: string, tiandituKey: string): BaseMapDef {
+/** 解析当前底图定义（填充默认瓦片与天地图 tk / CartoDB key）。 / Resolve current basemap definition with default tiles and Tianditu/CartoDB keys filled. */
+function effectiveBaseMapOf(def: BaseMapDef, baseTileUrl: string, tiandituKey: string, cartoKey = ''): BaseMapDef {
   const rawUrl = def.kind === 'raster' && !def.url ? (baseTileUrl || AMAP_VEC_TILES) : def.url
-  const url = fillTiandituKey(rawUrl, tiandituKey)
-  const labelUrl = def.labelUrl ? fillTiandituKey(def.labelUrl, tiandituKey) : undefined
+  const url = fillBasemapKeys(rawUrl, tiandituKey, cartoKey)
+  const labelUrl = def.labelUrl ? fillBasemapKeys(def.labelUrl, tiandituKey, cartoKey) : undefined
   return { ...def, url, ...(labelUrl ? { labelUrl } : {}) }
 }
 
@@ -107,7 +134,7 @@ function compareMapStyle(def: BaseMapDef, showBasemap: boolean): StyleSpecificat
  * 图层卷帘对比视图：两张叠放的 MapLibre 地图（左交互、右展示裁剪），
  * 仅渲染各自选中的普通矢量/栅格图层，相机同步，中间竖向拉动条，属性点选。
  */
-export function CompareView({
+export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(function CompareView({
   sessionId,
   layers,
   leftIds,
@@ -116,13 +143,19 @@ export function CompareView({
   baseMap,
   baseTileUrl,
   tiandituKey,
+  cartoKey = '',
   initialView,
   t,
   onEditSelection,
   onExit,
   onToggleBasemap,
   onCameraSync,
-}: CompareViewProps): JSX.Element {
+  mode = 'swipe',
+  syncView = true,
+  leftBaseMap,
+  rightBaseMap,
+  allowDeck = false,
+}: CompareViewProps, ref): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
   const leftElRef = useRef<HTMLDivElement>(null)
   const rightElRef = useRef<HTMLDivElement>(null)
@@ -139,28 +172,59 @@ export function CompareView({
   const [draggingSlider, setDraggingSlider] = useState(false)
   const sliderDraggingRef = useRef(false)
 
-  const leftSummaries = useMemo(() => compareSummaries(layers, leftIds), [layers, leftIds])
-  const rightSummaries = useMemo(() => compareSummaries(layers, rightIds), [layers, rightIds])
+  const leftSummaries = useMemo(
+    () => compareSummaries(layers, leftIds, { allowDeck }),
+    [layers, leftIds, allowDeck],
+  )
+  const rightSummaries = useMemo(
+    () => compareSummaries(layers, rightIds, { allowDeck }),
+    [layers, rightIds, allowDeck],
+  )
   const summariesRef = useRef<{ left: LayerSummary[]; right: LayerSummary[] }>({ left: leftSummaries, right: rightSummaries })
   summariesRef.current = { left: leftSummaries, right: rightSummaries }
   const tRef = useRef(t)
   tRef.current = t
+  const syncViewRef = useRef(syncView)
+  syncViewRef.current = syncView
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
   const onCameraSyncRef = useRef(onCameraSync)
   onCameraSyncRef.current = onCameraSync
   const isGcj02Ref = useRef<boolean>(false)
-  const styleSigRef = useRef('')
+  const leftStyleSigRef = useRef('')
+  const rightStyleSigRef = useRef('')
   const datasetCacheRef = useRef<{ rev: number | null; data: FeatureCollection | null }>({ rev: null, data: null })
   const datasetPromiseRef = useRef<Promise<FeatureCollection | null> | null>(null)
   const runSideRef = useRef<(side: 'left' | 'right', force?: boolean) => Promise<void>>(async () => {})
   const handleMapClickRef = useRef<(e: MapMouseEvent) => void>(() => {})
 
-  const effectiveBaseMap = useMemo(
-    () => effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey),
-    [baseMap, baseTileUrl, tiandituKey],
+  useImperativeHandle(ref, () => ({
+    getMaps: () => ({ left: leftMapRef.current, right: rightMapRef.current }),
+    getSplitPct: () => splitPctRef.current,
+    setSplitPct: (pct: number) => {
+      const next = clampComparePct(pct)
+      splitPctRef.current = next
+      setSplitPct(next)
+    },
+    resetSplit: () => {
+      splitPctRef.current = 50
+      setSplitPct(50)
+    },
+  }), [])
+
+  /** 左/右底图（P1 可独立指定，缺省回落主底图）。 / Left/right basemaps (P1 per-side override; defaults to baseMap). */
+  const leftEffectiveBaseMap = useMemo(
+    () => effectiveBaseMapOf(leftBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey),
+    [leftBaseMap, baseMap, baseTileUrl, tiandituKey, cartoKey],
   )
-  const styleSig = `${showBasemap ? '1' : '0'}|${effectiveBaseMap.id}|${effectiveBaseMap.kind}|${effectiveBaseMap.url}|${effectiveBaseMap.labelUrl ?? ''}|${baseTileUrl}|${tiandituKey}`
+  const rightEffectiveBaseMap = useMemo(
+    () => effectiveBaseMapOf(rightBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey),
+    [rightBaseMap, baseMap, baseTileUrl, tiandituKey, cartoKey],
+  )
+  const sigOf = (def: BaseMapDef): string =>
+    `${showBasemap ? '1' : '0'}|${def.id}|${def.kind}|${def.url}|${def.labelUrl ?? ''}|${baseTileUrl}|${tiandituKey}|${cartoKey}`
+  const leftStyleSig = sigOf(leftEffectiveBaseMap)
+  const rightStyleSig = sigOf(rightEffectiveBaseMap)
 
   const closePopup = (): void => { setPopup(null) }
 
@@ -176,10 +240,12 @@ export function CompareView({
     const leftEl = leftElRef.current
     const rightEl = rightElRef.current
     if (!leftEl || !rightEl) return
-    const def = effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey)
-    const gcj = isGcj02Basemap(def, baseTileUrl)
+    const leftDef = effectiveBaseMapOf(leftBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey)
+    const rightDef = effectiveBaseMapOf(rightBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey)
+    const gcj = isGcj02Basemap(leftDef, baseTileUrl)
     isGcj02Ref.current = gcj
-    styleSigRef.current = styleSig
+    leftStyleSigRef.current = sigOf(leftDef)
+    rightStyleSigRef.current = sigOf(rightDef)
     const common = {
       center: initialView.center,
       zoom: initialView.zoom,
@@ -189,10 +255,13 @@ export function CompareView({
       localIdeographFontFamily: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif",
       preserveDrawingBuffer: true,
     }
-    const left = new maplibregl.Map({ ...common, style: compareMapStyle(def, showBasemap), container: leftEl })
-    const right = new maplibregl.Map({ ...common, style: compareMapStyle(def, showBasemap), container: rightEl, interactive: false })
+    const left = new maplibregl.Map({ ...common, style: compareMapStyle(leftDef, showBasemap), container: leftEl })
+    const right = new maplibregl.Map({ ...common, style: compareMapStyle(rightDef, showBasemap), container: rightEl, interactive: false })
     leftMapRef.current = left
     rightMapRef.current = right
+    // 左侧交互地图提供缩放/指北控件（右侧保持纯展示）。 / Zoom/compass controls on the interactive left map only.
+    const navControl = new maplibregl.NavigationControl({ showZoom: true, showCompass: true, visualizePitch: false })
+    left.addControl(navControl, 'top-right')
 
     const createRuntime = (map: MapLibreMap): CompareSideRuntime => {
       const gisSeen = { current: {} as GisSeenMap }
@@ -362,7 +431,7 @@ export function CompareView({
     // 相机同步：左侧交互地图 → 右侧展示地图 / Camera sync: interactive left map -> display right map
     let syncing = false
     const syncRightCamera = (): void => {
-      if (syncing) return
+      if (syncing || syncViewRef.current === false) return
       syncing = true
       try {
         const c = left.getCenter()
@@ -413,21 +482,26 @@ export function CompareView({
       rightRtRef.current = null
       leftMapRef.current = null
       rightMapRef.current = null
+      try { left.removeControl(navControl) } catch { /* ignore */ }
       try { left.remove() } catch { /* ignore */ }
       try { right.remove() } catch { /* ignore */ }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 底图/显示底图变化：两张对比地图同步应用样式 / Basemap or basemap-visibility change applied to both maps
+  // 底图/显示底图变化：按侧比较样式签名并只更新变化的一侧（P0 两侧同底图时等价于同步更新）。 / Per-side basemap effect: re-applies only the side whose style signature changed.
   useEffect(() => {
     const left = leftMapRef.current
     const right = rightMapRef.current
     if (!left || !right) return
-    if (styleSigRef.current === styleSig) return
-    styleSigRef.current = styleSig
-    const nextDef = effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey)
-    const nextGcj = isGcj02Basemap(nextDef, baseTileUrl)
+    const leftChanged = leftStyleSigRef.current !== leftStyleSig
+    const rightChanged = rightStyleSigRef.current !== rightStyleSig
+    if (!leftChanged && !rightChanged) return
+    leftStyleSigRef.current = leftStyleSig
+    rightStyleSigRef.current = rightStyleSig
+    const nextLeftDef = effectiveBaseMapOf(leftBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey)
+    const nextRightDef = effectiveBaseMapOf(rightBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey)
+    const nextGcj = isGcj02Basemap(nextLeftDef, baseTileUrl)
     const prevGcj = isGcj02Ref.current
     isGcj02Ref.current = nextGcj
     if (prevGcj !== nextGcj) {
@@ -439,20 +513,20 @@ export function CompareView({
         } catch { /* ignore */ }
       }
     }
-    if (showBasemap) {
-      void applyCompareBaseMap(left, nextDef, baseTileUrl, tiandituKey)
-      void applyCompareBaseMap(right, nextDef, baseTileUrl, tiandituKey)
-    } else {
-      try {
-        left.setStyle(emptyCompareStyle(), { diff: false })
-        right.setStyle(emptyCompareStyle(), { diff: false })
-      } catch { /* ignore */ }
+    const applySide = (map: MapLibreMap, changed: boolean, def: BaseMapDef): void => {
+      if (!changed) return
+      if (showBasemap) void applyCompareBaseMap(map, def, baseTileUrl, tiandituKey, cartoKey)
+      else {
+        try { map.setStyle(emptyCompareStyle(), { diff: false }) } catch { /* ignore */ }
+      }
     }
+    applySide(left, leftChanged, nextLeftDef)
+    applySide(right, rightChanged, nextRightDef)
     if (prevGcj !== nextGcj) {
       void runSideRef.current('left', true)
       void runSideRef.current('right', true)
     }
-  }, [styleSig, baseMap, baseTileUrl, tiandituKey, showBasemap])
+  }, [leftStyleSig, rightStyleSig, leftBaseMap, rightBaseMap, baseMap, baseTileUrl, tiandituKey, cartoKey, showBasemap])
 
   // 图层摘要/选择变化：各自按侧增量同步 / Summary or selection changes sync incrementally per side
   useEffect(() => {
@@ -588,8 +662,9 @@ export function CompareView({
     setPopup({ x: e.point.x, y: e.point.y, content: buildPopupContent(feature, tRef.current, () => {}), key })
   }
 
-  const leftNames = leftSummaries.map((l) => l.name).join('、')
-  const rightNames = rightSummaries.map((l) => l.name).join('、')
+  const nameSeparator = t('compare.nameSeparator')
+  const leftNames = leftSummaries.map((l) => l.name).join(nameSeparator)
+  const rightNames = rightSummaries.map((l) => l.name).join(nameSeparator)
 
   const onDividerPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     e.preventDefault()
@@ -627,13 +702,24 @@ export function CompareView({
   }
 
   return (
-    <div ref={rootRef} className={`${styles.compareRoot}${draggingSlider ? ` ${styles.compareDragging}` : ''}`}>
+    <div
+      ref={rootRef}
+      className={`${styles.compareRoot}${draggingSlider ? ` ${styles.compareDragging}` : ''}`}
+      data-compare-mode={mode}
+      data-compare-sync={syncView ? 'true' : 'false'}
+    >
       <div ref={leftElRef} className={styles.compareMapLeft} style={{ position: 'absolute', inset: 0 }} />
       <div
         ref={rightElRef}
         className={styles.compareMapRight}
         style={{ position: 'absolute', inset: 0, clipPath: `inset(0 0 0 ${splitPct}%)` }}
       />
+
+      {showBasemap && leftEffectiveBaseMap.attribution && (
+        <div className={styles.mapAttribution} data-map-attribution="" title={leftEffectiveBaseMap.attribution}>
+          {leftEffectiveBaseMap.attribution}
+        </div>
+      )}
 
       <div className={styles.compareTopBar}>
         <div className={styles.compareSideTag} title={leftNames || t('compare.leftEmpty')}>
@@ -649,10 +735,22 @@ export function CompareView({
             />
             <span>{t('compare.showBasemap')}</span>
           </label>
+          <button
+            type="button"
+            className={styles.compareBarBtn}
+            onClick={() => {
+              splitPctRef.current = 50
+              setSplitPct(50)
+            }}
+            disabled={splitPct === 50}
+            title={t('compare.resetSplitTip')}
+          >
+            {t('compare.resetSplit')}
+          </button>
           <button type="button" className={styles.compareBarBtn} onClick={onEditSelection}>
             {t('compare.adjust')}
           </button>
-          <button type="button" className={`${styles.compareBarBtn} ${styles.compareBarBtnPrimary}`} onClick={onExit}>
+          <button type="button" className={`${styles.compareBarBtn} ${styles.compareBarBtnPrimary}`} onClick={onExit} title={t('compare.exitTip')}>
             {t('compare.exit')}
           </button>
         </div>
@@ -708,7 +806,7 @@ export function CompareView({
       )}
     </div>
   )
-}
+})
 
 /** 把底图应用到对比地图（复用 applyBaseMap 的整重建策略）。 / Apply a basemap to a compare map using the existing full-rebuild strategy. */
 async function applyCompareBaseMap(
@@ -716,6 +814,7 @@ async function applyCompareBaseMap(
   def: BaseMapDef,
   baseTileUrl: string,
   tiandituKey: string,
+  cartoKey = '',
 ): Promise<void> {
-  await applyBaseMap(map, def, [baseTileUrl || AMAP_VEC_TILES], tiandituKey)
+  await applyBaseMap(map, def, [baseTileUrl || AMAP_VEC_TILES], tiandituKey, cartoKey)
 }

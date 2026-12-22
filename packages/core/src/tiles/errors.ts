@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 瓦片归档 / 格式探测的统一错误类型（带稳定 code，供 HTTP 与 AI 工具映射）。
  * Unified error type for tile archives / format sniffing with stable codes for HTTP and AI tool mapping.
  */

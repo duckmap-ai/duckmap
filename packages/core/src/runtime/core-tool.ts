@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 宿主无关的声明式工具契约（CoreToolSpec & CoreToolRegistrar）。
  * 100% 兼容原有 50+ 个 `webgis_*` 工具的声明式参数格式，零 `@deepseek-ai/*` 依赖：
  * - 经 `coreToolToJsonSchema()` 自动导出标准 JSON Schema（直接服务 MCP Server / Studio Copilot）；

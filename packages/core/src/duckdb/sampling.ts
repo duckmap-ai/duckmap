@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * DuckDB 几何族与抽样（纯/引擎只读）：几何「族」判定（point/line/polygon，Multi* 归并）与
  * 上层抽样（多族分层抽样，保证每族都上图、不静默丢族）。
  * 拆分自 src/duckdb-tools.ts。

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * SQL Console HTTP 路由：/webgis/sql-studio/*（信任围栏由 index.ts 统一处理）。
  * SQL Console HTTP routes under /webgis/sql-studio/* (trust fence handled centrally in index.ts).
  */
@@ -516,6 +524,66 @@ export const handleSqlStudioMountsRefresh: RouteHandler = async (req, res, _u, _
   }
 }
 
+
+export const handleSqlStudioDatabasesAttach: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
+  const body = await readJsonObject(req, res, STUDIO_MAX_MOUNT_BODY_BYTES)
+  if (!body) return
+  try {
+    const out = await api.sqlStudio.attachDatabase(sessionKey(sessionId), {
+      path: typeof body.path === 'string' ? body.path : '',
+      ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
+    })
+    json(res, { ok: true, ...out })
+  } catch (err) {
+    sendError(res, err)
+  }
+}
+
+export const handleSqlStudioDatabasesDetach: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
+  const body = await readJsonObject(req, res, STUDIO_MAX_SMALL_BODY_BYTES)
+  if (!body) return
+  try {
+    const out = await api.sqlStudio.detachDatabase(
+      sessionKey(sessionId),
+      typeof body.alias === 'string' ? body.alias : '',
+      optStr(body.cwdHint),
+    )
+    json(res, out)
+  } catch (err) {
+    sendError(res, err)
+  }
+}
+
+export const handleSqlStudioDatabasesRefresh: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
+  const body = await readJsonObject(req, res, STUDIO_MAX_SMALL_BODY_BYTES)
+  if (!body) return
+  try {
+    const out = await api.sqlStudio.refreshDatabase(
+      sessionKey(sessionId),
+      typeof body.alias === 'string' ? body.alias : '',
+      optStr(body.cwdHint),
+    )
+    json(res, { ok: true, ...out })
+  } catch (err) {
+    sendError(res, err)
+  }
+}
+
+export const handleSqlStudioDatabasesSave: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
+  const body = await readJsonObject(req, res, STUDIO_MAX_MOUNT_BODY_BYTES)
+  if (!body) return
+  try {
+    const out = await api.sqlStudio.saveDatabase(sessionKey(sessionId), {
+      path: typeof body.path === 'string' ? body.path : '',
+      ...(body.overwrite === true ? { overwrite: true } : {}),
+      ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
+    })
+    json(res, { ok: true, ...out })
+  } catch (err) {
+    sendError(res, err)
+  }
+}
+
 export const handleSqlStudioServicesProbe: RouteHandler = async (req, res, _u, _p, _sessionId, _state, api) => {
   const body = await readJsonObject(req, res, STUDIO_MAX_SERVICE_BODY_BYTES)
   if (!body) return
@@ -840,6 +908,10 @@ export function sqlStudioRouteDefs(): RouteDef[] {
     route('POST', '/webgis/sql-studio/mounts/add', handleSqlStudioMountsAdd),
     route('POST', '/webgis/sql-studio/mounts/remove', handleSqlStudioMountsRemove),
     route('POST', '/webgis/sql-studio/mounts/refresh', handleSqlStudioMountsRefresh),
+    route('POST', '/webgis/sql-studio/databases/attach', handleSqlStudioDatabasesAttach),
+    route('POST', '/webgis/sql-studio/databases/detach', handleSqlStudioDatabasesDetach),
+    route('POST', '/webgis/sql-studio/databases/refresh', handleSqlStudioDatabasesRefresh),
+    route('POST', '/webgis/sql-studio/databases/save', handleSqlStudioDatabasesSave),
     route('POST', '/webgis/sql-studio/services/probe', handleSqlStudioServicesProbe),
     route('POST', '/webgis/sql-studio/services/add', handleSqlStudioServicesAdd),
     route('POST', '/webgis/sql-studio/services/remove', handleSqlStudioServicesRemove),

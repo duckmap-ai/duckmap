@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 地图交互模式与跨图层选中态管理 Hook（纯前端状态 + 集合运算，无宿主/Node 依赖）。 / Map interaction mode and cross-layer selection state hook (pure frontend state + set operations, no host/Node dependencies).
  *
  * 职责： / Responsibilities:

@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 /* ============ DuckMap macOS Sonoma / Sequoia 双套 Vibrancy 色板 / dual Vibrancy palettes ============ */
 
 :global(:root) {
@@ -626,6 +636,341 @@
   transform: scale(0.97);
 }
 
+/* ============ 工作台顶栏（品牌 / 连接状态 / 地图一级菜单插槽 / 设置） / Workbench topbar (brand / connection / map menu slot / settings) ============ */
+.workbenchRoot {
+  --wb-bar-bg: #0a0c0f;
+  --wb-bar-border: #1d2126;
+  --wb-text-muted: #9aa0a6;
+  --wb-btn-border: #2a3036;
+  --wb-hover: rgba(255, 255, 255, 0.07);
+  container-type: inline-size;
+  container-name: duckmap-workbench;
+}
+
+.workbenchRoot[data-theme="light"] {
+  --wb-bar-bg: #ffffff;
+  --wb-bar-border: #e2e5ea;
+  --wb-text-muted: #5f6368;
+  --wb-btn-border: #d5dae2;
+  --wb-hover: rgba(15, 23, 42, 0.055);
+}
+
+.workbenchHeader {
+  position: relative;
+  z-index: 20;
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--wb-bar-border);
+  background: var(--wb-bar-bg);
+  font-size: 13px;
+  user-select: none;
+}
+
+.workbenchHeaderCompact {
+  height: 32px;
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.workbenchBrand {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.workbenchBrandMark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.workbenchBrandMark i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  display: block;
+}
+
+.workbenchBrandMark i:first-child {
+  background: #ffc83d;
+}
+
+.workbenchBrandMark i:last-child {
+  background: #2ed3c6;
+}
+
+.workbenchTitle {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workbenchConn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--wb-btn-border);
+  color: var(--wb-text-muted);
+  white-space: nowrap;
+}
+
+.workbenchConnDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.workbenchSessionBtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--dm-brand-cyan-border);
+  background: var(--dm-brand-cyan-soft);
+  color: var(--dm-brand-cyan);
+  cursor: default;
+}
+
+.workbenchSessionBtn[data-agent-linked="false"] {
+  border-color: var(--dm-brand-gold-border);
+  background: var(--dm-brand-gold-soft);
+  color: var(--dm-brand-gold);
+  cursor: pointer;
+}
+
+.workbenchMapMenuSlot {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.workbenchSpacer {
+  flex: 1 1 0;
+  min-width: 4px;
+}
+
+.workbenchActions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workbenchBtn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--wb-btn-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.workbenchBtn:hover {
+  background: var(--wb-hover);
+}
+
+.workbenchBtnSettingsOpen,
+.workbenchBtnSettingsOpen:hover {
+  border-color: var(--dm-brand-gold);
+  background: var(--dm-brand-gold);
+  color: #0b1220;
+  font-weight: 600;
+}
+
+.workbenchHeaderCompact .workbenchConn {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+
+.workbenchHeaderCompact .workbenchSessionBtn {
+  width: 20px;
+  height: 20px;
+}
+
+.workbenchHeaderCompact .workbenchBtn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.workbenchHeaderCompact .mapMenuGroup {
+  height: 26px;
+}
+
+.workbenchHeaderCompact .layerMapSwitcherBtn,
+.workbenchHeaderCompact .mapMenuTrigger,
+.workbenchHeaderCompact .mapMenuGroup .autoSavePill {
+  height: 22px;
+  font-size: 11.5px;
+}
+
+.workbenchHeaderCompact .mapMenuPin svg {
+  width: 12px;
+  height: 12px;
+}
+
+@container duckmap-workbench (max-width: 1120px) {
+  .workbenchBrand {
+    gap: 6px;
+  }
+  .workbenchTitle {
+    font-size: 12.5px;
+  }
+  .layerMapSwitcherBtn {
+    max-width: 150px;
+  }
+  .mapMenuTrigger {
+    padding: 0 7px;
+  }
+}
+
+@container duckmap-workbench (max-width: 940px) {
+  .autoSavePillLabel {
+    display: none;
+  }
+  .layerMapSwitcherBtn {
+    max-width: 112px;
+  }
+}
+
+/* 地图一级菜单（工作台顶栏内的分段工具组） / Map-level menu (segmented toolbar in the workbench topbar) */
+.mapMenuGroup {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--dm-border);
+  border-radius: 8px;
+  background: var(--dm-surface-subtle);
+}
+
+.layerMapSwitcherBtn .layerPanelTitleName {
+  flex: 0 1 auto;
+}
+
+.mapMenuPin {
+  flex: none;
+  display: inline-flex;
+  color: var(--dm-brand-gold);
+}
+
+.mapMenuDivider {
+  flex: none;
+  width: 1px;
+  height: 15px;
+  margin: 0 2px;
+  background: var(--dm-divider);
+}
+
+.mapMenuTrigger {
+  flex: none;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mapMenuTrigger:hover:not(:disabled),
+.mapMenuTriggerActive {
+  background: var(--dm-surface-hover);
+  color: var(--dm-text-strong);
+}
+
+.mapMenuTrigger:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mapMenuCaret {
+  flex: none;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--dm-text-muted);
+  transform: translateY(1px);
+}
+
+.mapMenuGroup .autoSavePill {
+  height: 26px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 11px;
+}
+
+.mapMenuGroup .autoSavePill:hover {
+  border-color: var(--dm-brand-cyan-border);
+  background: var(--dm-brand-cyan-soft);
+}
+
+.mapMenuGroup .autoSavePillWarn,
+.mapMenuGroup .autoSavePillWarn:hover {
+  border-color: var(--dm-brand-gold-border);
+  background: var(--dm-brand-gold-soft);
+  color: var(--dm-brand-gold);
+}
+
+.mapMenuFallbackCard {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--dm-border);
+  border-radius: 10px;
+  background: var(--dm-panel-bg-strong);
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.mapMenuFallbackCardCollapsed {
+  position: absolute;
+  left: 58px;
+  top: 12px;
+  z-index: 21;
+}
+
 /* ============ 图层面板（macOS Vibrancy 两行齐边设计，58px 左对齐、12px 顶齐平） / Layer panel (macOS Vibrancy two-row flush design: 58px left offset, 12px top) ============ */
 
 /* 图层面板 + 绘图工具条的定位容器（12px + 36px + 10px = 58px）。 / Positioning container for the layer panel plus drawing toolbar (12px + 36px + 10px = 58px). */
@@ -667,11 +1012,33 @@
 /* 两行齐边头部（兼容既有 .layerPanelHead 与语义名 .layerHeader） / Two-row flush header (supports both the existing .layerPanelHead and the semantic .layerHeader) */
 .layerPanelHead,
 .layerHeader {
+  flex: none;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 10px;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 8px 0 7px;
   border-bottom: 1px solid var(--dm-divider);
+}
+
+.layerPanelHeadIcon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--dm-text-muted);
+}
+
+.layerPanelHeadTitle {
+  flex: none;
+  color: var(--dm-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.layerPanelHeadSpacer {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .layerTitleRow {
@@ -835,6 +1202,8 @@
 }
 
 .layerList {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 6px;
 }
@@ -850,10 +1219,12 @@
 .layerPanelCollapseBtn {
   appearance: none;
   flex: none;
+  width: 22px;
+  height: 22px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 4px;
+  justify-content: center;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -867,25 +1238,27 @@
 
 .layerMapSwitcherBtn {
   appearance: none;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 200px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 6px;
-  border: 1px solid transparent;
+  gap: 5px;
+  padding: 0 7px;
+  border: 0;
   border-radius: 6px;
   background: transparent;
-  color: inherit;
-  font-size: 13px;
+  color: var(--dm-text-strong);
+  font-size: 12px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
 .layerMapSwitcherBtn:hover {
   background: var(--dm-surface-hover);
-  border-color: var(--dm-border);
 }
 
 .layerMapSwitcherChevron {
@@ -962,6 +1335,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.autoSavePillLabel {
+  display: inline;
 }
 
 .duckMapMark {
@@ -2124,31 +2501,110 @@
   cursor: default;
 }
 
-/* ============ 设置页：WebGIS 视觉模型配置卡片 / Settings page: WebGIS vision-model config card ============ */
-/* 外观复刻 DSH 内置插件卡片（settings-plugins 包的 PluginCard + ValueField）：
-   折叠头（名称/描述/chevron）+ 展开后的字段行 + 底部「放弃修改/保存」，
-   全部使用内置卡片同一套 --dsw-alias-* 设计 token，字体样式完全一致。
-   Appearance mirrors the built-in DSH plugin card (PluginCard + ValueField from settings-plugins):
-   collapse header (name/description/chevron) + expanded field rows + footer "Discard changes/Save",
-   all using the same --dsw-alias-* design tokens and typography as the built-in card.
-   */
+/* ============ 设置页 / 右侧设置抽屉：兼容 DSH --dsw-alias-* 与独立工作台 --dm-* 双套 token ============ */
 
-/* 卡片外壳（对应内置 <li>） / Card shell (corresponds to the built-in <li>) */
+/* 独立/MCP 工作台右侧设置抽屉容器 / Standalone/MCP workbench settings drawer */
+.settingsDrawer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--dm-text);
+  font-family: var(--dm-font);
+  font-size: 12px;
+}
+
+.settingsDrawerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  flex: none;
+  border-bottom: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
+  background: var(--dm-surface-subtle);
+}
+
+.settingsDrawerTitleWrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settingsDrawerTitle {
+  color: var(--dsw-alias-label-primary, var(--dm-text-strong));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.settingsDrawerSub {
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settingsDrawerClose {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
+  cursor: pointer;
+  flex: none;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.settingsDrawerClose:hover {
+  background: var(--dm-surface-hover);
+  border-color: var(--dm-border);
+  color: var(--dsw-alias-label-primary, var(--dm-text-strong));
+}
+
+.settingsDrawerClose:focus-visible {
+  outline: 2px solid var(--dm-brand-cyan, #2ed3c6);
+  outline-offset: -1px;
+}
+
+.settingsDrawerBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 14px 14px;
+}
+
+.settingsDrawerBody > .settingsSubsection:first-child {
+  border-top: 0;
+}
+
+/* 卡片外壳（DSH 插件列表 <li>） / Card shell (DSH plugin list <li>) */
 .settingsCard {
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-3);
-  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border-strong));
+  background: var(--dsw-alias-bg-layer-3, var(--dm-panel-bg-opaque));
+  border-radius: 10px;
   list-style: none;
+  font-family: var(--dm-font);
   transition: border-color 0.16s, background 0.16s;
 }
 
 .settingsCard:hover {
-  border-color: var(--dsw-alias-label-dimmed);
+  border-color: var(--dsw-alias-label-dimmed, var(--dm-border-hover));
 }
 
 .settingsCardOpen {
-  background: var(--dsw-alias-bg-layer-2);
-  border-color: var(--dsw-alias-label-dimmed);
+  background: var(--dsw-alias-bg-layer-2, var(--dm-panel-bg-opaque));
+  border-color: var(--dsw-alias-label-dimmed, var(--dm-border-hover));
 }
 
 /* 折叠头：整个头部是可点按钮，点击展开/收起 / Collapse header: the whole header is a clickable button that expands/collapses */
@@ -2161,43 +2617,54 @@
   cursor: pointer;
   background: 0 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 10px;
+  padding: 10px 12px;
   display: flex;
+  transition: background 0.14s ease;
+}
+
+.settingsHeader:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dm-surface-subtle-hover));
 }
 
 .settingsHeader:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline: 2px solid var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
   outline-offset: -2px;
 }
 
 .settingsHeadText {
   flex-direction: column;
   flex: 1;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
   display: flex;
 }
 
 .settingsName {
-  color: var(--dsw-alias-label-primary);
-  font-size: 15px;
+  color: var(--dsw-alias-label-primary, var(--dm-text-strong));
+  font-size: 12.5px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .settingsDesc {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 13px;
-  line-height: 1.5;
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .settingsChevron {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
   flex: none;
-  transition: transform 0.16s;
+  width: 14px;
+  height: 14px;
+  transition: transform 0.16s ease, color 0.14s ease;
+}
+
+.settingsHeader:hover .settingsChevron {
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
 }
 
 .settingsChevronOpen {
@@ -2207,33 +2674,34 @@
 /* 头部「未保存」徽标（有未保存修改时出现） / Header "Unsaved" badge (shown when there are unsaved changes) */
 .settingsPending {
   white-space: nowrap;
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-secondary);
+  background: var(--dm-brand-gold-soft, rgba(255, 200, 61, 0.18));
+  color: var(--dm-brand-gold, #ffc83d);
+  border: 1px solid var(--dm-brand-gold-border, rgba(255, 200, 61, 0.45));
   border-radius: 999px;
   flex: none;
-  padding: 1px 8px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 17px;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
 }
 
 /* 展开后的正文（字段区 + 底部按钮） / Expanded body (field area + bottom buttons) */
 .settingsBody {
-  border-top: 1px solid var(--dsw-alias-border-l2);
-  margin: 0 16px;
-  padding-bottom: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
+  margin: 0 12px;
+  padding-bottom: 10px;
 }
 
-/* 字段行（复刻内置 ValueField） / Field row (mirrors the built-in ValueField) */
+/* 字段行 / Field row */
 .settingsField {
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 0;
+  gap: 5px;
+  padding: 9px 0;
   display: flex;
 }
 
 .settingsField + .settingsField {
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
 }
 
 .settingsFieldHead {
@@ -2244,43 +2712,44 @@
 
 .settingsFieldLabel {
   min-width: 0;
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary, var(--dm-text-body));
   flex: 1;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .settingsFieldBadges {
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   display: inline-flex;
 }
 
 .settingsFieldBadge {
   white-space: nowrap;
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-bg-module-platform, var(--dm-brand-cyan-soft));
+  color: var(--dsw-alias-label-secondary, var(--dm-brand-cyan-text));
+  border: 1px solid var(--dm-brand-cyan-border, transparent);
   border-radius: 999px;
-  padding: 1px 8px;
-  font-size: 11px;
+  padding: 1px 6px;
+  font-size: 10.5px;
   font-weight: 500;
-  line-height: 17px;
+  line-height: 14px;
 }
 
 .settingsFieldReset {
   font: inherit;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
   cursor: pointer;
   background: 0 0;
   border: none;
   padding: 0;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .settingsFieldReset:hover:not(:disabled) {
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary, var(--dm-text-strong));
 }
 
 .settingsFieldReset:disabled {
@@ -2288,120 +2757,199 @@
 }
 
 .settingsFieldInput {
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-3);
-  height: 34px;
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border-strong));
+  background: var(--dsw-alias-bg-layer-3, var(--dm-input-bg));
+  height: 30px;
   font: inherit;
-  color: var(--dsw-alias-label-primary);
-  border-radius: 8px;
-  padding: 0 12px;
-  font-size: 13px;
-  line-height: 1.5;
+  color: var(--dsw-alias-label-primary, var(--dm-text));
+  border-radius: 7px;
+  padding: 0 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.settingsFieldInput::placeholder {
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
 }
 
 .settingsFieldInput:focus-visible {
-  border-color: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
+  box-shadow: 0 0 0 2px var(--dm-brand-cyan-soft, rgba(46, 211, 198, 0.2));
   outline: none;
 }
 
 .settingsFieldInput:disabled {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+  opacity: 0.65;
   cursor: default;
 }
 
 .settingsHint {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
   margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 /* 底部：失败信息 + 放弃修改 / 保存 / Footer: failure message + Discard changes / Save */
 .settingsFooter {
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
   justify-content: flex-end;
   align-items: center;
-  gap: 8px;
-  padding: 12px 0 4px;
+  gap: 6px;
+  padding: 9px 0 2px;
   display: flex;
 }
 
 .settingsFailed {
   min-width: 0;
-  color: var(--dsw-alias-label-error);
+  color: var(--dsw-alias-label-error, var(--dm-danger));
   flex: 1;
   margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 /* 卡片最底部署名行：作者 / 意见反馈 / Card footer signature row: author / feedback */
 .settingsAbout {
-  border-top: 1px solid var(--dsw-alias-border-l2);
-  margin-top: 12px;
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
+  margin-top: 6px;
   padding-top: 10px;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 1.5;
+  justify-content: space-between;
+  gap: 4px 14px;
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+  font-size: 11px;
+  line-height: 1.45;
 }
 .settingsAbout a {
-  color: inherit;
+  color: var(--dm-brand-cyan-text, inherit);
   text-decoration: none;
 }
 .settingsAbout a:hover {
   text-decoration: underline;
 }
 
-/* 成功状态文本（PostGIS 卡片操作结果） / Success status text (PostGIS card action result) */
+/* 成功状态文本 / Success status text */
 .settingsStatus {
   min-width: 0;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
   flex: 1;
   margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.45;
 }
 
-/* PostGIS 卡片：分组小标题（如「加载阈值」） / PostGIS card: group subheading (e.g. "Load threshold") */
+/* 分组小标题 / Group subheading */
 .settingsSectionLabel {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
+  font-size: 11px;
   font-weight: 600;
-  margin: 12px 0 0;
-  line-height: 1.5;
+  margin: 10px 0 2px;
+  line-height: 1.4;
 }
 
-/* PostGIS 卡片：测试连接 / 重读库结构 / 清除 操作按钮行 / PostGIS card: action row for Test connection / Reload schema / Clear */
+/* 工作台设置顶部的语言与外观偏好 / Language & appearance preferences at the top of workbench settings */
+.settingsPrefs {
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
+  padding: 2px 0 6px;
+  margin-top: 4px;
+}
+
+.settingsDrawerBody > .settingsPrefs:first-child {
+  border-top: 0;
+}
+
+.settingsPrefRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.settingsPrefLabel {
+  color: var(--dsw-alias-label-primary, var(--dm-text-body));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.settingsSeg {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border-strong));
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--dm-surface-subtle);
+}
+
+.settingsSegBtn {
+  appearance: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-right: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.settingsSegBtn:last-child {
+  border-right: 0;
+}
+
+.settingsSegBtn:hover {
+  background: var(--dm-surface-hover);
+  color: var(--dsw-alias-label-primary, var(--dm-text-strong));
+}
+
+.settingsSegBtnActive,
+.settingsSegBtnActive:hover {
+  background: var(--dm-brand-cyan);
+  color: var(--dm-brand-cyan-ink);
+  font-weight: 600;
+}
+
+/* 操作按钮行 / Action button row */
 .settingsActions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 0 2px;
+  gap: 6px;
+  padding: 8px 0 2px;
 }
 
 .settingsAction {
   appearance: none;
   font: inherit;
   cursor: pointer;
-  border: 1px solid var(--dsw-alias-border-l2);
-  color: var(--dsw-alias-label-secondary);
-  background: 0 0;
-  border-radius: 8px;
-  padding: 5px 12px;
-  font-size: 12px;
-  line-height: 1.5;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border-strong));
+  color: var(--dsw-alias-label-secondary, var(--dm-text-body));
+  background: var(--dm-btn-bg);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .settingsAction:hover:not(:disabled) {
-  color: var(--dsw-alias-label-primary);
-  border-color: var(--dsw-alias-label-dimmed);
+  background: var(--dm-btn-hover);
+  color: var(--dsw-alias-label-primary, var(--dm-text-strong));
+  border-color: var(--dsw-alias-label-dimmed, var(--dm-border-hover));
 }
 
 .settingsAction:disabled {
-  opacity: 0.4;
+  opacity: 0.42;
   cursor: default;
 }
 
@@ -2410,55 +2958,68 @@
   appearance: none;
   font: inherit;
   cursor: pointer;
-  border: 1px solid #0000;
-  border-radius: 8px;
-  padding: 5px 14px;
-  font-size: 13px;
-  line-height: 1.5;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 11px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
 }
 
 .settingsDiscard {
-  border-color: var(--dsw-alias-border-l2);
-  color: var(--dsw-alias-label-secondary);
-  background: 0 0;
+  border-color: var(--dsw-alias-border-l2, var(--dm-border-strong));
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
+  background: transparent;
 }
 
 .settingsDiscard:hover:not(:disabled) {
-  color: var(--dsw-alias-label-primary);
-  border-color: var(--dsw-alias-label-dimmed);
+  color: var(--dsw-alias-label-primary, var(--dm-text-strong));
+  background: var(--dm-surface-subtle-hover);
+  border-color: var(--dsw-alias-label-dimmed, var(--dm-border-hover));
 }
 
 .settingsSave {
-  background: var(--dsw-alias-label-primary);
-  color: var(--dsw-alias-bg-layer-3);
+  background: var(--dsw-alias-label-primary, var(--dm-brand-cyan, #2ed3c6));
+  color: var(--dsw-alias-bg-layer-3, var(--dm-brand-cyan-ink, #0b1220));
+  font-weight: 600;
+}
+
+.settingsSave:hover:not(:disabled) {
+  opacity: 0.9;
 }
 
 .settingsDiscard:disabled,
 .settingsSave:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: default;
 }
 
 .settingsDiscard:focus-visible,
 .settingsSave:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline: 2px solid var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
   outline-offset: 1px;
 }
 
-/* ---- 合并卡片：子区块（视觉 / PostGIS） / Merged card: sub-sections (visual / PostGIS) ---- */
+/* ---- 合并卡片：子区块 / Merged card: sub-sections ---- */
 
 .settingsSubsection {
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
   padding: 0;
 }
 
 .settingsSubsection .settingsBody {
   margin: 0;
+  padding-left: 2px;
+  padding-right: 2px;
+  border-top-style: dashed;
 }
 
 .settingsSubsection .settingsHeader {
-  padding-left: 0;
-  padding-right: 0;
+  padding-left: 4px;
+  padding-right: 4px;
+  margin: 2px -4px;
+  width: calc(100% + 8px);
 }
 
 /* ---- 启停开关行 / Enable/disable toggle row ---- */
@@ -2467,7 +3028,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 0;
+  padding: 9px 0;
   display: flex;
 }
 
@@ -2479,20 +3040,20 @@
 }
 
 .settingsToggleLabel {
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
+  color: var(--dsw-alias-label-primary, var(--dm-text-body));
+  font-size: 12px;
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 /* switch（role="switch" button） */
 .settingsSwitch {
   appearance: none;
-  width: 40px;
-  height: 22px;
+  width: 34px;
+  height: 18px;
   border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-module-platform);
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-switch-border));
+  background: var(--dsw-alias-bg-module-platform, var(--dm-switch-bg));
   cursor: pointer;
   position: relative;
   flex: none;
@@ -2504,25 +3065,25 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-label-tertiary, var(--dm-text-secondary));
   transition: transform 0.16s, background 0.16s;
 }
 
 .settingsSwitch[data-on='true'] {
-  background: var(--dsw-alias-brand-primary);
-  border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
+  border-color: var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
 }
 
 .settingsSwitch[data-on='true']::before {
-  transform: translateX(18px);
-  background: #fff;
+  transform: translateX(16px);
+  background: var(--dm-brand-cyan-ink, #0b1220);
 }
 
 .settingsSwitch:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -2532,15 +3093,15 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 0;
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  padding: 7px 0;
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
 }
 
 .settingsListRowName {
   flex: 1;
   min-width: 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
+  color: var(--dsw-alias-label-primary, var(--dm-text));
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2549,26 +3110,26 @@
 .settingsListRowKind {
   font-style: normal;
   font-size: 10px;
-  color: var(--dsw-alias-label-tertiary);
-  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border-strong));
   border-radius: 4px;
-  padding: 1px 4px;
+  padding: 0 4px;
   margin-left: 6px;
 }
 
 .settingsListRemove {
   font: inherit;
-  font-size: 12px;
-  color: #f87171;
+  font-size: 11px;
+  color: var(--dm-danger, #f87171);
   background: 0 0;
   border: 0;
   border-radius: 6px;
-  padding: 4px 6px;
+  padding: 3px 6px;
   cursor: pointer;
 }
 
 .settingsListRemove:hover {
-  background: var(--dsw-alias-bg-module-platform);
+  background: var(--dm-danger-bg, rgba(239, 68, 68, 0.14));
 }
 
 /* ============ 底部工具栏底图切换器（底部状态条最左入口） / Bottom toolbar basemap switcher (leftmost entry of the status bar) ============ */
@@ -3658,6 +4219,7 @@
   transform: scale(0.97);
 }
 .layerPanelPillArrow { color: var(--dm-text-secondary); font-size: 10px; }
+.layerPanelPillWithMenu { top: 54px; }
 
 /* 行尾「更多」按钮：左键打开菜单，替代遮挡图层名的原生 title 提示 / Row-end "More" button: left-click opens the menu, replacing the native title tooltip that obscured layer names */
 .layerRowMore {
@@ -5855,7 +6417,8 @@
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 25;
+  /* 高于对比分隔线（30），确保菜单不被拉动框/分隔线压住。 / Above the compare divider (30) so the menu is never covered by the drag handle/divider. */
+  z-index: 35;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -6299,4 +6862,380 @@
   .compareList {
     max-height: 180px;
   }
+}
+
+/* ============ MapView / CompareView 右下角底图版权标记（透明字样） ============ */
+.mapAttribution {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 14;
+  max-width: min(46%, 560px);
+  padding: 0 2px;
+  font-family: var(--dm-font, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-size: 10px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72), 0 0 3px rgba(0, 0, 0, 0.5);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 0.15s ease;
+}
+
+@media (max-width: 640px) {
+  .mapAttribution {
+    display: none;
+  }
+}
+
+/* 内置在线地图服务 URL（如 OpenStreetMap 三种矢量底图 URL） */
+.resServiceUrl {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ============ 画布图例浮层 / On-canvas legend overlay ============ */
+
+.mapLegendOverlay {
+  position: absolute;
+  z-index: 16;
+  pointer-events: none;
+  font-family: var(--dm-font);
+  color: var(--dm-text);
+  max-width: min(320px, calc(100% - 80px));
+}
+
+.mapLegendOverlay[data-legend-corner="top-right"] {
+  top: 12px;
+  right: 12px;
+}
+
+.mapLegendOverlay[data-legend-corner="bottom-right"] {
+  right: 12px;
+  bottom: 46px;
+}
+
+.mapLegendOverlay[data-legend-corner="bottom-left"] {
+  left: 12px;
+  bottom: 46px;
+}
+
+.mapLegendOverlay[data-legend-corner="top-left"] {
+  top: 12px;
+  left: 358px;
+}
+
+.mapLegendOverlay[data-legend-corner="top-right"][data-style-drawer="true"] {
+  right: 344px;
+}
+
+.mapLegendOverlay[data-legend-corner="bottom-right"][data-bottom-drawer="true"],
+.mapLegendOverlay[data-legend-corner="bottom-left"][data-bottom-drawer="true"] {
+  bottom: 254px;
+}
+
+.mapLegendOverlay[data-legend-corner="top-left"][data-layer-panel="false"] {
+  left: 58px;
+}
+
+.legendPanel {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, calc(100vh - 140px));
+  border-radius: 10px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  overflow: hidden;
+  user-select: none;
+  animation: dmPanelIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.legendHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--dm-divider);
+}
+
+.legendHeadTitle {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.legendHeadActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.legendIconBtn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.legendIconBtn:hover {
+  background: var(--dm-surface-hover);
+  color: var(--dm-text);
+}
+
+.legendBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.legendRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 2px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--dm-text-body);
+  text-align: left;
+}
+
+.legendEntryBtn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 100%;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.legendEntryBtn:hover {
+  background: var(--dm-surface-hover);
+}
+
+.legendEntryActive {
+  background: var(--dm-accent-soft);
+}
+
+.legendRowHeader {
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 5px;
+  color: var(--dm-text-strong);
+  font-weight: 600;
+}
+
+.legendRowHeader:first-child {
+  padding-top: 1px;
+}
+
+.legendRowText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.legendRowMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.legendRowNote {
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--dm-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.legendRowOverflow {
+  font-style: italic;
+  font-size: 10px;
+  color: var(--dm-text-muted);
+  padding-left: 18px;
+}
+
+.legendSwatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+  display: inline-block;
+  box-sizing: border-box;
+}
+
+.legendSwatchChartBar {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+}
+
+.legendPill {
+  appearance: none;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-panel-bg-strong);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text);
+  font-family: var(--dm-font);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+}
+
+.legendPill:hover {
+  background: var(--dm-panel-bg-opaque);
+  border-color: var(--dm-border-hover);
+}
+
+.legendPillIcon {
+  flex: none;
+  color: var(--dm-text-secondary);
+}
+
+.legendPillTitle {
+  white-space: nowrap;
+}
+
+.legendCountBadge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--dm-surface);
+  color: var(--dm-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .legendPanel {
+    animation: none;
+  }
+}
+
+.layerPropsHint {
+  margin: -4px 0 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dm-text-muted);
+}
+
+.mapMenuIconBtn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mapMenuIconBtn:hover:not(:disabled) {
+  background: var(--dm-surface-hover);
+  color: var(--dm-text-strong);
+}
+
+.mapMenuIconBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.layerMenuShortcut {
+  flex: none;
+  font-size: 10px;
+  color: var(--dm-text-muted);
+  letter-spacing: 0.02em;
+}
+
+.exportWarn {
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dm-text-body);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+/* 对比左侧地图控件避让顶栏/裁剪层 / Move left-map controls below the compare topbar */
+.compareMapLeft :global(.maplibregl-ctrl-top-right) {
+  top: 52px;
+  right: auto;
+  left: 10px;
+}
+
+.compareBarBtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 对比期间图层面板提示条 / Layer panel banner during compare */
+.layerCompareBanner {
+  flex: none;
+  margin: 0 8px 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-left: 3px solid var(--dm-accent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-text-body);
+  font-size: 11px;
+  line-height: 1.45;
+  user-select: none;
 }

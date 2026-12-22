@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 会话消息与诊断日志的共享契约（零 Node / 零 DOM / 零 React）。
  * Shared contracts for the per-session messages & diagnostics log (zero Node / DOM / React).
  *
@@ -63,6 +71,8 @@ export interface SessionMessageEntry {
   request?: string
   count: number
   redactions?: number
+  /** 用户已确认处理：确认后不再计入底部状态栏的待处理问题数。 / User-acknowledged: excluded from pending problems in the bottom status bar. */
+  acknowledged?: boolean
   /** 结构化分析动作信息（SQL Console / 空间大数据动作条目）。 / Structured analysis action payload. */
   analysis?: AnalysisActionInfo
 }
@@ -96,6 +106,10 @@ export interface SessionMessagesSummary {
   cap: number
   dropped: number
   counts: SessionMessageCounts
+  /** 尚未确认的问题条目数（error / warning / network / data_loss）。 / Unacknowledged problem entries. */
+  pendingProblems: number
+  /** 尚未确认问题中优先级最高的分类（用于状态栏入口颜色）。 / Highest-priority category among pending problems. */
+  pendingProblemCategory?: MessageCategory
   persisted?: SessionMessagePersistedRef | null
   /** 分析动作计数（可选，旧客户端忽略）。 */
   analysis?: SessionMessageAnalysisCounts
@@ -166,6 +180,33 @@ export interface MessagesSidecarSaveResult {
 
 export function emptyMessageCounts(): SessionMessageCounts {
   return { all: 0, error: 0, warning: 0, info: 0, network: 0, data_loss: 0 }
+}
+
+/** 问题类消息分类（不含 info），按严重程度从高到低排列。 / Problem categories excluding info, ordered by severity. */
+export const PROBLEM_MESSAGE_CATEGORIES: readonly MessageCategory[] = ['data_loss', 'error', 'network', 'warning']
+
+export function isProblemMessageCategory(category: MessageCategory): boolean {
+  return category !== 'info'
+}
+
+/**
+ * 汇总尚未确认的问题条目数及最高优先级分类。
+ * Summary of unacknowledged problem entries and their highest-priority category.
+ */
+export function summarizePendingProblems(
+  entries: readonly Pick<SessionMessageEntry, 'category' | 'acknowledged'>[],
+): { pendingProblems: number; pendingProblemCategory?: MessageCategory } {
+  const counts: Partial<Record<MessageCategory, number>> = {}
+  let pendingProblems = 0
+  for (const entry of entries) {
+    if (entry.acknowledged || !isProblemMessageCategory(entry.category)) continue
+    pendingProblems += 1
+    counts[entry.category] = (counts[entry.category] ?? 0) + 1
+  }
+  const pendingProblemCategory = PROBLEM_MESSAGE_CATEGORIES.find((category) => (counts[category] ?? 0) > 0)
+  return pendingProblemCategory
+    ? { pendingProblems, pendingProblemCategory }
+    : { pendingProblems }
 }
 
 export function isMessageCategory(value: unknown): value is MessageCategory {

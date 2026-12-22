@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * dsh-duckmap GIS 工具层 · 图层管理域：list_layers / remove_layer / clear_layers /
  * set_layer_visibility / set_layer_style / edit_field / od_matrix / set_render_mode / set_heatmap_mode。注册逻辑与工具行为与拆分前
  * geo-tools.ts 完全一致，仅把 sess/schema/文案/applyMode/applyStyle/hooks 等共享件来源

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GIS小助手（GIS-Assistant）纯逻辑与 Skill 定义模块（无 @deepseek-ai/dsh-tools 运行时依赖，供单测与工具注册层共用）：
  * 1. `registerGisAssistantSkill`：向 DSH `ctx.skills` 嵌入式注册 `gis-assistant` 与中文名 `GIS小助手`；
  * 2. `inspectFileForGis`：毫秒级零副作用探查本地 `.xlsx` / `.csv` / `.geojson` 结构；

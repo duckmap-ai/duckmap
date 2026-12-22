@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 会话状态类路由：state/status/plugin-config/dataset/gis-result/arrow/arrow-attr/arrow-rid。
  * 拆分自 src/index.ts 的 HTTP 路由大 handler；行为零变化。
  *
@@ -64,6 +72,7 @@ export const handleState: RouteHandler = (_req, res, _url, _pathname, sessionId,
   const activeAgentSessionId = api.sessionRegistry?.enabled ? api.sessionRegistry.activeSessionId : (api.strictSessionId ?? null)
   const datasetLayer = state.layers.find((l) => l.id === 'dataset')
   const tianditu = api.effectiveTianditu()
+  const carto = api.effectiveCarto()
   const tile3d = api.effectiveTile3D()
   const serviceCatalog = buildFullServiceCatalog(api.customServicesCache.get(), {
     tiandituVector: tianditu.vector,
@@ -89,6 +98,7 @@ export const handleState: RouteHandler = (_req, res, _url, _pathname, sessionId,
     // 天地图密钥：客户端据此填充瓦片 URL 的 {tk} 占位（设置页只回掩码，地图渲染仍需完整值）。 / Tianditu key: the client uses it to fill the {tk} placeholder in tile URLs (the settings page returns only a mask, but map rendering needs the full value).
     tiandituKey: tianditu.key,
     tiandituServices: { vector: tianditu.vector, imagery: tianditu.imagery },
+    cartoKey: carto.key,
     // 3D Tiles 密钥（Cesium Ion / Google 3D Tiles，供客户端 Tile3DLayer 鉴权）。 / 3D Tiles keys (Cesium Ion / Google 3D Tiles, used by the client's Tile3DLayer for authentication).
     tile3dKeys: {
       cesiumIonToken: tile3d.cesiumIonToken,

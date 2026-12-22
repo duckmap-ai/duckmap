@@ -1,14 +1,22 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 基础底图方案（纯逻辑，零 Node 内置依赖，host 与 client 共用）。
  * Basemap scheme management (pure logic, zero Node built-in dependencies, shared by host and client).
  *
  * 规则： / Rules:
- * - 默认方案（id='default'）：固定为 3 个矢量 + 3 个影像（与 BASE_MAPS 完全一致），只读不可修改/删除，可复制为新方案； / Default scheme (id='default'): fixed 3 vector + 3 imagery basemaps (matching BASE_MAPS), read-only, clonable;
+ * - 预设方案：中文默认方案（id='default'，与 BASE_MAPS 一致）与英文默认方案（id='global'，与 GLOBAL_BASE_MAPS 一致），只读不可修改/删除，可复制为新方案； / Preset schemes: Chinese Default (id='default', matching BASE_MAPS) and English Default (id='global', matching GLOBAL_BASE_MAPS), read-only and clonable;
  * - 用户方案：可增、删、改、拖动组合「在线地图服务」，每个方案内服务数量严格限制 1～10 个； / User schemes: CRUD & reorderable combinations of 1–10 online map services;
  * - 方案内第 1 项 = 新打开 DuckMap 时的默认底图； / First service in a scheme = default basemap when opening DuckMap;
  * - 确认启用某个方案（activeSchemeId）后，之后新打开的 DuckMap 的底图组合同步为该方案配置。 / Activating a scheme (activeSchemeId) syncs the basemap switcher for newly opened DuckMap views.
  */
-import { BASE_MAPS, type BaseMapDef } from './basemaps.js'
+import { BASE_MAPS, GLOBAL_BASE_MAPS, type BaseMapDef } from './basemaps.js'
 import {
   BUILTIN_MAP_SERVICES,
   catalogServiceToBaseMapDef,
@@ -16,12 +24,25 @@ import {
 } from './map-services-catalog.js'
 
 export const DEFAULT_SCHEME_ID = 'default'
-export const DEFAULT_SCHEME_NAME = '默认方案'
+export const DEFAULT_SCHEME_NAME = '中文默认方案'
+export const GLOBAL_SCHEME_ID = 'global'
+export const GLOBAL_SCHEME_NAME = 'English Default'
 export const MIN_SCHEME_SERVICES = 1
 export const MAX_SCHEME_SERVICES = 10
 
-/** 默认方案服务 ID 顺序（3 矢量 + 3 影像，与 BASE_MAPS 一致）。 / Service ID order of the default scheme (3 vector + 3 imagery, matching BASE_MAPS). */
+/** 预设方案 ID（中文 / 英文两套默认底图组合，只读不可修改/删除）。 / Preset scheme IDs (Chinese / English default basemap combinations, read-only). */
+export const PRESET_SCHEME_IDS: readonly string[] = [DEFAULT_SCHEME_ID, GLOBAL_SCHEME_ID]
+
+/** 默认（中文）方案服务 ID 顺序（3 矢量 + 3 影像，与 BASE_MAPS 一致）。 / Service ID order of the Chinese default scheme (3 vector + 3 imagery, matching BASE_MAPS). */
 export const DEFAULT_SCHEME_SERVICE_IDS: readonly string[] = BASE_MAPS.map((m) => m.id)
+
+/** 英文（海外）方案服务 ID 顺序（OSM Liberty / Positron / Bright + Esri 影像 + 高德底图）。 / Service ID order of the English global scheme. */
+export const GLOBAL_SCHEME_SERVICE_IDS: readonly string[] = GLOBAL_BASE_MAPS.map((m) => m.id)
+
+/** 是否为只读预设方案。 / Whether the ID belongs to a read-only preset scheme. */
+export function isPresetSchemeId(id: string | undefined | null): boolean {
+  return id === DEFAULT_SCHEME_ID || id === GLOBAL_SCHEME_ID
+}
 
 export interface BasemapScheme {
   id: string
@@ -46,10 +67,23 @@ export function defaultBasemapScheme(): BasemapScheme {
   }
 }
 
+export function globalBasemapScheme(): BasemapScheme {
+  return {
+    id: GLOBAL_SCHEME_ID,
+    name: GLOBAL_SCHEME_NAME,
+    serviceIds: [...GLOBAL_SCHEME_SERVICE_IDS],
+    readonly: true,
+  }
+}
+
+function presetSchemes(): BasemapScheme[] {
+  return [defaultBasemapScheme(), globalBasemapScheme()]
+}
+
 export function emptyBasemapSchemesState(): BasemapSchemesState {
   return {
     activeSchemeId: DEFAULT_SCHEME_ID,
-    schemes: [defaultBasemapScheme()],
+    schemes: presetSchemes(),
   }
 }
 
@@ -64,8 +98,8 @@ export function validateBasemapSchemeInput(
 ): { ok: true; scheme: BasemapScheme } | { ok: false; message: string } {
   const raw = (input ?? {}) as Record<string, unknown>
   const rawId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : ''
-  if (rawId === DEFAULT_SCHEME_ID) {
-    return { ok: false, message: '默认方案不可修改，请复制为新方案后再编辑' }
+  if (isPresetSchemeId(rawId)) {
+    return { ok: false, message: '预设方案不可修改，请复制为新方案后再编辑' }
   }
   const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : ''
   if (!name) return { ok: false, message: '方案名称不能为空' }
@@ -103,12 +137,11 @@ export function validateBasemapSchemeInput(
 
 /** 解析磁盘 JSON 为合法的方案状态（始终保证默认方案在首位且只读）。 / Parse persisted JSON into a valid schemes state (always keeps the read-only default scheme first). */
 export function parseBasemapSchemes(raw: string): BasemapSchemesState {
-  const base = defaultBasemapScheme()
   try {
     const parsed = JSON.parse(raw) as { activeSchemeId?: unknown; schemes?: unknown }
     const list = Array.isArray(parsed?.schemes) ? parsed.schemes : []
     const userSchemes: BasemapScheme[] = []
-    const seen = new Set<string>([DEFAULT_SCHEME_ID])
+    const seen = new Set<string>([...PRESET_SCHEME_IDS])
     for (const item of list) {
       const v = validateBasemapSchemeInput(item)
       if (!v.ok || seen.has(v.scheme.id)) continue
@@ -118,7 +151,7 @@ export function parseBasemapSchemes(raw: string): BasemapSchemesState {
         : v.scheme.updatedAt
       userSchemes.push({ ...v.scheme, updatedAt })
     }
-    const schemes = [base, ...userSchemes]
+    const schemes = [...presetSchemes(), ...userSchemes]
     const activeRaw = typeof parsed?.activeSchemeId === 'string' ? parsed.activeSchemeId.trim() : DEFAULT_SCHEME_ID
     const activeSchemeId = schemes.some((s) => s.id === activeRaw) ? activeRaw : DEFAULT_SCHEME_ID
     return { activeSchemeId, schemes }
@@ -128,21 +161,21 @@ export function parseBasemapSchemes(raw: string): BasemapSchemesState {
 }
 
 export function upsertBasemapScheme(state: BasemapSchemesState, scheme: BasemapScheme): BasemapSchemesState {
-  if (scheme.id === DEFAULT_SCHEME_ID) return state
-  const existing = state.schemes.filter((s) => s.id !== DEFAULT_SCHEME_ID)
+  if (isPresetSchemeId(scheme.id)) return state
+  const existing = state.schemes.filter((s) => !isPresetSchemeId(s.id))
   const idx = existing.findIndex((s) => s.id === scheme.id)
   const nextUsers = existing.slice()
   if (idx < 0) nextUsers.push({ ...scheme, readonly: false })
   else nextUsers[idx] = { ...scheme, readonly: false }
   return {
     activeSchemeId: state.activeSchemeId,
-    schemes: [defaultBasemapScheme(), ...nextUsers],
+    schemes: [...presetSchemes(), ...nextUsers],
   }
 }
 
 export function removeBasemapScheme(state: BasemapSchemesState, id: string): BasemapSchemesState {
-  if (!id || id === DEFAULT_SCHEME_ID) return state
-  const nextSchemes = state.schemes.filter((s) => s.id === DEFAULT_SCHEME_ID || s.id !== id)
+  if (!id || isPresetSchemeId(id)) return state
+  const nextSchemes = state.schemes.filter((s) => isPresetSchemeId(s.id) || s.id !== id)
   const activeSchemeId = state.activeSchemeId === id ? DEFAULT_SCHEME_ID : state.activeSchemeId
   return { activeSchemeId, schemes: nextSchemes }
 }

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * dsh-duckmap GIS 工具层 · 空间统计域（功能 4）：kernel_density / average_nearest_neighbor / / dsh-duckmap GIS tool layer · spatial statistics domain (feature 4): kernel_density / average_nearest_neighbor /
  * moran_i / moran_inspect / local_moran。
  *

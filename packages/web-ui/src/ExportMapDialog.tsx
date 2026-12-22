@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import type { JSX } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
@@ -6,10 +16,10 @@ import {
   EXPORT_DPIS,
   EXPORT_LAYOUT_STYLES,
   EXPORT_PAPERS,
+  exportMetersPerOutputPixel,
   exportOutputSize,
   exportPaperOf,
   layoutPage,
-  legendItemsFromLayers,
   exportFilename,
   normalizeExportDpi,
   normalizeExportLayoutStyle,
@@ -26,23 +36,22 @@ import {
   captureMapRaster,
   composeExportImage,
   canvasToDataUrl,
-  exportPixelsPerRasterPixel,
   waitMapIdle,
   type ExportComposeOpts,
 } from './map-export.js'
+import {
+  buildLegendModel,
+  legendDisplayRows,
+  type LegendSource,
+} from './legend-model.js'
+import { withTemporaryLayerFilter } from './export-layer-filter.js'
+import { downloadCanvasBlob } from './quick-export.js'
 import type { WebgisT } from './webgis-i18n.js'
 
 /** 出图弹窗输入图层摘要（结构兼容 MapView LayerSummary 所需字段）。 / Input layer summary for ExportMapDialog (structurally compatible with MapView LayerSummary). */
-interface ExportLayerSummary {
-  id: string
-  name: string
-  color?: string
-  fillColor?: string
-  geometryTypes?: string[]
-  visible?: boolean
-  materialized?: boolean
-  featureCount?: number
-  totalCount?: number
+interface ExportLayerSummary extends LegendSource {
+  /** 图层模式（用于 3D Tiles 未捕获提示）。 / Layer mode (for the 3D Tiles exclusion hint). */
+  mode?: string
   bbox?: [number, number, number, number] | null
 }
 
@@ -63,6 +72,8 @@ export interface ExportPrefill {
   orientation?: ExportOrientation
   dpi?: number
   style?: ExportLayoutStyle
+  /** 客户端字段：来自 AI exportRequest.seq，用于弹窗已打开时识别新请求并重新初始化。 / Client-only field: AI exportRequest.seq used to re-initialize an already-open dialog on a new request. */
+  seq?: number
 }
 
 type ExportTextKey = Parameters<WebgisT>[0]
@@ -88,10 +99,6 @@ const STYLE_THUMB_KEY: Record<ExportLayoutStyle, string> = {
   mapLeft: 'exportThumbMapLeft',
 }
 
-function metersPerPixel(lat: number, zoom: number): number {
-  return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom
-}
-
 function fmtPx(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
@@ -111,31 +118,18 @@ function paperShortName(paper: ExportPaperDef, t: WebgisT): string {
   return paper.id === 'uhd' ? '4K' : t('export.paperFhd')
 }
 
-function downloadCanvas(canvas: HTMLCanvasElement, filename: string): void {
-  const a = document.createElement('a')
-  canvas.toBlob((blob) => {
-    if (!blob) return
-    const url = URL.createObjectURL(blob)
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 4000)
-  }, 'image/png')
-}
-
 /**
  * 出图弹窗：选择标题/副标题/图层/组件/范围/纸张/方向/分辨率/样式/高清 2×，预览 / 导出 / 发给 Agent。
  * 设置区按「图层」「版式与输出」两组折叠，折叠头右侧回显当前参数摘要；
  * 底部动作条固定（预览 / 导出 / 发给 Agent），弹窗打开时自动渲染一次初始预览。
- * 导出会临时 fit 到「全部可见图层」范围（若选 all）并恢复相机；
+ * 导出会临时 fit 到选中图层范围（若选 all）并恢复相机；未勾选的可见图层在截图期间临时隐藏并完整恢复；
  * 截图前把地图容器临时调成页面上地图矩形的宽高比，地图铺满不留白边。
  *
  * Map export dialog: configure title/subtitle/layers/elements/extent/paper/orientation/DPI/style/2x HD, and preview / export / send to Agent.
  * Settings are grouped into collapsible "Layers" and "Layout & Output" sections with live parameter summaries;
  * fixed footer action bar renders an initial preview automatically on open.
- * Temporarily fits to all visible layers (when extent='all') and restores camera; resizes map container aspect ratio before capture to avoid whitespace.
+ * Temporarily fits to selected layers (when extent='all') and restores camera; unselected visible layers are hidden during capture and restored afterward;
+ * resizes map container aspect ratio before capture to avoid whitespace.
  */
 export function ExportMapDialog(props: {
   open: boolean
@@ -149,8 +143,14 @@ export function ExportMapDialog(props: {
   onSentToAgent?: () => void
   /** host 出图请求预填（webgis_export_map）。 / Host export request prefill (webgis_export_map). */
   prefill?: ExportPrefill | null
+  /** 导出期间临时隐藏 Deck / 3D Tiles 图层（null 恢复）。 / Temporarily hide Deck / 3D Tiles layers during export (null restores). */
+  setExportHiddenLayers?: (ids: string[] | null) => void
+  /** 导出成功/失败提示出口。 / Toast callback for export success/failure. */
+  onToast?: (kind: 'ok' | 'fail', msg: string, durationMs?: number) => void
 }): JSX.Element | null {
   const { t } = props
+  const tRef = useRef(t)
+  tRef.current = t
   const [title, setTitle] = useState('')
   const [subtitle, setSubtitle] = useState('')
   const visibleIds = useRef<string[]>([])
@@ -174,15 +174,19 @@ export function ExportMapDialog(props: {
   const [openLayers, setOpenLayers] = useState(true)
   const [openOutput, setOpenOutput] = useState(true)
   const previewRef = useRef<HTMLCanvasElement | null>(null)
+  const busyRef = useRef(false)
+  const actionSeqRef = useRef(0)
+  const wasOpenRef = useRef(false)
+  const lastSeqRef = useRef<number | null>(null)
+  const initializedWithLayersRef = useRef(false)
 
   // 语言切换：版权注记仍是默认值时跟着换语言（显式 note 由 AI 提供，不覆盖）。 / Locale switch: update default attribution note if pristine (do not overwrite explicit AI note).
   useEffect(() => {
     if (notePristineRef.current) setNote(t('export.attribution'))
   }, [t])
 
-  // 打开时默认全选可见图层；有 host 预填（AI 工具参数）则按预填初始化 / Select all visible layers on open by default, or initialize from host prefill (AI tool params)
-  useEffect(() => {
-    if (!props.open) return
+  const initRef = useRef<() => void>(() => {})
+  initRef.current = () => {
     const ids = props.layers.filter((l) => l.visible !== false).map((l) => l.id)
     visibleIds.current = ids
     const p = props.prefill
@@ -196,15 +200,44 @@ export function ExportMapDialog(props: {
     setShowScale(p?.scale ?? true)
     const hasNote = p?.note != null && p.note.trim() !== ''
     notePristineRef.current = !hasNote
-    setNote(hasNote ? p.note! : t('export.attribution'))
+    setNote(hasNote ? p.note! : tRef.current('export.attribution'))
     setExtent(p?.extent === 'all' ? 'all' : 'view')
     setPaper(normalizeExportPaper(p?.paper))
     setOrientation(normalizeExportOrientation(p?.orientation))
     setDpi(normalizeExportDpi(p?.dpi))
     setLayoutStyle(normalizeExportLayoutStyle(p?.style))
-  }, [props.open, props.layers, props.prefill, t])
+    initializedWithLayersRef.current = ids.length > 0
+  }
+
+  // 打开时初始化一次；弹窗已打开时仅在新 AI seq 到达时重新初始化（轮询刷新 layers/prefill 引用不重置表单）。 / Initialize once on open; while open only a new AI seq re-initializes (polling refreshes of layers/prefill do not reset the form).
+  useEffect(() => {
+    if (!props.open) {
+      wasOpenRef.current = false
+      return
+    }
+    const seq = props.prefill?.seq ?? null
+    const justOpened = !wasOpenRef.current
+    const newPrefill = seq !== null && seq !== lastSeqRef.current
+    if (!justOpened && !newPrefill) return
+    wasOpenRef.current = true
+    lastSeqRef.current = seq
+    initRef.current()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open, props.prefill?.seq])
+
+  // 打开早于图层到达时的兜底：首次可见图层到达且用户未手动改动 selected 时补一次初始化。 / Layers-ready fallback when the dialog opens before layers arrive.
+  const visibleLayerIds = props.layers.filter((l) => l.visible !== false).map((l) => l.id)
+  const visibleIdsKey = visibleLayerIds.join('\u0001')
+  useEffect(() => {
+    if (!props.open || initializedWithLayersRef.current) return
+    if (visibleLayerIds.length === 0) return
+    initializedWithLayersRef.current = true
+    initRef.current()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open, visibleIdsKey])
 
   const toggle = (id: string): void => {
+    initializedWithLayersRef.current = true
     setSelected((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
@@ -213,20 +246,23 @@ export function ExportMapDialog(props: {
     })
   }
 
-  const items = legendItemsFromLayers(props.layers, { ids: [...selected], t })
-  const visibleCount = props.layers.filter((l) => l.visible !== false).length
+  const legendModel = buildLegendModel(props.layers, { ids: [...selected], t })
+  const legendRows = legendDisplayRows(legendModel)
+  const visibleCount = visibleLayerIds.length
   const paperDef = exportPaperOf(paper)
   const canOrient = paperSupportsOrientation(paper)
   const effOrientation: ExportOrientation = canOrient ? orientation : 'landscape'
+  const hasSelectedTile3d = props.layers.some((l) => l.visible !== false && l.mode === 'tile3d' && selected.has(l.id))
+  const noLayers = selected.size === 0 || visibleCount === 0
 
   /** 若选 all：把相机临时 fit 到选中层并集 bbox；返回恢复函数。 / When extent='all', temporarily fit camera to union bbox of selected layers and return a restore callback. */
   const prepareExtent = async (map: MapLibreMap): Promise<() => void> => {
     if (extent !== 'all') return () => {}
     const chosen = props.layers.filter((l) => selected.has(l.id) && l.bbox)
-    const west = Math.min(...chosen.map((l) => l.bbox![0]))
-    const south = Math.min(...chosen.map((l) => l.bbox![1]))
-    const east = Math.max(...chosen.map((l) => l.bbox![2]))
-    const north = Math.max(...chosen.map((l) => l.bbox![3]))
+    const west = chosen.length > 0 ? Math.min(...chosen.map((l) => l.bbox![0])) : NaN
+    const south = chosen.length > 0 ? Math.min(...chosen.map((l) => l.bbox![1])) : NaN
+    const east = chosen.length > 0 ? Math.max(...chosen.map((l) => l.bbox![2])) : NaN
+    const north = chosen.length > 0 ? Math.max(...chosen.map((l) => l.bbox![3])) : NaN
     const cam = map.getCenter()
     const zoom0 = map.getZoom()
     const bearing0 = map.getBearing()
@@ -240,71 +276,101 @@ export function ExportMapDialog(props: {
     return restore
   }
 
-  /** 组装 PNG（预览或导出共用），返回画布。 / Compose PNG canvas (shared by preview and export). */
+  // prepareExtent 依赖 selected/extent/props.layers；经 ref 读取最新闭包，不扩大 build 依赖。 / Read the latest prepareExtent via ref without widening build dependencies.
+  const prepareExtentRef = useRef(prepareExtent)
+  prepareExtentRef.current = prepareExtent
+
+  /** 组装 PNG（预览或导出共用），返回画布；未勾选的可见图层在截图期间临时隐藏并在 finally 中恢复。 / Compose PNG canvas (shared by preview and export); unselected visible layers are temporarily hidden and restored in finally. */
   const build = useCallback(async (): Promise<HTMLCanvasElement | null> => {
     const map = props.mapRef.current
     if (!map) return null
     setErr('')
+    let restore = (): void => {}
     try {
-      const restore = await prepareExtent(map)
-      try {
-        const container = map.getContainer()
-        const win = { w: Math.max(1, container.clientWidth), h: Math.max(1, container.clientHeight) }
-        const scale = scale2 ? 2 : 1
-        const layoutOpts = {
-          style: layoutStyle,
-          title: title.trim() || undefined,
-          subtitle: subtitle.trim() || undefined,
-          legend: showLegend,
-          north: showNorth,
-          scale: showScale,
-          note: note.trim() || undefined,
-          locator: showLocator,
-        }
-        // 先按目标尺寸算出版式，得到地图矩形的宽高比；截图时把地图容器调成这个比例 / Compute target layout first to get map rect aspect ratio, then resize map container accordingly during capture
-        const preset = exportOutputSize(paper, effOrientation, dpi, win)
-        const preLayout = layoutPage(
-          paperDef.group === 'window' ? win.w * scale : preset.w,
-          paperDef.group === 'window' ? win.h * scale : preset.h,
-          items,
-          layoutOpts,
-        )
-        const raster = await captureMapRaster(map, scale, preLayout.map.w / Math.max(1, preLayout.map.h))
-        if (!raster) throw new Error(t('export.captureFailed'))
-        const out = paperDef.group === 'window' ? { w: raster.width, h: raster.height } : preset
-        const layout = layoutPage(out.w, out.h, items, layoutOpts)
-        // 比例尺：每输出像素的米数 = 每个地图 CSS 像素的米数 ÷ 设备像素比 × 每个光栅像素铺到的输出像素数 / Scale bar: meters per output px = (meters per CSS px / devicePixelRatio) * (output px per raster px)
-        const mPerCss = metersPerPixel(map.getCenter().lat, map.getZoom())
-        const mPerOut = (mPerCss / (window.devicePixelRatio || 1)) * exportPixelsPerRasterPixel(layout, raster)
-        let locatorRaster: HTMLCanvasElement | null = null
-        if (showLocator && layoutStyle === 'editorial' && layout.locator) {
-          locatorRaster = await captureMapLocator(map, layout.locator.box.w / Math.max(1, layout.locator.box.h))
-        }
-        const opts: ExportComposeOpts = { ...layoutOpts, layoutStyle, metersPerPixel: mPerOut, legendCaption: t('export.sectionLayers') }
-        return composeExportImage({ raster, outW: out.w, outH: out.h, items, opts, locatorRaster })
-      } finally {
-        restore()
-      }
+      restore = await prepareExtentRef.current(map)
+      const unselectedVisibleIds = props.layers
+        .filter((l) => l.visible !== false && !selected.has(l.id))
+        .map((l) => l.id)
+      return await withTemporaryLayerFilter(
+        {
+          map,
+          hiddenLayerIds: unselectedVisibleIds,
+          setOverlayHidden: props.setExportHiddenLayers,
+        },
+        async () => {
+          const container = map.getContainer()
+          const win = { w: Math.max(1, container.clientWidth), h: Math.max(1, container.clientHeight) }
+          const scale = scale2 ? 2 : 1
+          const layoutOpts = {
+            style: layoutStyle,
+            title: title.trim() || undefined,
+            subtitle: subtitle.trim() || undefined,
+            legend: showLegend,
+            north: showNorth,
+            scale: showScale,
+            note: note.trim() || undefined,
+            locator: showLocator,
+          }
+          // 先按目标尺寸算出版式，得到地图矩形的宽高比；截图时把地图容器调成这个比例 / Compute target layout first to get map rect aspect ratio, then resize map container accordingly during capture
+          const preset = exportOutputSize(paper, effOrientation, dpi, win)
+          const preLayout = layoutPage(
+            paperDef.group === 'window' ? win.w * scale : preset.w,
+            paperDef.group === 'window' ? win.h * scale : preset.h,
+            legendRows,
+            layoutOpts,
+          )
+          const raster = await captureMapRaster(map, scale, preLayout.map.w / Math.max(1, preLayout.map.h))
+          if (!raster) throw new Error(t('export.captureFailed'))
+          const out = paperDef.group === 'window' ? { w: raster.width, h: raster.height } : preset
+          const layout = layoutPage(out.w, out.h, legendRows, layoutOpts)
+          // 比例尺：每个输出像素对应的米数（512px 瓦片系数，÷ dpr，÷ cover 缩放系数） / Scale bar: meters per output pixel (512px tile factor, divided by dpr and cover scale)
+          const mPerOut = exportMetersPerOutputPixel({
+            latDeg: map.getCenter().lat,
+            zoom: map.getZoom(),
+            dpr: window.devicePixelRatio || 1,
+            mapRectW: layout.map.w,
+            mapRectH: layout.map.h,
+            rasterW: raster.width,
+            rasterH: raster.height,
+          })
+          let locatorRaster: HTMLCanvasElement | null = null
+          if (showLocator && layoutStyle === 'editorial' && layout.locator) {
+            locatorRaster = await captureMapLocator(map, layout.locator.box.w / Math.max(1, layout.locator.box.h))
+          }
+          const opts: ExportComposeOpts = { ...layoutOpts, layoutStyle, metersPerPixel: mPerOut, legendCaption: t('export.sectionLayers') }
+          return composeExportImage({ raster, outW: out.w, outH: out.h, rows: legendRows, opts, locatorRaster })
+        },
+      )
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       return null
+    } finally {
+      restore()
     }
-  }, [extent, selected, title, subtitle, showLegend, showNorth, showScale, showLocator, note, paper, paperDef.group, effOrientation, dpi, layoutStyle, scale2, items, props.layers, props.mapRef, t])
+  }, [extent, selected, title, subtitle, showLegend, showNorth, showScale, showLocator, note, paper, paperDef.group, effOrientation, dpi, layoutStyle, scale2, legendRows, props.layers, props.mapRef, props.setExportHiddenLayers, t])
 
   const runPreview = async (): Promise<void> => {
-    if (!previewRef.current) return
+    if (busyRef.current) return
+    if (selected.size === 0 || visibleCount === 0) return
+    const mySeq = ++actionSeqRef.current
+    busyRef.current = true
     setBusyKind('preview')
     try {
       const canvas = await build()
-      if (!canvas) return
-      const ctx = previewRef.current.getContext('2d')
+      if (!canvas || mySeq !== actionSeqRef.current) return
+      const cv = previewRef.current
+      if (!cv) return
+      const ctx = cv.getContext('2d')
       const maxW = 480
       const s = Math.min(1, maxW / canvas.width)
-      previewRef.current.width = Math.round(canvas.width * s)
-      previewRef.current.height = Math.round(canvas.height * s)
-      ctx?.drawImage(canvas, 0, 0, previewRef.current.width, previewRef.current.height)
+      cv.width = Math.round(canvas.width * s)
+      cv.height = Math.round(canvas.height * s)
+      ctx?.drawImage(canvas, 0, 0, cv.width, cv.height)
     } finally {
-      setBusyKind(null)
+      if (actionSeqRef.current === mySeq) {
+        busyRef.current = false
+        setBusyKind(null)
+      }
     }
   }
 
@@ -317,24 +383,96 @@ export function ExportMapDialog(props: {
     return () => window.clearTimeout(id)
   }, [props.open])
 
+  const requestClose = (): void => {
+    if (busyRef.current) {
+      actionSeqRef.current++
+      busyRef.current = false
+      setBusyKind(null)
+    }
+    props.onClose()
+  }
+  const requestCloseRef = useRef(requestClose)
+  requestCloseRef.current = requestClose
+
+  // Esc 关闭 / 取消（进行中的构建结果作废，但后台 finally 仍恢复隐藏层与相机）。 / Esc close/cancel: invalidate in-flight build results while finally still restores layers and camera.
+  useEffect(() => {
+    if (!props.open) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      requestCloseRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [props.open])
+
   const runExport = async (toAi: boolean): Promise<void> => {
-    if (busyKind) return
+    if (busyRef.current) return
+    if (selected.size === 0 || visibleCount === 0) {
+      const msg = t('export.noLayersSelected')
+      setErr(msg)
+      props.onToast?.('fail', msg, 3200)
+      return
+    }
+    const mySeq = ++actionSeqRef.current
+    busyRef.current = true
     setBusyKind(toAi ? 'send' : 'export')
     try {
       const canvas = await build()
-      if (!canvas) return
-      const dataUrl = canvasToDataUrl(canvas)
-      // 两条路**都要上报 host**。曾经只有「发给 Agent」上报，于是用户在 AI 等待期间点
-      // 「导出」（拿到文件就满足了）时，host 收不到任何消息 → 干等到 60s 超时，看起来像卡死。
-      // 上报的另一个收益：任何一次手动导出都会更新「最近一次出图」，webgis_get_export_map 随时能取到。
-      // Both paths MUST report to host so pending webgis_export_map calls resolve even if user clicks "Export PNG", and last export stays updated for webgis_get_export_map.
-      if (props.onExported) await props.onExported(dataUrl, canvas.width, canvas.height, title)
-      else if (toAi) downloadCanvas(canvas, exportFilename(title))
-      // 纯下载路径额外给用户落一份文件 / Pure download path also saves a local file for the user
-      if (!toAi) downloadCanvas(canvas, exportFilename(title))
-      if (toAi) props.onSentToAgent?.()
+      if (!canvas || mySeq !== actionSeqRef.current) return
+      let dataUrl: string
+      try {
+        dataUrl = canvasToDataUrl(canvas)
+      } catch (e) {
+        const msg = e instanceof DOMException && e.name === 'SecurityError'
+          ? t('export.copyTainted')
+          : t('export.captureFailed')
+        setErr(msg)
+        props.onToast?.('fail', msg, 4500)
+        return
+      }
+      if (toAi) {
+        if (props.onExported) {
+          try {
+            await props.onExported(dataUrl, canvas.width, canvas.height, title)
+          } catch {
+            const msg = t('export.uploadFailed')
+            setErr(msg)
+            props.onToast?.('fail', msg, 4500)
+            return
+          }
+        } else {
+          const ok = await downloadCanvasBlob(canvas, exportFilename(title))
+          if (!ok) {
+            const msg = t('export.downloadFailed')
+            setErr(msg)
+            props.onToast?.('fail', msg, 4500)
+            return
+          }
+        }
+        if (mySeq === actionSeqRef.current) props.onSentToAgent?.()
+        return
+      }
+      // 纯下载路径：先落文件，再后台上报，绝不让宿主上传阻塞下载 / Download path: save the file first, then report to host fire-and-forget
+      const ok = await downloadCanvasBlob(canvas, exportFilename(title))
+      if (!ok) {
+        if (mySeq !== actionSeqRef.current) return
+        const msg = t('export.downloadFailed')
+        setErr(msg)
+        props.onToast?.('fail', msg, 4500)
+        return
+      }
+      if (mySeq !== actionSeqRef.current) return
+      props.onToast?.('ok', t('export.saved'))
+      if (props.onExported) {
+        void Promise.resolve(props.onExported(dataUrl, canvas.width, canvas.height, title))
+          .catch(() => { props.onToast?.('fail', t('export.uploadFailed'), 4500) })
+      }
     } finally {
-      setBusyKind(null)
+      if (actionSeqRef.current === mySeq) {
+        busyRef.current = false
+        setBusyKind(null)
+      }
     }
   }
 
@@ -360,12 +498,13 @@ export function ExportMapDialog(props: {
 
   if (!props.open) return null
   const busy = busyKind !== null
+  const previewHidden = noLayers
   return (
-    <div className={styles.exportOverlay} onPointerDown={props.onClose}>
+    <div className={styles.exportOverlay} onPointerDown={requestClose}>
       <div className={styles.exportCard} onPointerDown={(e) => e.stopPropagation()}>
         <div className={styles.exportHead}>
           <span>{t('export.title')}</span>
-          <button className={styles.exportClose} onClick={props.onClose} title={t('export.close')}>×</button>
+          <button className={styles.exportClose} onClick={requestClose} title={t('export.close')}>×</button>
         </div>
         <div className={styles.exportBody}>
           <label className={styles.exportField}>
@@ -528,14 +667,16 @@ export function ExportMapDialog(props: {
             )}
           </div>
 
+          {hasSelectedTile3d && <div className={styles.exportWarn} role="status">{t('export.tile3dNotCaptured')}</div>}
+          {selected.size === 0 && <div className={styles.exportWarn} role="status">{t('export.noLayersSelected')}</div>}
           {err && <div className={styles.exportErr}>{err}</div>}
-          <canvas ref={previewRef} className={styles.exportPreview} hidden={items.length === 0} />
+          <canvas ref={previewRef} className={styles.exportPreview} hidden={previewHidden} />
         </div>
         <div className={styles.exportFooter}>
           <div className={styles.exportActions}>
-            <button className={styles.exportBtn} disabled={busy} onClick={() => void runPreview()}>{busyKind === 'preview' ? t('export.previewing') : t('export.preview')}</button>
-            <button className={styles.exportBtn} disabled={busy} onClick={() => void runExport(false)}>{busyKind === 'export' ? t('export.exporting') : t('export.exportPng')}</button>
-            <button className={styles.exportBtnPrimary} disabled={busy} onClick={() => void runExport(true)}>{busyKind === 'send' ? t('export.sending') : t('export.sendToAgent')}</button>
+            <button className={styles.exportBtn} disabled={busy || noLayers} onClick={() => void runPreview()}>{busyKind === 'preview' ? t('export.previewing') : t('export.preview')}</button>
+            <button className={styles.exportBtn} disabled={busy || noLayers} onClick={() => void runExport(false)}>{busyKind === 'export' ? t('export.exporting') : t('export.exportPng')}</button>
+            <button className={styles.exportBtnPrimary} disabled={busy || noLayers} onClick={() => void runExport(true)}>{busyKind === 'send' ? t('export.sending') : t('export.sendToAgent')}</button>
           </div>
         </div>
       </div>

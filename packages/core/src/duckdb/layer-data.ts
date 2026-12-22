@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * DuckDB 图层全量数据访问辅助：把「未在 layer.geojson 中物化 / 只带抽样预览」的图层数据
  * 统一从 DuckDB 表（duckTable）按需读取，供渲染、属性表分页、单行查询与导出共用。
  *

@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 重合点聚合（「聚合显示」）核心：按地面距离（米）判定重合，网格 + 并查集归并。
  * host 与客户端共用（纯函数、仅依赖 geojson 类型）：
  * - 图层创建时检测重合点决定默认聚合（geo-processing.makeResultLayer）；

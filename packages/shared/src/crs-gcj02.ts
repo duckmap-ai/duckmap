@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 中国常用坐标系转换（纯数学无网络开销，host 与 client 共用）：
  * - WGS-84 ↔ GCJ-02（国家测绘局加密坐标 / 火星坐标，高德地图底图与地理编码接口使用）
  * - BD-09 → GCJ-02 / WGS-84（百度地图坐标导入转正）

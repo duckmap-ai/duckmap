@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 宿主无关的外观主题管理（浅色 / 深色）。
  * 统一维护根 DOM 属性 `data-duckmap-theme="light" | "dark"`，供所有 CSS Modules 的
  * `:global(:root[data-duckmap-theme="light"])` 毫秒级响应。

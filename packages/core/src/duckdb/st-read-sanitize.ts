@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * GeoJSON → DuckDB Spatial `ST_Read` 写入前清洗与写入后 `OGC_FID` 清理工具。
  *
  * 背景：DuckDB Spatial 的 `ST_Read(geojson)`（基于 GDAL GeoJSON 驱动）会无条件自动注入

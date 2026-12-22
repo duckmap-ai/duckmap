@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 选中高亮的 **deck.gl 侧**实现（支持单几何、多几何混合与 FeatureCollection），
  * 视觉与 maplibre 侧 `map-highlight.ts` 对齐：
  *  - 持久选中（`selection`）：面 = 蓝色半透明填充 + 深蓝粗框线；线 = 深蓝粗线；点 = 蓝色圆点（无顶点小圆点）；

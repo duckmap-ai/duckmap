@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 地图点击/捕获链路：要素拾取、属性浮窗截图（红点=用户点击位置，仅点击时才有）、pick 上报、按范围缩放。
  * 自 MapView.tsx 拆分。
  *

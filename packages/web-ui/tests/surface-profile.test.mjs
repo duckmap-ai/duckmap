@@ -1,3 +1,13 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildDesktopPopoutUrl, detectSurfaceProfile } from '../dist/bridge/surface-profile.js'
@@ -72,14 +82,24 @@ test('detectSurfaceProfile: iframe or narrow viewport adapts automatically witho
   assert.equal(narrowDesktop.preferCollapsedLayerPanel, true)
 })
 
-test('detectSurfaceProfile: DSH host-plugin hides standalone top bar', () => {
+test('detectSurfaceProfile: DSH host-plugin keeps the workbench top bar by default', () => {
   const p = detectSurfaceProfile({
     hostKind: 'dsh',
     viewportWidth: 1400,
   })
   assert.equal(p.mode, 'host-plugin')
-  assert.equal(p.showTopBar, false)
+  assert.equal(p.showTopBar, true)
   assert.equal(p.canPopout, false)
+})
+
+test('detectSurfaceProfile: DSH host-plugin still honors explicit showTopBar=false', () => {
+  const p = detectSurfaceProfile({
+    hostKind: 'dsh',
+    viewportWidth: 1400,
+    explicitShowTopBar: false,
+  })
+  assert.equal(p.mode, 'host-plugin')
+  assert.equal(p.showTopBar, false)
 })
 
 test('buildDesktopPopoutUrl strips embed/compact/topbar while keeping session and theme', () => {

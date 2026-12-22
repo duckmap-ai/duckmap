@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * MVT 矢量瓦片解码工具：gzip 解包（带压缩炸弹上限）、@mapbox/vector-tile 解码、
  * source-layer/几何类型/字段发现，以及 /webgis/tiles/<token>/feature 的要素检索。
  * MVT vector tile helpers: gzip decompression with bomb limits, @mapbox/vector-tile decoding,

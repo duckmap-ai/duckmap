@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 图层注册表 → maplibre/deck 渲染同步（自 MapView.tsx 拆分）： / Layer registry -> MapLibre/deck render sync (split out of MapView.tsx):
  * 移除已消失的图层、按 rev/形态变更拉数据并建 source+layer、纯可见性切换不重拉； / Remove vanished layers, fetch data on rev/shape changes and build source+layer, skip refetch for visibility-only changes;
  * 以及切底图/样式重建后的整轮重建（rebuildAfterStyleLoad）。 / plus full rebuilds after basemap/style rebuilds (rebuildAfterStyleLoad).

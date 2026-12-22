@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 远端上报传输层（Node.js Host 侧）： / Remote telemetry transport layer (Node.js host side):
  * - X-Telemetry-Digest = sha256(uncompressedUtf8JsonBody + "." + sent_at + "." + PUBLIC_CLIENT_TAG)
  *   严格在 gzip 压缩前基于未压缩 UTF-8 JSON 字符串计算，彻底消除双端歧义！ / computed strictly over the uncompressed UTF-8 JSON string before gzip compression, eliminating cross-end ambiguity.

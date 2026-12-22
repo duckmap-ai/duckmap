@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 宿主无关的纯前后端共享 Wire 类型定义（零 Node / 零 DOM / 零 DSH 依赖）。
  * 集中收敛原分散在 session-state.ts / postgis.ts / geo-processing.ts / tiles/types.ts 中的纯协议类型，
  * 供 @duckmap/core 与 @duckmap/web-ui 双向共享。

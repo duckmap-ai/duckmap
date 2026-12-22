@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 本地文件路径规范化与工作区边界校验（供 /webgis/load-local 与工作区文件拖拽复用）。
  * Local path normalization and workspace boundary checks (shared by /webgis/load-local and workspace file drag).
  */

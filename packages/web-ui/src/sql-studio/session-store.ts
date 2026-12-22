@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 会话级 SQL Console 标签切片缓存（模块级、按 sessionId 隔离）：
  * 关闭 Studio 后重新打开或组件卸载重挂时保留未保存标签（I10），跨会话不串数据（S5）。
  * Session-scoped Studio tab slice store keyed by sessionId (module-level, survives unmount/remount).

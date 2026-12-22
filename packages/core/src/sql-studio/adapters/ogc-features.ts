@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * OGC API Features 适配器：/collections 探测、queryables 字段、/items 视口分页（同源 next 校验防 SSRF）。
  * OGC API Features adapter: /collections probe, queryables fields, /items viewport pagination (same-origin next validation).
  */

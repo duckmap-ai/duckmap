@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 笔记本单元格：Markdown 安全预览/编辑、SQL 编辑器/运行/结果表/图表/结果上图/快照标记。
  * Notebook cell: safe Markdown preview/edit, SQL editor/run/results/chart/mount-to-map/snapshot badge.
  */

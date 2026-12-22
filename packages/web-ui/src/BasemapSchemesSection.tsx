@@ -1,8 +1,20 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ */
+
 import type { JSX } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
 import {
   DEFAULT_SCHEME_ID,
+  GLOBAL_SCHEME_ID,
+  isPresetSchemeId,
   MAX_SCHEME_SERVICES,
   MIN_SCHEME_SERVICES,
   type BasemapScheme,
@@ -96,7 +108,7 @@ export function BasemapSchemesSection({
     setDraftIds(currentScheme.serviceIds)
   }, [currentScheme, isCreating])
 
-  const isReadonly = !isCreating && (currentScheme?.readonly === true || currentScheme?.id === DEFAULT_SCHEME_ID)
+  const isReadonly = !isCreating && (currentScheme?.readonly === true || isPresetSchemeId(currentScheme?.id))
   const isActiveSelected = !isCreating && currentScheme?.id === activeSchemeId
 
   const startNewScheme = (seedIds?: string[], seedName?: string): void => {
@@ -218,7 +230,7 @@ export function BasemapSchemesSection({
   }
 
   const deleteScheme = async (id: string): Promise<void> => {
-    if (id === DEFAULT_SCHEME_ID) return
+    if (isPresetSchemeId(id)) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -248,11 +260,34 @@ export function BasemapSchemesSection({
 
   const providerLabel = (p: CatalogMapService['provider']): string => (
     p === 'amap' ? t('onlineSvc.provAmap')
-      : p === 'tianditu' ? t('onlineSvc.provTianditu')
-        : p === 'esri' ? t('onlineSvc.provEsri')
-          : p === 'openfreemap' ? 'OSM'
-            : t('onlineSvc.provCustom')
+      : p === 'carto' ? t('onlineSvc.provCarto')
+        : p === 'tianditu' ? t('onlineSvc.provTianditu')
+          : p === 'esri' ? t('onlineSvc.provEsri')
+            : p === 'openstreetmap' ? t('onlineSvc.provOpenstreetmap')
+              : p === 'openfreemap' ? 'OSM'
+                : t('onlineSvc.provCustom')
   )
+
+  /** 服务目录按发布源英文名 + 服务英文名排序。 / Catalog sorted by provider English name, then service English name. */
+  const schemeDisplayName = (s: BasemapScheme): string => (
+    s.id === DEFAULT_SCHEME_ID
+      ? t('scheme.defaultName')
+      : s.id === GLOBAL_SCHEME_ID
+        ? t('scheme.globalName')
+        : s.name
+  )
+
+  const catalogSorted = useMemo(() => {
+    const providerEn: Record<string, string> = {
+      amap: 'Amap', carto: 'CartoDB', custom: 'Custom', esri: 'Esri',
+      openfreemap: 'OpenFreeMap', openstreetmap: 'OpenStreetMap', tianditu: 'Tianditu',
+    }
+    return [...catalog].sort((a, b) => {
+      const p = (providerEn[a.provider] ?? a.provider).localeCompare(providerEn[b.provider] ?? b.provider, 'en')
+      if (p !== 0) return p
+      return (a.nameEn ?? a.name).localeCompare(b.nameEn ?? b.name, 'en')
+    })
+  }, [catalog])
 
   return (
     <div className={styles.settingsSubsection}>
@@ -299,7 +334,7 @@ export function BasemapSchemesSection({
             >
               {schemes.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.id === DEFAULT_SCHEME_ID ? t('scheme.defaultName') : s.name}
+                  {schemeDisplayName(s)}
                   {s.id === activeSchemeId ? ` · ${t('scheme.activeTag')}` : ''}
                 </option>
               ))}
@@ -337,7 +372,7 @@ export function BasemapSchemesSection({
                   disabled={busy}
                   onClick={() => startNewScheme(
                     currentScheme?.serviceIds ?? [],
-                    `${t('scheme.defaultName')} (${t('scheme.copySuffix')})`,
+                    `${currentScheme ? schemeDisplayName(currentScheme) : t('scheme.defaultName')} (${t('scheme.copySuffix')})`,
                   )}
                 >
                   {t('scheme.copyBtn')}
@@ -382,10 +417,10 @@ export function BasemapSchemesSection({
             <div className={styles.schemeCol}>
               <div className={styles.schemeColHead}>
                 <span>{t('scheme.availableTitle')}</span>
-                <span className={styles.schemeColCount}>{catalog.length}</span>
+                <span className={styles.schemeColCount}>{catalogSorted.length}</span>
               </div>
               <div className={styles.schemeList}>
-                {catalog.map((svc) => {
+                {catalogSorted.map((svc) => {
                   const inScheme = draftIds.includes(svc.id)
                   const full = draftIds.length >= MAX_SCHEME_SERVICES
                   const disabled = isReadonly || inScheme || full

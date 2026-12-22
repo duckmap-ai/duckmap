@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 多数据库源运行时管理器（仅 host 侧）：
  * - 持久化至 `~/.dsh/webgis-datasources.json`，首次启动自动从已有 PostGIS 配置幂等迁移为 `pg_default`；
  * - 密码统一存 DSH `ctx.credentials`（不落盘明文）；

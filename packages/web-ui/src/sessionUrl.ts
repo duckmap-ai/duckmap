@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * /webgis/* 请求 URL 构造器（支持同源 DSH 与跨端口 MCP / Studio 独立服务）。
  * - 默认 `apiBaseUrl = ''`（DSH 同源模式，100% 兼容原有路径）；
  * - MCP / Electron Studio 在应用启动时调用 `setApiBaseUrl('http://127.0.0.1:<port>')`，

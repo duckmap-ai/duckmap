@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 双层有界缓冲队列（内存环 + 磁盘 JSONL WAL）：
  * - 内存环上限 200 条（超限丢弃最旧事件，恒定低内存）
  * - 磁盘 WAL 上限 500 条 / 512KB，权限 0o600，仅在断网退避/熔断或退出未 flush 完时落盘

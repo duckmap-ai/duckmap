@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 统一格式加载结果 → GisLayer 构造器（routes / AI 工具 / 工程重连共用）。
  * Builds a GisLayer from a unified-format load result (shared by routes, AI tools and project reconnect).
  */

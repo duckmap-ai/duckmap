@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 统一图层资源释放入口：DuckDB 内存表 DROP + Arrow 缓存清理 + 瓦片令牌/句柄释放 + 3D Tiles 令牌吊销。
  * 全仓所有删除/清空/分组删除/工程替换/会话销毁路径统一调用，避免 SQLite 句柄、令牌或临时目录泄漏。
  *

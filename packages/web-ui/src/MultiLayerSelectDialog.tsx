@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 多图层/多瓦片子层选择弹框（> 阈值时弹出）：搜索、全选、清空、仅选前 N、非空间表置灰、默认勾选前 threshold 层、
  * 一次最多提交 50 层（超过需二次确认性能风险）、加载中禁止重复提交。
  *

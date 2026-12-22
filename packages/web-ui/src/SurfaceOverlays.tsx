@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 地图表面级浮层：上图/保存通知条、工程导入方式确认弹框、超阈值选层弹框。
  * 这些状态来自 file-entry 的共享 store（在 GIS 懒 chunk 中也会经同一 store 写入），
  * 必须由常驻地图组件统一渲染，否则打开工程 / 大文件导入会无声挂起，保存结果也无处显示。

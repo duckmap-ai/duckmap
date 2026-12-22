@@ -1,4 +1,12 @@
 /**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * This file is part of duckmap and is licensed under the MIT License.
+ * See the LICENSE file in the repository root for the full license text.
+ *
  * 消息日志持久化：
  * - `.dmap`：写入同目录隐藏文件夹 `<dir>/.logs/<stem>.messages.json`（保持 1 张地图 = 1 个可见 `.dmap` 文件）；
  *   读取时兼容回退旧同级 `<project>.dmap.logs/messages.json`；
@@ -78,6 +86,7 @@ function normalizePersistedEntry(raw: unknown): RecordMessageInput | null {
     ...(count !== undefined ? { count: Math.max(1, Math.floor(count)) } : {}),
     ...(lastTs !== undefined ? { lastTs } : {}),
     ...(redactions !== undefined ? { redactions: Math.max(0, Math.floor(redactions)) } : {}),
+    ...(o.acknowledged === true ? { acknowledged: true } : {}),
     ...(analysis ? { analysis } : {}),
     dedupe: false,
   }
