@@ -1,0 +1,165 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { createTranslator } from '../dist/i18n/dictionary.js'
+import { isLegacyDuckmapFileName, isUnsupportedRgisFileName } from '../../shared/dist/dmap-project.js'
+
+const SRC = resolve(import.meta.dirname, '../src')
+const layerPanel = readFileSync(resolve(SRC, 'LayerPanel.tsx'), 'utf8')
+const fileEntry = readFileSync(resolve(SRC, 'file-entry.ts'), 'utf8')
+const dictionary = readFileSync(resolve(SRC, 'i18n/dictionary.ts'), 'utf8')
+const mapView = readFileSync(resolve(SRC, 'MapView.tsx'), 'utf8')
+
+test('v0.4 Export/Package dialog offers ONLY the 2 portable package formats (.dmapkg & .rgispkg)', () => {
+  const block = layerPanel.match(/const SAVE_AS_FORMAT_OPTIONS[^=]*= \[[\s\S]*?\]/)?.[0] ?? ''
+  assert.match(block, /value: 'dmapkg'/)
+  assert.match(block, /value: 'rgispkg'/)
+  assert.doesNotMatch(block, /value: 'dmap'/)
+  assert.doesNotMatch(block, /value: 'rgis'/)
+  assert.match(layerPanel, /role="radiogroup"/)
+  assert.match(layerPanel, /setSaveAsFormat\(opt\.value\)/)
+  assert.match(layerPanel, /openPackageDialog\('dmapkg'/)
+  assert.match(layerPanel, /project\.saveAsDialogTitle/)
+  assert.doesNotMatch(layerPanel, /formatDuckmapTitle|confirmPackage|saveWorkspaceBtn|packageDialogTitle/)
+})
+
+test('.dmapkg packaging options group db / external / tile / forced memory with estimates', () => {
+  assert.match(layerPanel, /const PACK_CATEGORY_OPTIONS[^=]*= \[[\s\S]*?category: 'db'[\s\S]*?category: 'external'[\s\S]*?category: 'tile'/)
+  assert.match(layerPanel, /category === 'memory'/)
+  assert.match(layerPanel, /item\.forced === true/)
+  assert.match(layerPanel, /item\.defaultSelected/)
+  assert.match(layerPanel, /item\.over128MB/)
+  assert.match(layerPanel, /packSelection\[item\.id\]/)
+  assert.match(layerPanel, /\.map\(\(item\) => item\.id\)/)
+  assert.match(layerPanel, /item\.estimatedMB/)
+  assert.match(layerPanel, /project\.packCategoryDb/)
+  assert.match(layerPanel, /project\.packCategoryExternal/)
+  assert.match(layerPanel, /project\.packCategoryTile/)
+  assert.match(layerPanel, /project\.packForced/)
+  assert.match(layerPanel, /project\.packNotSelectedRecommended/)
+})
+
+test('Workspace auto-save switcher, status pill, Cmd/Ctrl+S flush, and package export endpoints are wired', () => {
+  assert.match(layerPanel, /\/webgis\/workspace-maps/)
+  assert.match(layerPanel, /action: 'flush'/)
+  assert.match(layerPanel, /action: 'open'/)
+  assert.match(layerPanel, /action: 'rename'/)
+  assert.match(layerPanel, /action: 'new'/)
+  assert.match(layerPanel, /styles\.autoSavePill/)
+  assert.match(layerPanel, /styles\.layerMapSwitcherBtn/)
+  assert.match(layerPanel, /\/webgis\/project-export-options/)
+  assert.match(layerPanel, /\/webgis\/project-export'/)
+  assert.match(layerPanel, /payload\.selectedPackLayers = selectedIds/)
+  assert.match(layerPanel, /onRefreshState\?\.\(\)/)
+  assert.match(mapView, /projectPath/)
+  assert.match(mapView, /autoSave/)
+  assert.match(mapView, /st\.autoSave/)
+})
+
+test('legacy .duckmap and non-pkg .rgis UI handling are rejection-only and accept lists match .dmap/.dmapkg/.rgispkg', () => {
+  assert.match(fileEntry, /legacyDuckmapUnsupportedText/)
+  assert.match(fileEntry, /unsupportedRgisText/)
+  assert.match(fileEntry, /isLegacyDuckmapFileName\(cleanName\)/)
+  assert.match(fileEntry, /isLegacyDuckmapZipBytes\(bytes\)/)
+  assert.match(fileEntry, /isUnsupportedRgisFileName\(cleanName\)/)
+  assert.match(fileEntry, /export const GIS_FILE_EXT_RE = .*dmap\|dmapkg\|rgispkg/)
+  assert.match(fileEntry, /export const RGIS_FILE_EXT_RE = \/\\\.\(dmap\|dmapkg\|rgispkg\)\$\/i/)
+  assert.doesNotMatch(fileEntry.match(/export const GIS_FILE_EXT_RE = [^\n]*/)?.[0] ?? '', /duckmap|\|rgis\|/)
+  assert.doesNotMatch(fileEntry.match(/export const RGIS_FILE_EXT_RE = [^\n]*/)?.[0] ?? '', /duckmap|\|rgis\|/)
+  assert.equal(isLegacyDuckmapFileName('a.duckmap'), true)
+  assert.equal(isLegacyDuckmapFileName('a.duckmap.zip'), true)
+  assert.equal(isUnsupportedRgisFileName('a.rgis'), true)
+  assert.equal(isUnsupportedRgisFileName('a.rgisx'), true)
+  assert.equal(isUnsupportedRgisFileName('a.rgispkg'), false)
+  assert.equal(isLegacyDuckmapFileName('a.dmap'), false)
+  assert.equal(isLegacyDuckmapFileName('a.dmapkg'), false)
+  assert.match(dictionary, /旧 \.duckmap 与纯 \.rgis 暂不支持/)
+})
+
+test('zh/en i18n covers auto-save switcher, 2 pkg format cards, packaging options, and hidden logs note', () => {
+  const zh = createTranslator('zh')
+  const en = createTranslator('en')
+  for (const key of [
+    'project.formatDmapkgTitle',
+    'project.formatDmapkgHint',
+    'project.formatRgispkgTitle',
+    'project.formatRgispkgHint',
+    'project.packOptionsTitle',
+    'project.packOptionsHint',
+    'project.packCategoryDb',
+    'project.packCategoryExternal',
+    'project.packCategoryTile',
+    'project.packCategoryMemory',
+    'project.packForced',
+    'project.packNotSelectedRecommended',
+    'project.packOver128Hint',
+    'project.sidecarDmapNote',
+    'project.sidecarDmapkgNote',
+    'project.sidecarEmbedded',
+    'project.autoSaved',
+    'project.autoSaving',
+    'project.autoSaveError',
+    'project.switcherTitle',
+    'project.switcherRename',
+    'project.switcherNew',
+    'project.copyDmapPath',
+  ]) {
+    assert.notEqual(zh(key), key, `${key} missing in zh`)
+    assert.notEqual(en(key), key, `${key} missing in en`)
+  }
+  assert.match(zh('project.formatDmapkgHint'), /不限制整包大小/)
+  assert.match(zh('project.formatDmapkgHint'), /128 MB/)
+  assert.match(zh('project.sidecarDmapNote'), /maps\/\.logs\//)
+  assert.match(en('project.sidecarDmapkgNote'), /\.dmap\.logs\/messages\.json/)
+  assert.match(en('project.formatDmapkgHint'), /no whole-package size cap/)
+  for (const stale of [
+    "'project.formatDuckmapTitle'",
+    "'project.formatDuckmapHint'",
+    "'project.packageDialogTitle'",
+    "'project.confirmPackage'",
+  ]) {
+    assert.equal(dictionary.includes(stale), false, `stale key ${stale} should be removed`)
+  }
+})
+
+test('自动保存冲刷与便携包导出前均冲刷样式持久化队列（防抖编辑 + 在途样式请求）', async () => {
+  const styleDrawer = readFileSync(resolve(SRC, 'StyleDrawer.tsx'), 'utf8')
+  const stylePersist = readFileSync(resolve(SRC, 'style-persist.ts'), 'utf8')
+  assert.match(styleDrawer, /registerStyleFlush\(/)
+  assert.match(styleDrawer, /trackStylePersist\(/)
+  assert.match(styleDrawer, /persistLayerAction\(\{ id: layer\.id, action: 'set-thematic', thematic: null \}\)/)
+  assert.match(styleDrawer, /registerStyleFlush\(\(\) => \{ flushPendingRef\.current\(\) \}\)/)
+  assert.match(layerPanel, /import \{ flushStylePersistence, trackStylePersist \} from '\.\/style-persist\.js'/)
+  // 冲刷自动保存与导出便携包都必须先 await 冲刷再发请求
+  assert.match(layerPanel, /await flushStylePersistence\(\)\s*\n\s*const res = await fetch\(sessionUrl\(props\.sessionId, '\/webgis\/workspace-maps'\)/)
+  assert.match(layerPanel, /await flushStylePersistence\(\)\s*\n\s*const payload = buildProjectPayload\(safeName, exportFormat\)/)
+  assert.match(layerPanel, /trackStylePersist\(req\)/)
+  assert.match(stylePersist, /export async function flushStylePersistence/)
+  assert.match(stylePersist, /export function registerStyleFlush/)
+  assert.match(stylePersist, /export function trackStylePersist/)
+})
+
+test('style-persist 屏障：冲刷防抖回调并等待在途写请求（失败不阻塞）', async () => {
+  const { flushStylePersistence, registerStyleFlush, trackStylePersist } = await import('../dist/style-persist.js')
+  let flushed = 0
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const unregister = registerStyleFlush(() => {
+    flushed += 1
+    trackStylePersist(gate)
+    trackStylePersist(Promise.reject(new Error('模拟写入失败')))
+  })
+  let done = false
+  const task = flushStylePersistence().then(() => { done = true })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(flushed, 1)
+  assert.equal(done, false, '应等待在途样式写请求完成 / must wait for in-flight style writes')
+  release()
+  await task
+  assert.equal(done, true)
+  unregister()
+  // 注销后不再调用 / Unregistered flush is not called
+  await flushStylePersistence()
+  assert.equal(flushed, 1)
+})

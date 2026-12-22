@@ -1,0 +1,96 @@
+{
+  "name": "@duckmap/core",
+  "version": "0.4.0-dev.0",
+  "description": "Host-agnostic DuckMap spatial core: DuckDB engine, spatial compute, formats, tiles, SQL Console backend, and HTTP/tool runtime.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime/index.d.ts",
+      "default": "./dist/runtime/index.js"
+    },
+    "./app": {
+      "types": "./dist/app.d.ts",
+      "default": "./dist/app.js"
+    },
+    "./server": {
+      "types": "./dist/server/standalone-server.d.ts",
+      "default": "./dist/server/standalone-server.js"
+    },
+    "./duckdb": {
+      "types": "./dist/duckdb.d.ts",
+      "default": "./dist/duckdb.js"
+    },
+    "./sql-studio": {
+      "types": "./dist/sql-studio/index.d.ts",
+      "default": "./dist/sql-studio/index.js"
+    },
+    "./formats": {
+      "types": "./dist/formats/load-vector.d.ts",
+      "default": "./dist/formats/load-vector.js"
+    },
+    "./tiles": {
+      "types": "./dist/tiles/archive-manager.d.ts",
+      "default": "./dist/tiles/archive-manager.js"
+    },
+    "./ext-helpers": {
+      "types": "./dist/ext-helpers.d.ts",
+      "default": "./dist/ext-helpers.js"
+    }
+  },
+  "dependencies": {
+    "@duckmap/shared": "workspace:*",
+    "@duckdb/node-api": "1.5.5-r.5",
+    "@mapbox/vector-tile": "^3.0.0",
+    "@turf/bbox": "^7.4.0",
+    "@turf/bbox-polygon": "^7.4.0",
+    "@turf/boolean-contains": "^7.4.0",
+    "@turf/boolean-intersects": "^7.4.0",
+    "@turf/boolean-within": "^7.4.0",
+    "@turf/buffer": "^7.4.0",
+    "@turf/centroid": "^7.4.0",
+    "@turf/convex": "^7.4.0",
+    "@turf/difference": "^7.4.0",
+    "@turf/distance": "^7.4.0",
+    "@turf/flatten": "^7.4.0",
+    "@turf/helpers": "^7.4.0",
+    "@turf/intersect": "^7.4.0",
+    "@turf/projection": "^7.4.0",
+    "@turf/simplify": "^7.4.0",
+    "@turf/square-grid": "^7.4.0",
+    "@turf/union": "^7.4.0",
+    "@turf/voronoi": "^7.4.0",
+    "@walkthru-earth/objex-utils": "^1.5.0",
+    "apache-arrow": "^21.2.0",
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "^0.8.3",
+    "flatbuffers": "^25.9.23",
+    "flatgeobuf": "^4.7.0",
+    "papaparse": "^5.6.0",
+    "pbf": "^5.2.1",
+    "pg": "^8.23.0",
+    "pmtiles": "^4.5.0",
+    "proj4": "^2.23.0",
+    "shpjs": "^6.2.0",
+    "topojson-client": "^3.1.0",
+    "wkx": "^0.5.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^24.0.0",
+    "@types/papaparse": "^5.5.2",
+    "@types/pg": "^8.23.1"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"tests/*.test.mjs\""
+  }
+}

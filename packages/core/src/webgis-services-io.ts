@@ -1,0 +1,29 @@
+/**
+ * 叠加地图服务（WMTS/WMS/XYZ）文件 I/O（仅 host 侧使用，含 node 内置模块）。
+ * 纯逻辑见 `webgis-services.ts`。
+ *
+ * Overlay map service (WMTS/WMS/XYZ) file I/O (host-side only; uses Node built-ins).
+ * Pure logic lives in `webgis-services.ts`.
+ */
+
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { parseServices, type OverlayService } from '@duckmap/shared/webgis-services'
+import { writeFileAtomic } from './fs-atomic.js'
+
+export const SERVICES_FILE = join(homedir(), '.dsh', 'webgis-services.json')
+
+/** 读取服务清单（失败/不存在返回空清单）。 / Read the service catalog (returns an empty list on failure or when the file is missing). */
+export async function readServices(file = SERVICES_FILE): Promise<OverlayService[]> {
+  try {
+    return parseServices(await readFile(file, 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+/** 写入服务清单（原子持久化）。 / Write the service catalog (atomic persistence to disk). */
+export async function writeServices(list: OverlayService[], file = SERVICES_FILE): Promise<void> {
+  await writeFileAtomic(file, JSON.stringify({ services: list }))
+}

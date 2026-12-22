@@ -1,0 +1,87 @@
+{
+  "name": "@duckmap/shared",
+  "version": "0.4.0-dev.0",
+  "description": "Zero-Node, zero-DOM, zero-host shared spatial types, presets, coordinate transforms, and studio document schemas for DuckMap.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./basemaps": {
+      "types": "./dist/basemaps.d.ts",
+      "default": "./dist/basemaps.js"
+    },
+    "./basemap-layers": {
+      "types": "./dist/basemap-layers.d.ts",
+      "default": "./dist/basemap-layers.js"
+    },
+    "./basemap-schemes": {
+      "types": "./dist/basemap-schemes.d.ts",
+      "default": "./dist/basemap-schemes.js"
+    },
+    "./coincident-cluster": {
+      "types": "./dist/coincident-cluster.d.ts",
+      "default": "./dist/coincident-cluster.js"
+    },
+    "./crs-gcj02": {
+      "types": "./dist/crs-gcj02.d.ts",
+      "default": "./dist/crs-gcj02.js"
+    },
+    "./datasources": {
+      "types": "./dist/datasources.d.ts",
+      "default": "./dist/datasources.js"
+    },
+    "./dmap-project": {
+      "types": "./dist/dmap-project.d.ts",
+      "default": "./dist/dmap-project.js"
+    },
+    "./map-services-catalog": {
+      "types": "./dist/map-services-catalog.d.ts",
+      "default": "./dist/map-services-catalog.js"
+    },
+    "./messages": {
+      "types": "./dist/messages.d.ts",
+      "default": "./dist/messages.js"
+    },
+    "./map-style-presets": {
+      "types": "./dist/map-style-presets.d.ts",
+      "default": "./dist/map-style-presets.js"
+    },
+    "./render-policy": {
+      "types": "./dist/render-policy.d.ts",
+      "default": "./dist/render-policy.js"
+    },
+    "./studio-docs": {
+      "types": "./dist/studio-docs/index.d.ts",
+      "default": "./dist/studio-docs/index.js"
+    },
+    "./tile-style": {
+      "types": "./dist/tile-style.d.ts",
+      "default": "./dist/tile-style.js"
+    },
+    "./upload-limits": {
+      "types": "./dist/upload-limits.d.ts",
+      "default": "./dist/upload-limits.js"
+    },
+    "./webgis-services": {
+      "types": "./dist/webgis-services.d.ts",
+      "default": "./dist/webgis-services.js"
+    },
+    "./wire-types": {
+      "types": "./dist/wire-types.d.ts",
+      "default": "./dist/wire-types.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"tests/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16"
+  }
+}

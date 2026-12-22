@@ -1,0 +1,36 @@
+{
+  "name": "@duckmap/adapter-dsh",
+  "version": "0.4.0-dev.0",
+  "description": "Thin DeepSeek Harness (DSH 0.3+) adapter over @duckmap/core and @duckmap/web-ui.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./host": {
+      "types": "./dist/host/dsh-bridge.d.ts",
+      "default": "./dist/host/dsh-bridge.js"
+    },
+    "./client": {
+      "types": "./dist/client/dsh-client-bridge.d.ts",
+      "default": "./dist/client/dsh-client-bridge.js"
+    }
+  },
+  "dependencies": {
+    "@duckmap/core": "workspace:*",
+    "@duckmap/shared": "workspace:*",
+    "@duckmap/web-ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"tests/*.test.mjs\""
+  }
+}

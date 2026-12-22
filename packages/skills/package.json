@@ -1,0 +1,15 @@
+{
+  "name": "@duckmap/skills",
+  "version": "0.4.0-dev.0",
+  "description": "Cross-platform AI Spatial Analyst Skills for Claude Code, Claude Desktop, OpenAI Codex CLI, and DeepSeek Harness (DSH).",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node -e \"console.log('@duckmap/skills: static skill assets ready')\"",
+    "typecheck": "node -e \"console.log('@duckmap/skills: ok')\"",
+    "install:claude": "node scripts/install-skills.mjs --target claude",
+    "install:codex": "node scripts/install-skills.mjs --target codex",
+    "install:all": "node scripts/install-skills.mjs --target all",
+    "test": "node --test \"tests/*.test.mjs\""
+  }
+}

@@ -1,0 +1,6302 @@
+/* ============ DuckMap macOS Sonoma / Sequoia 双套 Vibrancy 色板 / dual Vibrancy palettes ============ */
+
+:global(:root) {
+  --dm-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --dm-vibrancy: saturate(180%) blur(20px);
+  --dm-panel-bg: rgba(28, 32, 42, 0.84);
+  --dm-panel-bg-strong: rgba(28, 32, 42, 0.92);
+  --dm-panel-bg-opaque: rgba(24, 28, 38, 0.97);
+  --dm-popup-bg: rgba(30, 35, 46, 0.95);
+  --dm-surface: rgba(255, 255, 255, 0.06);
+  --dm-surface-2: rgba(15, 19, 28, 0.56);
+  --dm-btn-bg: rgba(255, 255, 255, 0.07);
+  --dm-btn-border: rgba(255, 255, 255, 0.09);
+  --dm-btn-hover: rgba(255, 255, 255, 0.13);
+  --dm-btn-text: #f1f5f9;
+  --dm-surface-btn: rgba(255, 255, 255, 0.065);
+  --dm-surface-btn-alt: rgba(255, 255, 255, 0.08);
+  --dm-surface-btn-alt-hover: rgba(255, 255, 255, 0.14);
+  --dm-surface-hover: rgba(255, 255, 255, 0.11);
+  --dm-surface-subtle: rgba(255, 255, 255, 0.04);
+  --dm-surface-subtle-hover: rgba(255, 255, 255, 0.085);
+  --dm-input-bg: rgba(14, 18, 26, 0.72);
+  --dm-input-bg-alt: rgba(0, 0, 0, 0.28);
+  --dm-table-head-bg: rgba(22, 26, 36, 0.96);
+  --dm-table-row-border: rgba(255, 255, 255, 0.07);
+  --dm-footer-bg: rgba(20, 24, 34, 0.76);
+  --dm-border: rgba(255, 255, 255, 0.10);
+  --dm-border-strong: rgba(255, 255, 255, 0.15);
+  --dm-border-hover: rgba(255, 255, 255, 0.24);
+  --dm-border-subtle: rgba(255, 255, 255, 0.08);
+  --dm-divider: rgba(255, 255, 255, 0.08);
+  --dm-border-glass: rgba(255, 255, 255, 0.12);
+  --dm-border-glass-soft: rgba(255, 255, 255, 0.08);
+  --dm-swatch-border: rgba(255, 255, 255, 0.24);
+  --dm-specular: inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  --dm-text: #f1f5f9;
+  --dm-text-strong: #ffffff;
+  --dm-text-body: #e2e8f0;
+  --dm-text-secondary: #94a3b8;
+  --dm-text-muted: #7b8ba3;
+  --dm-grip: rgba(148, 163, 184, 0.55);
+  --dm-accent: #0a84ff;
+  --dm-accent-bg: #0a84ff;
+  --dm-accent-bg-hover: #2997ff;
+  --dm-accent-soft: rgba(10, 132, 255, 0.22);
+  --dm-accent-soft-hover: rgba(10, 132, 255, 0.32);
+  --dm-accent-ring: rgba(10, 132, 255, 0.32);
+  --dm-accent-text: #60a5fa;
+  /* DuckMap 官方 Logo 二元色（严格对齐 brand.html）：Pin Amber (#FFC83D) + Tile Cyan (#2ED3C6) + Deep Navy (#0B1220) */
+  --dm-brand-gold: #ffc83d;
+  --dm-brand-gold-deep: #e7a21a;
+  --dm-brand-gold-soft: rgba(255, 200, 61, 0.18);
+  --dm-brand-gold-border: rgba(255, 200, 61, 0.48);
+  --dm-brand-navy: #0b1220;
+  --dm-brand-cyan: #2ed3c6;
+  --dm-brand-cyan-soft: rgba(46, 211, 198, 0.22);
+  --dm-brand-cyan-border: rgba(46, 211, 198, 0.55);
+  --dm-brand-cyan-text: #2ed3c6;
+  --dm-brand-cyan-ink: #0b1220;
+  --dm-amber: #fbbf24;
+  --dm-amber-border: #f59e0b;
+  --dm-amber-bg: rgba(245, 158, 11, 0.16);
+  --dm-danger: #f87171;
+  --dm-danger-bg: rgba(239, 68, 68, 0.16);
+  --dm-danger-border: rgba(248, 113, 113, 0.4);
+  --dm-danger-text: #fecaca;
+  --dm-hint-blue: #93c5fd;
+  --dm-switch-bg: rgba(255, 255, 255, 0.16);
+  --dm-switch-border: rgba(255, 255, 255, 0.14);
+  --dm-backdrop: rgba(8, 12, 20, 0.52);
+  --dm-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 12px 32px rgba(0, 0, 0, 0.42);
+  --dm-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 16px rgba(0, 0, 0, 0.34);
+  --dm-shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.34), 0 22px 54px rgba(0, 0, 0, 0.56);
+  --dm-ctrl-icon-filter: invert(0.9);
+  --dm-toast-loading-bg: rgba(30, 58, 138, 0.9);
+  --dm-toast-loading-border: rgba(96, 165, 250, 0.4);
+  --dm-toast-loading-text: #f8fafc;
+  --dm-toast-ok-bg: rgba(6, 95, 70, 0.9);
+  --dm-toast-ok-border: rgba(52, 211, 153, 0.4);
+  --dm-toast-ok-text: #f8fafc;
+  --dm-toast-fail-bg: rgba(153, 27, 27, 0.92);
+  --dm-toast-fail-border: rgba(248, 113, 113, 0.42);
+  --dm-toast-fail-text: #f8fafc;
+  --dm-wake-bg: linear-gradient(135deg, rgba(20, 25, 36, 0.88), rgba(30, 58, 138, 0.68));
+  --dm-wake-bg-active: linear-gradient(135deg, rgba(24, 34, 64, 0.94), rgba(10, 132, 255, 0.72));
+  --dm-drop-overlay-bg: rgba(15, 20, 32, 0.66);
+  --dm-drop-title: #ffffff;
+  --dm-drop-sub: #cbd5e1;
+  --dm-loading-bg: rgba(16, 20, 28, 0.6);
+  --dm-viewport-bg: rgba(28, 32, 42, 0.78);
+}
+
+:global(:root[data-duckmap-theme="light"]) {
+  --dm-panel-bg: rgba(255, 255, 255, 0.86);
+  --dm-panel-bg-strong: rgba(255, 255, 255, 0.93);
+  --dm-panel-bg-opaque: rgba(255, 255, 255, 0.98);
+  --dm-popup-bg: rgba(255, 255, 255, 0.97);
+  --dm-surface: rgba(15, 23, 42, 0.045);
+  --dm-surface-2: rgba(15, 23, 42, 0.03);
+  --dm-btn-bg: rgba(15, 23, 42, 0.045);
+  --dm-btn-border: rgba(15, 23, 42, 0.07);
+  --dm-btn-hover: rgba(15, 23, 42, 0.085);
+  --dm-btn-text: #1e293b;
+  --dm-surface-btn: rgba(15, 23, 42, 0.045);
+  --dm-surface-btn-alt: rgba(15, 23, 42, 0.05);
+  --dm-surface-btn-alt-hover: rgba(15, 23, 42, 0.095);
+  --dm-surface-hover: rgba(15, 23, 42, 0.08);
+  --dm-surface-subtle: rgba(15, 23, 42, 0.03);
+  --dm-surface-subtle-hover: rgba(15, 23, 42, 0.065);
+  --dm-input-bg: rgba(255, 255, 255, 0.96);
+  --dm-input-bg-alt: rgba(255, 255, 255, 0.94);
+  --dm-table-head-bg: rgba(248, 250, 252, 0.96);
+  --dm-table-row-border: rgba(15, 23, 42, 0.06);
+  --dm-footer-bg: rgba(248, 250, 252, 0.82);
+  --dm-border: rgba(15, 23, 42, 0.08);
+  --dm-border-strong: rgba(15, 23, 42, 0.13);
+  --dm-border-hover: rgba(15, 23, 42, 0.22);
+  --dm-border-subtle: rgba(15, 23, 42, 0.07);
+  --dm-divider: rgba(15, 23, 42, 0.07);
+  --dm-border-glass: rgba(15, 23, 42, 0.09);
+  --dm-border-glass-soft: rgba(15, 23, 42, 0.07);
+  --dm-swatch-border: rgba(15, 23, 42, 0.18);
+  --dm-specular: inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+  --dm-text: #0f172a;
+  --dm-text-strong: #0f172a;
+  --dm-text-body: #1e293b;
+  --dm-text-secondary: #475569;
+  --dm-text-muted: #64748b;
+  --dm-grip: rgba(100, 116, 139, 0.45);
+  --dm-accent: #007aff;
+  --dm-accent-bg: #007aff;
+  --dm-accent-bg-hover: #0066d6;
+  --dm-accent-soft: rgba(0, 122, 255, 0.12);
+  --dm-accent-soft-hover: rgba(0, 122, 255, 0.18);
+  --dm-accent-ring: rgba(0, 122, 255, 0.18);
+  --dm-accent-text: #007aff;
+  /* DuckMap 官方浅色 Logo 二元色（严格对齐 build_logo.py light lockup：#E7A21A + #0E9E96） */
+  --dm-brand-gold: #e7a21a;
+  --dm-brand-gold-deep: #c78600;
+  --dm-brand-gold-soft: rgba(255, 200, 61, 0.20);
+  --dm-brand-gold-border: rgba(231, 162, 26, 0.48);
+  --dm-brand-navy: #0b1220;
+  --dm-brand-cyan: #0e9e96;
+  --dm-brand-cyan-soft: rgba(14, 158, 150, 0.15);
+  --dm-brand-cyan-border: rgba(14, 158, 150, 0.45);
+  --dm-brand-cyan-text: #0e9e96;
+  --dm-brand-cyan-ink: #ffffff;
+  --dm-amber: #d97706;
+  --dm-amber-border: #d97706;
+  --dm-amber-bg: rgba(217, 119, 6, 0.11);
+  --dm-danger: #dc2626;
+  --dm-danger-bg: rgba(220, 38, 38, 0.09);
+  --dm-danger-border: rgba(220, 38, 38, 0.28);
+  --dm-danger-text: #b91c1c;
+  --dm-hint-blue: #007aff;
+  --dm-switch-bg: rgba(15, 23, 42, 0.16);
+  --dm-switch-border: rgba(15, 23, 42, 0.12);
+  --dm-backdrop: rgba(15, 23, 42, 0.26);
+  --dm-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.09);
+  --dm-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.08);
+  --dm-shadow-lg: 0 2px 6px rgba(15, 23, 42, 0.06), 0 18px 44px rgba(15, 23, 42, 0.14);
+  --dm-ctrl-icon-filter: none;
+  --dm-toast-loading-bg: rgba(239, 246, 255, 0.94);
+  --dm-toast-loading-border: rgba(0, 122, 255, 0.22);
+  --dm-toast-loading-text: #1d4ed8;
+  --dm-toast-ok-bg: rgba(236, 253, 245, 0.94);
+  --dm-toast-ok-border: rgba(16, 185, 129, 0.3);
+  --dm-toast-ok-text: #047857;
+  --dm-toast-fail-bg: rgba(254, 242, 242, 0.94);
+  --dm-toast-fail-border: rgba(220, 38, 38, 0.28);
+  --dm-toast-fail-text: #b91c1c;
+  --dm-wake-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(224, 242, 254, 0.86));
+  --dm-wake-bg-active: linear-gradient(135deg, rgba(239, 246, 255, 0.96), rgba(191, 219, 254, 0.92));
+  --dm-drop-overlay-bg: rgba(255, 255, 255, 0.76);
+  --dm-drop-title: #0f172a;
+  --dm-drop-sub: #475569;
+  --dm-loading-bg: rgba(248, 250, 252, 0.76);
+  --dm-viewport-bg: rgba(255, 255, 255, 0.84);
+}
+
+@keyframes dmPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dmPanelOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.975);
+  }
+}
+
+@keyframes dmPanelUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dmPillIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ============ 组件样式 / Component styles ============ */
+
+/* GIS 地图层只占地图列，并从宿主的穿透 overlay 中接收地图输入。 / The GIS map layer occupies only the map column and receives map input from the host's pass-through overlay. */
+.gisLayer {
+  position: absolute;
+  inset: 0 calc(var(--webgis-chat-width, 360px) + var(--webgis-rightbar-width, 0px)) 0 var(--webgis-sidebar-width, 0px);
+  pointer-events: auto;
+}
+
+.mapView {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: row;
+}
+
+.mapViewSplitRight {
+  flex-direction: row;
+}
+
+.mapViewSplitBottom {
+  flex-direction: column;
+}
+
+/* SQL Console 半屏打开时：地图在上、工作台在下（纵向布局） / SQL Console half-screen: map on top, workbench below */
+.mapViewStudioHalf {
+  flex-direction: column;
+}
+
+.mapStageStudioHalf {
+  min-height: 140px;
+}
+
+.sqlStudioLoading {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  color: #1d4ed8;
+  font-size: 12px;
+  background: #f8fafc;
+  border-top: 1px solid rgba(15, 23, 42, 0.12);
+}
+
+.layerSqlStudioBtn {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  color: #ffffff !important;
+  border-color: #1d4ed8 !important;
+  font-weight: 600;
+}
+
+.mapStage {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 260px;
+  min-height: 200px;
+  overflow: hidden;
+}
+
+.mapViewCanvas {
+  width: 100%;
+  height: 100%;
+}
+
+/* 模式选择器：root 可点穿透，仅卡片可交互 / Mode selector: the root is click-through; only the card is interactive */
+.modeSelectorRoot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none !important;
+}
+
+.modeSelectorCard {
+  pointer-events: auto;
+  width: 420px;
+  max-width: 90%;
+  padding: 24px;
+  border-radius: 14px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-lg);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text);
+  font-family: var(--dm-font);
+}
+
+.modeSelectorTitle {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.modeSelectorSub {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--dm-text-secondary);
+}
+
+.modeSelectorOptions {
+  display: flex;
+  gap: 10px;
+}
+
+.modeOption {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 15px 16px;
+  border-radius: 11px;
+  border: 1px solid var(--dm-btn-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-text);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.modeOption:hover {
+  border-color: var(--dm-border-strong);
+  background: var(--dm-btn-hover);
+}
+
+.modeOption:active {
+  transform: scale(0.985);
+}
+
+.modeOptionTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.modeOptionDesc {
+  font-size: 12px;
+  color: var(--dm-text-secondary);
+}
+
+/* 会话头部模式切换按钮 / Mode toggle button in the session header */
+.modeToggle {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--dm-btn-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: var(--dm-font);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.modeToggle:hover {
+  color: var(--dm-text);
+  background: var(--dm-btn-hover);
+  border-color: var(--dm-border-strong);
+}
+
+/* 会话标题栏里的模式切换（ModeToggle → conversation.session.header.actions）。
+   紧凑两字标签：GIS 模式下对话列只有 360px，长文案会挤掉标题。
+   Mode toggle in the session title bar (ModeToggle -> conversation.session.header.actions).
+   Compact two-character label: in GIS mode the chat column is only 360px wide, so longer copy would crowd out the title.
+   */
+.headerModeToggle {
+  appearance: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  height: 24px;
+  padding: 0 9px;
+  margin-right: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l1, var(--dm-btn-border));
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.headerModeToggle:hover {
+  color: var(--dsw-alias-label-primary, var(--dm-text));
+  background: var(--dm-btn-bg);
+  border-color: var(--dm-border-strong);
+}
+
+.headerModeToggleActive {
+  color: #fff;
+  background: var(--dm-accent-bg);
+  border-color: transparent;
+}
+
+.headerModeToggleActive:hover {
+  color: #fff;
+  background: var(--dm-accent-bg-hover);
+  border-color: transparent;
+}
+
+/* ============ MapLibre 左侧控件轨（36px 宽 / 10px 圆角 / 12px 边距 / 8px 间距，与工具栏 1:1 像素对齐） / MapLibre left control rail (36px wide / 10px radius / 12px margin / 8px gap, pixel-aligned 1:1 with the toolbar) ============ */
+
+:global(.maplibregl-map .maplibregl-ctrl-top-left) {
+  top: 0;
+  left: 0;
+  padding: 12px 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+:global(.maplibregl-map .maplibregl-ctrl-top-left > .maplibregl-ctrl) {
+  float: none;
+  margin: 0 0 8px 0 !important;
+}
+
+:global(.maplibregl-map .maplibregl-ctrl-top-left > .maplibregl-ctrl:last-child) {
+  margin-bottom: 0 !important;
+}
+
+:global(.maplibregl-ctrl-top-left .maplibregl-ctrl-group),
+:global(.maplibregl-ctrl-top-left .maplibregl-ctrl-group:not(:empty)),
+:global(.maplibregl-ctrl-group:not(:empty)) {
+  width: 36px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+:global(.maplibregl-ctrl-top-left .maplibregl-ctrl-group button),
+:global(.maplibregl-ctrl-group button) {
+  width: 100%;
+  height: 34px;
+  border-radius: 0;
+  transition: background-color 140ms ease;
+}
+
+:global(.maplibregl-ctrl-top-left .maplibregl-ctrl-group button + button),
+:global(.maplibregl-ctrl-group button + button) {
+  border-top: 1px solid var(--dm-divider);
+}
+
+:global(.maplibregl-ctrl-top-left .maplibregl-ctrl-group button:hover),
+:global(.maplibregl-ctrl-group button:hover) {
+  background-color: var(--dm-surface-hover);
+}
+
+:global(.maplibregl-ctrl-top-left .maplibregl-ctrl-group button:active),
+:global(.maplibregl-ctrl-group button:active) {
+  background-color: var(--dm-btn-hover);
+}
+
+:global(.maplibregl-ctrl-top-left .maplibregl-ctrl-group button:focus:focus-visible),
+:global(.maplibregl-ctrl-group button:focus:focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--dm-accent);
+  border-radius: 0;
+}
+
+:global(.maplibregl-ctrl-top-left .maplibregl-ctrl-group button .maplibregl-ctrl-icon),
+:global(.maplibregl-ctrl-group button .maplibregl-ctrl-icon) {
+  background-size: 18px 18px;
+  opacity: 0.86;
+  filter: var(--dm-ctrl-icon-filter);
+}
+
+/* 属性浮窗：选择器带 .maplibregl-popup 祖先前缀提级（高于晚注入的 maplibre-gl.css）。 / Attribute popup: selectors are scoped with a .maplibregl-popup ancestor prefix to outrank the later-injected maplibre-gl.css. */
+:global(.maplibregl-popup .maplibregl-popup-content) {
+  background: var(--dm-popup-bg);
+  color: var(--dm-text);
+  border: 1px solid var(--dm-border);
+  border-radius: 12px;
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  padding: 10px 12px;
+}
+
+:global(.maplibregl-popup .maplibregl-popup-close-button) {
+  color: var(--dm-text-secondary);
+  font-size: 17px;
+  width: 24px;
+  height: 24px;
+  line-height: 22px;
+  top: 6px;
+  right: 6px;
+  border-radius: 6px;
+  padding: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+:global(.maplibregl-popup .maplibregl-popup-close-button:hover) {
+  color: var(--dm-text);
+  background: var(--dm-surface-hover);
+}
+
+/* 三角箭头与内容同色（maplibre 气泡尖角使用对侧边框，完整覆盖 8 个锚点方向）。 / Arrow tip matches the content color (maplibre bubble tips use the opposite border; covers all eight anchor directions). */
+:global(.maplibregl-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip),
+:global(.maplibregl-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip),
+:global(.maplibregl-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip) {
+  border-bottom-color: var(--dm-popup-bg);
+}
+
+:global(.maplibregl-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip),
+:global(.maplibregl-popup.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip),
+:global(.maplibregl-popup.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip) {
+  border-top-color: var(--dm-popup-bg);
+}
+
+:global(.maplibregl-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip) {
+  border-right-color: var(--dm-popup-bg);
+}
+
+:global(.maplibregl-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip) {
+  border-left-color: var(--dm-popup-bg);
+}
+
+/* 浮窗内容：标题 + 元信息 + 两列属性表 + 全部属性展开按钮 / Popup content: title + metadata + two-column attribute table + expand-all-attributes button */
+.popupRoot {
+  max-height: 360px;
+  overflow-y: auto;
+  font-family: var(--dm-font);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.popupTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin-bottom: 2px;
+  padding-right: 20px;
+  color: var(--dm-text);
+}
+
+.popupMeta {
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  margin-bottom: 8px;
+  word-break: break-all;
+}
+
+.popupTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.popupTable th,
+.popupTable td {
+  text-align: left;
+  vertical-align: top;
+  padding: 4px 6px;
+  border-top: 1px solid var(--dm-divider);
+  word-break: break-word;
+}
+
+.popupTable th {
+  color: var(--dm-text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+  max-width: 45%;
+}
+
+.popupTable td {
+  color: var(--dm-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.popupEmpty {
+  color: var(--dm-text-secondary);
+  padding: 4px 0;
+}
+
+.popupToggle {
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--dm-btn-border);
+  color: var(--dm-btn-text);
+  background: var(--dm-btn-bg);
+  border-radius: 7px;
+  padding: 4px 10px;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.popupToggle:hover {
+  background: var(--dm-btn-hover);
+  border-color: var(--dm-border-strong);
+}
+
+.popupToggle:active {
+  transform: scale(0.97);
+}
+
+/* ============ 图层面板（macOS Vibrancy 两行齐边设计，58px 左对齐、12px 顶齐平） / Layer panel (macOS Vibrancy two-row flush design: 58px left offset, 12px top) ============ */
+
+/* 图层面板 + 绘图工具条的定位容器（12px + 36px + 10px = 58px）。 / Positioning container for the layer panel plus drawing toolbar (12px + 36px + 10px = 58px). */
+.layerStack {
+  position: absolute;
+  left: 58px;
+  top: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  transform-origin: top left;
+}
+
+/* 图层面板平滑收起：与展开动画对称的退场缩放淡出 / Layer panel smooth collapse: exit scale+fade symmetric with the entrance animation */
+.layerStackClosing {
+  pointer-events: none;
+  animation: dmPanelOut 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.layerPanel {
+  position: relative;
+  width: 288px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 180px);
+  border-radius: 12px;
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  font-family: var(--dm-font);
+  color: var(--dm-text);
+  transform-origin: top left;
+  animation: dmPanelIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 两行齐边头部（兼容既有 .layerPanelHead 与语义名 .layerHeader） / Two-row flush header (supports both the existing .layerPanelHead and the semantic .layerHeader) */
+.layerPanelHead,
+.layerHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 10px;
+  border-bottom: 1px solid var(--dm-divider);
+}
+
+.layerTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+/* 第一行折叠标题：左对齐、带极简箭头与计数胶囊 / First-row collapse title: left-aligned, with a minimal chevron and count pill */
+.layerPanelToggle,
+.layerTitle {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  padding: 1px 0;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: opacity 140ms ease;
+}
+
+.layerPanelToggle:hover,
+.layerTitle:hover {
+  opacity: 0.82;
+}
+
+.layerPanelToggleArrow {
+  color: var(--dm-text-secondary);
+  font-size: 10px;
+  line-height: 1;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.layerCountBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 18px;
+  padding: 0 6.5px;
+  border-radius: 999px;
+  background: var(--dm-brand-cyan);
+  border: 1px solid var(--dm-brand-cyan);
+  color: var(--dm-brand-cyan-ink);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* 第二行 5 按钮等宽像素级齐边分布（从最左到最右，零悬空缩进） / Second row: five equal-width buttons distributed flush pixel-perfectly from far left to far right (zero dangling indent) */
+.layerPanelHeadActions,
+.layerActions {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* 5 个头部操作按钮统一 macOS 中性轻质感（彻底移除刺眼蓝外框与「新建」常态实心蓝底） / Five header action buttons share a neutral lightweight macOS look (removes the harsh blue outline and the always-solid blue "New" background) */
+.layerImportBtn,
+.layerCreateBtn,
+.layerDrawBtn,
+.layerExportBtn,
+.layerSaveBtn,
+.layerActionBtn,
+.layerClearBtn {
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
+  height: 26px;
+  min-width: 0;
+  padding: 0 4px;
+  border-radius: 7px;
+  border: 1px solid var(--dm-btn-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-btn-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.layerImportBtn:hover:not(:disabled),
+.layerCreateBtn:hover:not(:disabled),
+.layerDrawBtn:hover:not(:disabled),
+.layerExportBtn:hover:not(:disabled),
+.layerSaveBtn:hover:not(:disabled),
+.layerActionBtn:hover:not(:disabled),
+.layerClearBtn:hover:not(:disabled) {
+  background: var(--dm-btn-hover);
+  border-color: var(--dm-border-strong);
+  color: var(--dm-text-strong);
+}
+
+.layerImportBtn:active:not(:disabled),
+.layerCreateBtn:active:not(:disabled),
+.layerDrawBtn:active:not(:disabled),
+.layerExportBtn:active:not(:disabled),
+.layerSaveBtn:active:not(:disabled),
+.layerActionBtn:active:not(:disabled),
+.layerClearBtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.layerImportBtn:focus-visible,
+.layerCreateBtn:focus-visible,
+.layerDrawBtn:focus-visible,
+.layerExportBtn:focus-visible,
+.layerSaveBtn:focus-visible,
+.layerActionBtn:focus-visible,
+.layerClearBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--dm-accent-ring);
+}
+
+/* 仅当绘图模式激活时，为「新建/关闭」展示柔和的 macOS 强调色态 / Show a soft macOS accent state for "New/Close" only while drawing mode is active */
+.layerDrawBtnActive,
+.layerCreateBtnActive {
+  background: var(--dm-accent-soft);
+  border-color: transparent;
+  color: var(--dm-accent-text);
+  font-weight: 600;
+}
+
+.layerDrawBtnActive:hover:not(:disabled),
+.layerCreateBtnActive:hover:not(:disabled) {
+  background: var(--dm-accent-soft-hover);
+  border-color: transparent;
+  color: var(--dm-accent-text);
+}
+
+.layerImportBtn:disabled,
+.layerCreateBtn:disabled,
+.layerDrawBtn:disabled,
+.layerExportBtn:disabled,
+.layerSaveBtn:disabled,
+.layerActionBtn:disabled,
+.layerClearBtn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.layerList {
+  overflow-y: auto;
+  padding: 6px;
+}
+
+/* 标题行：收起箭头 + DuckMap 标志 + 地图名称，最右侧是显示左侧栏的按钮 / Title row: collapse chevron + DuckMap logo + map name, with the show-sidebar button at the far right */
+.layerPanelTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.layerPanelCollapseBtn {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.layerPanelCollapseBtn:hover {
+  background: var(--dm-surface-hover);
+}
+
+.layerMapSwitcherBtn {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.layerMapSwitcherBtn:hover {
+  background: var(--dm-surface-hover);
+  border-color: var(--dm-border);
+}
+
+.layerMapSwitcherChevron {
+  flex: none;
+  font-size: 10px;
+  color: var(--dm-text-muted);
+}
+
+.autoSavePill {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dm-brand-cyan-border);
+  background: var(--dm-brand-cyan-soft);
+  color: var(--dm-brand-cyan);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.autoSavePill:hover {
+  background: var(--dm-brand-cyan);
+  border-color: var(--dm-brand-cyan);
+  color: var(--dm-brand-cyan-ink);
+}
+
+.autoSavePillDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  flex: none;
+}
+
+.autoSavePillError {
+  border-color: var(--dm-brand-gold-border);
+  background: var(--dm-brand-gold-soft);
+  color: var(--dm-brand-gold);
+}
+
+.autoSavePillError:hover {
+  background: var(--dm-brand-gold);
+  border-color: var(--dm-brand-gold);
+  color: #0b1220;
+}
+
+/* 非 saved 的警示状态（未保存到工作区 / 外部来源 / 无工作区）：与错误区分但绝不高亮成青绿“已保存” */
+.autoSavePillWarn {
+  border-color: var(--dm-brand-gold-border);
+  background: var(--dm-brand-gold-soft);
+  color: var(--dm-brand-gold);
+}
+
+.autoSavePillWarn:hover {
+  background: var(--dm-brand-gold);
+  border-color: var(--dm-brand-gold);
+  color: #0b1220;
+}
+
+.layerPanelTitleRow .layerPanelToggle {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.layerPanelTitleName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.duckMapMark {
+  flex: none;
+  display: block;
+}
+
+.layerPanelPill .duckMapMark {
+  margin-right: -3px;
+}
+
+/* 标题行右侧的窗口按钮：尺寸、圆角、颜色和悬停背景都与 DSH 主程序左上角的按钮一致 / Window buttons at the right of the title row: size, radius, color, and hover background match the DSH host's top-left buttons */
+.layerChromeBtn {
+  appearance: none;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
+  cursor: pointer;
+}
+
+.layerChromeBtn:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.12));
+}
+
+/* 图层子卡片：标题行和图层列表放在菜单下方的卡片里 / Layer sub-card: the title row and layer list are placed in a card below the menu */
+.layerSubCard {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 8px;
+  border: 1px solid var(--dm-border);
+  border-radius: 9px;
+  background: var(--dm-surface-subtle);
+  overflow: hidden;
+}
+
+.layerSubCardHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--dm-divider);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.layerCountBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dm-brand-cyan);
+  border: 1px solid var(--dm-brand-cyan);
+  color: var(--dm-brand-cyan-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.layerSubCard .layerList {
+  min-height: 0;
+}
+
+/* 按钮行：v0.4 收敛为 3 个零重叠菜单（添加 / 分析 / 导出）；打开与自动保存移入标题栏切换器与状态胶囊 */
+.layerPanelHeadActions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.layerEmpty {
+  color: var(--dm-text-muted);
+  font-size: 12px;
+  padding: 16px 8px;
+  text-align: center;
+}
+
+.layerRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  cursor: context-menu;
+  user-select: none;
+  transition: background-color 120ms ease;
+}
+
+/* 拖动排序手柄：列表顶部 = 地图最上层 / Drag-to-reorder handle: top of the list = topmost map layer */
+.layerGrip {
+  flex: none;
+  cursor: grab;
+  color: var(--dm-grip);
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: -2px;
+  padding: 0 1px;
+}
+
+.layerGrip:active {
+  cursor: grabbing;
+}
+
+.layerRowDragging {
+  opacity: 0.45;
+}
+
+.layerRowDropTarget {
+  outline: 1.5px dashed var(--dm-accent);
+  outline-offset: -1px;
+}
+
+.layerRow:hover {
+  background: var(--dm-surface-hover);
+}
+
+.layerVis {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  cursor: pointer;
+}
+
+.layerRowMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.layerRowName {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layerRowMeta {
+  font-size: 10.5px;
+  color: var(--dm-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 折叠悬浮图标：可拖动的小按钮，点按展开面板 / Collapsed floating icon: a draggable small button; click to expand the panel */
+.layerPanelIcon {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  z-index: 20;
+}
+
+.layerPanelIcon:active {
+  cursor: grabbing;
+}
+
+/* 右键菜单 / 下拉菜单：macOS NSMenu 风格 / Context menu / dropdown menu: macOS NSMenu style */
+.layerMenuOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
+
+.layerMenu {
+  position: absolute;
+  min-width: 172px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  font-family: var(--dm-font);
+  color: var(--dm-text);
+  animation: dmPanelIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.layerMenuTitle {
+  padding: 5px 9px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--dm-divider);
+  margin-bottom: 3px;
+}
+
+.layerMenuLabel {
+  padding: 6px 9px 2px;
+  font-size: 10.5px;
+  color: var(--dm-text-muted);
+}
+
+.layerMenuNote {
+  margin: 2px 4px 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--dm-surface-muted, rgba(128, 140, 160, 0.1));
+  color: var(--dm-text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.layerMenuItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.layerMenuItem:hover:not(:disabled) {
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+}
+
+.layerMenuItem:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.layerMenuItemDanger {
+  color: var(--dm-danger);
+}
+
+.layerMenuItemDanger:hover:not(:disabled) {
+  background: var(--dm-danger-bg);
+  color: var(--dm-danger);
+}
+
+.layerMenuDivider {
+  margin: 4px 4px;
+  border-top: 1px solid var(--dm-divider);
+}
+
+/* ============ 属性抽屉 / Attribute drawer ============ */
+
+.attrDrawer {
+  position: absolute;
+  right: 12px;
+  top: 56px;
+  bottom: 12px;
+  width: 400px;
+  max-width: calc(100% - 24px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  font-family: var(--dm-font);
+  color: var(--dm-text);
+  overflow: hidden;
+  animation: dmPanelIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.attrDrawerHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--dm-divider);
+}
+
+.attrDrawerTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attrDrawerClose {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--dm-text-secondary);
+  font-size: 17px;
+  line-height: 1;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.attrDrawerClose:hover {
+  background: var(--dm-surface-hover);
+  color: var(--dm-text);
+}
+
+.attrDrawerNote {
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  border-bottom: 1px solid var(--dm-divider);
+}
+
+.attrDrawerBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+}
+
+/* ============ 地图样式抽屉（与属性抽屉互斥，全局唯一） / Map style drawer (mutually exclusive with the attribute drawer; globally unique) ============ */
+
+.styleDrawer {
+  position: absolute;
+  right: 12px;
+  top: 56px;
+  bottom: 12px;
+  width: 320px;
+  max-width: calc(100% - 24px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  font-family: var(--dm-font);
+  color: var(--dm-text);
+  overflow: hidden;
+  user-select: none;
+  animation: dmPanelIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.styleDrawerBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.styleSection {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.styleSection + .styleSection {
+  padding-top: 12px;
+  border-top: 1px solid var(--dm-border-subtle);
+}
+
+.styleSectionTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dm-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.stylePresetGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.stylePresetCard {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 8px;
+  border-radius: 8px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border);
+  color: var(--dm-text-body);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.stylePresetCard:hover {
+  border-color: var(--dm-border-hover);
+  background: var(--dm-surface-hover);
+}
+
+.stylePresetCardActive {
+  border-color: var(--dm-accent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  box-shadow: inset 0 0 0 1px var(--dm-accent-ring);
+}
+
+.styleSwatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.styleSwatchDot {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid var(--dm-swatch-border);
+  flex-shrink: 0;
+}
+
+.stylePresetName {
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.styleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 26px;
+}
+
+.styleRowLabel {
+  font-size: 12.5px;
+  color: var(--dm-text-body);
+  white-space: nowrap;
+}
+
+.styleMuted {
+  opacity: 0.48;
+}
+
+.styleHint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dm-text-muted);
+}
+
+.styleSwitch {
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--dm-switch-border);
+  border-radius: 999px;
+  background: var(--dm-switch-bg);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.styleSwitch:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.styleSwitchOn {
+  background: var(--dm-accent);
+  border-color: var(--dm-accent);
+}
+
+.styleSwitchThumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.16s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.styleSwitchOn .styleSwitchThumb {
+  transform: translateX(16px);
+}
+
+.styleSelect {
+  flex: 1;
+  min-width: 0;
+  max-width: 172px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.styleSelect:focus {
+  border-color: var(--dm-accent);
+  box-shadow: 0 0 0 3px var(--dm-accent-ring);
+}
+
+.styleSegGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.styleSegBtn {
+  appearance: none;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-surface-btn);
+  color: var(--dm-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.styleSegBtn:hover {
+  border-color: var(--dm-border-hover);
+  color: var(--dm-text-strong);
+}
+
+.styleSegBtnActive {
+  border-color: var(--dm-accent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  font-weight: 600;
+}
+
+.styleSliderRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.styleSliderLabel {
+  width: 68px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--dm-text-body);
+}
+
+.styleRange {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--dm-accent);
+  cursor: pointer;
+}
+
+.styleRange:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.styleSliderVal {
+  width: 44px;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dm-text-secondary);
+}
+
+.styleColorGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.styleColorGridTwo {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* ---- 主要符号系统模式切换（单一符号 | 分级色彩） / Primary symbology mode switch (single symbol | graduated colors) ---- */
+
+.styleModeGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.styleModeCard {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 8px;
+  border-radius: 8px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border);
+  color: var(--dm-text-body);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.styleModeCard:hover {
+  border-color: var(--dm-border-hover);
+  background: var(--dm-surface-hover);
+}
+
+.styleModeCardActive {
+  border-color: var(--dm-accent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  box-shadow: inset 0 0 0 1px var(--dm-accent-ring);
+}
+
+.styleModeIconSingle {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--dm-accent);
+  border: 1px solid var(--dm-swatch-border);
+}
+
+.styleModeIconGrad {
+  display: inline-flex;
+  width: 24px;
+  height: 16px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--dm-swatch-border);
+}
+
+.styleModeIconGrad > i {
+  flex: 1;
+  display: block;
+}
+
+.styleModeLabel {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* ---- 分级色彩控件（8 套连续色带、反转、分级色块与填充对象） / Graduated-color controls (8 continuous ramps, reverse, class swatches and fill target) ---- */
+
+.styleNumInput {
+  width: 72px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.styleNumInput:focus {
+  border-color: var(--dm-accent);
+  box-shadow: 0 0 0 3px var(--dm-accent-ring);
+}
+
+/* ---- 聚合显示（重合值）输入：数字输入 + 单位 / Cluster display (coincidence tolerance) input: number field + unit ---- */
+
+.styleToleranceWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.styleToleranceWrap .styleNumInput {
+  width: 64px;
+  text-align: right;
+}
+
+.styleToleranceUnit {
+  font-size: 12px;
+  color: var(--dm-text-secondary);
+}
+
+.styleMiniBtn {
+  appearance: none;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-surface-btn);
+  color: var(--dm-text-body);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.styleMiniBtn:hover:not(:disabled) {
+  border-color: var(--dm-border-hover);
+  color: var(--dm-text-strong);
+}
+
+.styleMiniBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.styleMiniBtnActive {
+  border-color: var(--dm-accent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+}
+
+.styleRampGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.styleRampBtn {
+  appearance: none;
+  padding: 3px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-surface-2);
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.styleRampBtn:hover {
+  border-color: var(--dm-border-hover);
+}
+
+.styleRampBtnActive {
+  border-color: var(--dm-accent);
+  box-shadow: 0 0 0 1px var(--dm-accent-ring);
+}
+
+.styleRampBar {
+  display: block;
+  width: 100%;
+  height: 15px;
+  border-radius: 3px;
+}
+
+.styleError {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--dm-danger-bg);
+  border: 1px solid var(--dm-danger-border);
+  color: var(--dm-danger-text);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.styleClassList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 7px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border);
+}
+
+.styleClassRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.styleClassSwatch {
+  position: relative;
+  width: 30px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid var(--dm-swatch-border);
+  overflow: hidden;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.styleClassRange {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  line-height: 20px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--dm-input-bg);
+  border: 1px solid var(--dm-border);
+  color: var(--dm-text-body);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.styleFillOverrideBox {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border-radius: 7px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border);
+}
+
+.styleFillColorWide {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--dm-swatch-border);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+/* ---- 叠加图表符号区 / Overlay chart symbol section ---- */
+
+.styleSubLabel {
+  font-size: 11.5px;
+  color: var(--dm-text-secondary);
+}
+
+.styleChartFieldList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.styleChartFieldRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.styleChartFieldSelect {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.styleChartColorBox {
+  position: relative;
+  width: 28px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--dm-swatch-border);
+  overflow: hidden;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.styleChartDelBtn {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-surface-btn);
+  color: var(--dm-text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.styleChartDelBtn:hover {
+  color: var(--dm-danger);
+  border-color: var(--dm-danger-border);
+}
+
+.styleAddFieldBtn {
+  appearance: none;
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px dashed var(--dm-border-strong);
+  background: var(--dm-surface-2);
+  color: var(--dm-text-body);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.styleAddFieldBtn:hover:not(:disabled) {
+  border-color: var(--dm-accent);
+  color: var(--dm-accent-text);
+}
+
+.styleAddFieldBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.styleSizePairRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.styleSizeBox {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--dm-text-secondary);
+}
+
+.styleSizeBox em {
+  font-style: normal;
+  color: var(--dm-text-muted);
+  font-size: 11px;
+}
+
+.styleNumInputSm {
+  width: 54px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.styleNumInputSm:focus {
+  border-color: var(--dm-accent);
+}
+
+.styleCheckLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--dm-text-body);
+  cursor: pointer;
+}
+
+.styleOutlineRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.styleUnit {
+  font-size: 11px;
+  color: var(--dm-text-muted);
+}
+
+.styleColorItem {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 6px;
+  border-radius: 7px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border);
+  cursor: pointer;
+}
+
+.styleColorLabel {
+  font-size: 12px;
+  color: var(--dm-text-body);
+}
+
+.styleColorBox {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid var(--dm-swatch-border);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.styleColorInput {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.styleColorInput:disabled {
+  cursor: not-allowed;
+}
+
+.styleDrawerFoot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-top: 1px solid var(--dm-border);
+  background: var(--dm-footer-bg);
+}
+
+.styleResetBtn {
+  appearance: none;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-surface-btn-alt);
+  color: var(--dm-text-body);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.styleResetBtn:hover:not(:disabled) {
+  border-color: var(--dm-border-hover);
+  background: var(--dm-surface-btn-alt-hover);
+}
+
+.styleResetBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.attrTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.attrTable th,
+.attrTable td {
+  text-align: left;
+  vertical-align: top;
+  padding: 4px 6px;
+  border-top: 1px solid var(--dm-table-row-border);
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attrTable thead th {
+  position: sticky;
+  top: 0;
+  background: var(--dm-table-head-bg);
+  color: var(--dm-text-secondary);
+  font-weight: 500;
+  z-index: 1;
+  border-top: 0;
+}
+
+.attrTable tbody tr:hover {
+  background: var(--dm-surface);
+}
+
+.attrIdx {
+  color: var(--dm-text-secondary);
+  font-size: 10px;
+}
+
+.attrPager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--dm-border);
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+}
+
+.attrPagerInfo {
+  flex: 1;
+}
+
+.attrPagerBtn {
+  appearance: none;
+  background: var(--dm-btn-bg);
+  border: 1px solid var(--dm-btn-border);
+  color: var(--dm-btn-text);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.attrPagerBtn:hover:not(:disabled) {
+  background: var(--dm-btn-hover);
+  border-color: var(--dm-border-strong);
+}
+
+.attrPagerBtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.attrPagerBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ============ 设置页：WebGIS 视觉模型配置卡片 / Settings page: WebGIS vision-model config card ============ */
+/* 外观复刻 DSH 内置插件卡片（settings-plugins 包的 PluginCard + ValueField）：
+   折叠头（名称/描述/chevron）+ 展开后的字段行 + 底部「放弃修改/保存」，
+   全部使用内置卡片同一套 --dsw-alias-* 设计 token，字体样式完全一致。
+   Appearance mirrors the built-in DSH plugin card (PluginCard + ValueField from settings-plugins):
+   collapse header (name/description/chevron) + expanded field rows + footer "Discard changes/Save",
+   all using the same --dsw-alias-* design tokens and typography as the built-in card.
+   */
+
+/* 卡片外壳（对应内置 <li>） / Card shell (corresponds to the built-in <li>) */
+.settingsCard {
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-3);
+  border-radius: 12px;
+  list-style: none;
+  transition: border-color 0.16s, background 0.16s;
+}
+
+.settingsCard:hover {
+  border-color: var(--dsw-alias-label-dimmed);
+}
+
+.settingsCardOpen {
+  background: var(--dsw-alias-bg-layer-2);
+  border-color: var(--dsw-alias-label-dimmed);
+}
+
+/* 折叠头：整个头部是可点按钮，点击展开/收起 / Collapse header: the whole header is a clickable button that expands/collapses */
+.settingsHeader {
+  appearance: none;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: 0 0;
+  border: 0;
+  border-radius: 12px;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  display: flex;
+}
+
+.settingsHeader:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+
+.settingsHeadText {
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  display: flex;
+}
+
+.settingsName {
+  color: var(--dsw-alias-label-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.settingsDesc {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.settingsChevron {
+  color: var(--dsw-alias-label-tertiary);
+  flex: none;
+  transition: transform 0.16s;
+}
+
+.settingsChevronOpen {
+  transform: rotate(180deg);
+}
+
+/* 头部「未保存」徽标（有未保存修改时出现） / Header "Unsaved" badge (shown when there are unsaved changes) */
+.settingsPending {
+  white-space: nowrap;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  border-radius: 999px;
+  flex: none;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 17px;
+}
+
+/* 展开后的正文（字段区 + 底部按钮） / Expanded body (field area + bottom buttons) */
+.settingsBody {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  margin: 0 16px;
+  padding-bottom: 8px;
+}
+
+/* 字段行（复刻内置 ValueField） / Field row (mirrors the built-in ValueField) */
+.settingsField {
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  display: flex;
+}
+
+.settingsField + .settingsField {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.settingsFieldHead {
+  align-items: center;
+  gap: 8px;
+  display: flex;
+}
+
+.settingsFieldLabel {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.settingsFieldBadges {
+  align-items: center;
+  gap: 8px;
+  display: inline-flex;
+}
+
+.settingsFieldBadge {
+  white-space: nowrap;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 17px;
+}
+
+.settingsFieldReset {
+  font: inherit;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  background: 0 0;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settingsFieldReset:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+}
+
+.settingsFieldReset:disabled {
+  cursor: default;
+}
+
+.settingsFieldInput {
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-3);
+  height: 34px;
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  border-radius: 8px;
+  padding: 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.settingsFieldInput:focus-visible {
+  border-color: var(--dsw-alias-brand-primary);
+  outline: none;
+}
+
+.settingsFieldInput:disabled {
+  color: var(--dsw-alias-label-tertiary);
+  cursor: default;
+}
+
+.settingsHint {
+  color: var(--dsw-alias-label-tertiary);
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 底部：失败信息 + 放弃修改 / 保存 / Footer: failure message + Discard changes / Save */
+.settingsFooter {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 4px;
+  display: flex;
+}
+
+.settingsFailed {
+  min-width: 0;
+  color: var(--dsw-alias-label-error);
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 卡片最底部署名行：作者 / 意见反馈 / Card footer signature row: author / feedback */
+.settingsAbout {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  margin-top: 12px;
+  padding-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.settingsAbout a {
+  color: inherit;
+  text-decoration: none;
+}
+.settingsAbout a:hover {
+  text-decoration: underline;
+}
+
+/* 成功状态文本（PostGIS 卡片操作结果） / Success status text (PostGIS card action result) */
+.settingsStatus {
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* PostGIS 卡片：分组小标题（如「加载阈值」） / PostGIS card: group subheading (e.g. "Load threshold") */
+.settingsSectionLabel {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  margin: 12px 0 0;
+  line-height: 1.5;
+}
+
+/* PostGIS 卡片：测试连接 / 重读库结构 / 清除 操作按钮行 / PostGIS card: action row for Test connection / Reload schema / Clear */
+.settingsActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0 2px;
+}
+
+.settingsAction {
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  background: 0 0;
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settingsAction:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-label-dimmed);
+}
+
+.settingsAction:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.settingsDiscard,
+.settingsSave {
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid #0000;
+  border-radius: 8px;
+  padding: 5px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.settingsDiscard {
+  border-color: var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  background: 0 0;
+}
+
+.settingsDiscard:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-label-dimmed);
+}
+
+.settingsSave {
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-bg-layer-3);
+}
+
+.settingsDiscard:disabled,
+.settingsSave:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.settingsDiscard:focus-visible,
+.settingsSave:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+/* ---- 合并卡片：子区块（视觉 / PostGIS） / Merged card: sub-sections (visual / PostGIS) ---- */
+
+.settingsSubsection {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  padding: 0;
+}
+
+.settingsSubsection .settingsBody {
+  margin: 0;
+}
+
+.settingsSubsection .settingsHeader {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* ---- 启停开关行 / Enable/disable toggle row ---- */
+
+.settingsToggleRow {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  display: flex;
+}
+
+.settingsToggleText {
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  display: flex;
+}
+
+.settingsToggleLabel {
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+/* switch（role="switch" button） */
+.settingsSwitch {
+  appearance: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-module-platform);
+  cursor: pointer;
+  position: relative;
+  flex: none;
+  transition: background 0.16s, border-color 0.16s;
+}
+
+.settingsSwitch::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary);
+  transition: transform 0.16s, background 0.16s;
+}
+
+.settingsSwitch[data-on='true'] {
+  background: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.settingsSwitch[data-on='true']::before {
+  transform: translateX(18px);
+  background: #fff;
+}
+
+.settingsSwitch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 叠加地图服务列表行 / Overlay map service list row */
+
+.settingsListRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.settingsListRowName {
+  flex: 1;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settingsListRowKind {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 4px;
+  padding: 1px 4px;
+  margin-left: 6px;
+}
+
+.settingsListRemove {
+  font: inherit;
+  font-size: 12px;
+  color: #f87171;
+  background: 0 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.settingsListRemove:hover {
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+/* ============ 底部工具栏底图切换器（底部状态条最左入口） / Bottom toolbar basemap switcher (leftmost entry of the status bar) ============ */
+
+/* 底图切换器：嵌入底部状态条最左侧，右侧细分割线与状态信息隔开 / Basemap switcher: embedded at the far left of the status bar, separated from status items by a thin right divider */
+.baseSwitcher {
+  display: inline-flex;
+  align-items: stretch;
+  align-self: stretch;
+  flex: 0 0 auto;
+}
+
+/* 底部状态条：当前缩放 + 视窗范围（macOS 药丸样式 + 等宽数字） / Bottom status bar: current zoom + viewport extent (macOS pill style + monospaced digits) */
+.mapViewportInfo {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  max-width: 70%;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: var(--dm-viewport-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text-secondary);
+  font-family: var(--dm-font);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* 双击可编辑：需要接收指针事件（只占底部很小一条，不挡地图主要操作） / Double-click to edit: must receive pointer events (occupies only a thin bottom strip and does not block primary map interaction) */
+  pointer-events: auto;
+  cursor: default;
+  user-select: none;
+}
+
+.mapInfoItem b {
+  color: var(--dm-text);
+  font-weight: 600;
+}
+
+/* 状态条底部工具栏「所选要素」入口：展示选中数量，点击弹出多图层属性表 / Status-bar "Selected features" entry: shows selected count, click opens the multi-layer attribute table */
+.mapInfoSelectionBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 100%;
+  margin: 0;
+  padding: 0 0 0 12px;
+  border: 0;
+  border-left: 1px solid var(--dm-border);
+  background: transparent;
+  color: var(--dm-text-secondary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.mapInfoSelectionBtn b {
+  color: var(--dm-brand-cyan-text, var(--dm-text));
+  font-weight: 600;
+}
+
+.mapInfoSelectionBtn:hover {
+  color: var(--dm-text);
+}
+
+.mapInfoSelectionBtn:hover b {
+  color: var(--dm-brand-cyan, var(--dm-text));
+}
+
+.mapInfoSelectionBtn:focus-visible {
+  outline: 2px solid var(--dm-accent, #0a84ff);
+  outline-offset: -2px;
+  border-radius: 999px;
+}
+
+.mapInfoSelectionBtnActive,
+.mapInfoSelectionBtnActive b {
+  color: var(--dm-accent-text, #60a5fa);
+}
+
+/* 状态条最右侧消息入口挂载点：撑满药丸高度，左侧细分隔线 / Messages entry mount at the right end of the status bar: full pill height with a thin left divider */
+.mapInfoMessagesSlot {
+  display: inline-flex;
+  align-items: stretch;
+  align-self: stretch;
+  flex: 0 0 auto;
+  margin: -4px -14px -4px 0;
+  border-left: 1px solid var(--dm-border);
+}
+
+/* 状态条编辑态输入框：紧凑、等宽数字、非法值红框 / Status-bar edit input: compact, monospaced digits, red border for invalid values */
+.mapInfoInput {
+  width: 9.5ch;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border: 1px solid var(--dm-border-strong);
+  border-radius: 5px;
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.mapInfoInputZoom {
+  width: 4.5ch;
+}
+
+.mapInfoInput:focus {
+  border-color: var(--dm-accent);
+  box-shadow: 0 0 0 2px var(--dm-accent-ring);
+}
+
+.mapInfoInvalid {
+  border-color: var(--dm-danger);
+}
+
+/* 测距按钮（兼容保留） / Measure button (kept for compatibility) */
+.measureBtn {
+  font-family: var(--dm-font);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dm-text);
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-border);
+  border-radius: 10px;
+  padding: 6px 11px;
+  cursor: pointer;
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.measureBtn:hover {
+  border-color: var(--dm-border-strong);
+  background: var(--dm-panel-bg-strong);
+}
+
+.measureBtn:active {
+  transform: scale(0.97);
+}
+
+.measureBtnActive {
+  border-color: var(--dm-amber-border);
+  color: var(--dm-amber);
+  background: var(--dm-amber-bg);
+}
+
+/* 测距读数面板：右侧垂直居中（居中偏右），避开右上/右下角最小化模块胶囊（pointer-events:none 不挡地图） / Measure readout panel: right side, vertically centered (center-right), clear of the minimized module pills at the top-right / bottom-right (pointer-events:none so it does not block the map) */
+.measureReadout {
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  transform: translateY(-50%);
+  z-index: 22;
+  min-width: 140px;
+  max-width: min(340px, calc(100% - 24px));
+  box-sizing: border-box;
+  padding: 8px 13px;
+  border-radius: 12px;
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text-body);
+  font-family: var(--dm-font);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  pointer-events: none;
+}
+
+/* 窄地图下测距初始提示自动收起为居中偏右 ⓘ 图标按钮，不遮挡左侧控件也不与右侧最小化胶囊重叠 / On narrow maps the initial measuring hint collapses into a center-right ⓘ icon button, avoiding overlap with left controls and the right-side minimized pills */
+.measureReadoutCompact {
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  transform: translateY(-50%);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-amber-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-amber);
+  font-family: var(--dm-font);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: help;
+  pointer-events: auto;
+}
+
+.measureHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.measureHint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--dm-hint-blue);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.measureTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--dm-text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+}
+
+.measureSegRow {
+  margin: 1px 0;
+  color: var(--dm-text-secondary);
+}
+
+.measureTotal {
+  border-top: 1px solid var(--dm-divider);
+  margin-top: 6px;
+  padding-top: 6px;
+  font-size: 13px;
+}
+
+.measureTotal b,
+.measureAmber {
+  color: var(--dm-amber);
+  font-weight: 600;
+}
+
+.measurePreview {
+  color: var(--dm-amber-border);
+  font-weight: 600;
+}
+
+.baseSwitcherBtn {
+  appearance: none;
+  font-family: var(--dm-font);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  height: 100%;
+  margin: 0;
+  color: var(--dm-text-secondary);
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--dm-border);
+  border-radius: 0;
+  padding: 0 12px 0 0;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: color 0.12s ease;
+}
+
+.baseSwitcherBtn:hover {
+  color: var(--dm-text);
+}
+
+.baseSwitcherBtn:focus-visible {
+  outline: 2px solid var(--dm-accent, #0a84ff);
+  outline-offset: -2px;
+  border-radius: 999px;
+}
+
+.baseSwitcherCaret {
+  font-size: 9px;
+  line-height: 1;
+  color: var(--dm-text-muted);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.baseSwitcherCaretOpen {
+  transform: rotate(180deg);
+}
+
+/* 向上弹出的底图菜单（Portal 挂载到 body，避免被状态条 overflow 裁切）；宽度随地图名自适应 / Upward basemap menu (ported to body so the status bar overflow cannot clip it); width adapts to the basemap names */
+.baseSwitcherPanel {
+  position: fixed;
+  z-index: 1100;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  border-radius: 12px;
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  padding: 6px;
+  font-family: var(--dm-font);
+  transform-origin: bottom left;
+  animation: dmPanelUp 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.baseSwitcherGroupLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dm-text-muted);
+  margin: 6px 8px 4px;
+}
+
+.baseSwitcherItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--dm-text);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.baseSwitcherTag {
+  font-size: 10px;
+  color: var(--dm-text-muted);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--dm-surface);
+}
+
+.baseSwitcherItem:hover:not(:disabled) {
+  background: var(--dm-surface-hover);
+}
+
+.baseSwitcherItem:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.baseSwitcherItemActive {
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  font-weight: 600;
+}
+
+/* 绘图工具条 / Drawing toolbar */
+
+.drawToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 288px;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 11px;
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+  animation: dmPanelIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drawToolbarBtn {
+  font-family: var(--dm-font);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dm-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.drawToolbarBtn:hover {
+  color: var(--dm-text);
+  background: var(--dm-surface-hover);
+}
+
+.drawToolbarBtn:active {
+  transform: scale(0.97);
+}
+
+.drawToolbarBtnActive {
+  color: var(--dm-accent-text);
+  background: var(--dm-accent-soft);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+/* ============ GIS 布局全局规则（仅 html[data-webgis-gis] 生效） / Global GIS layout rules (only under html[data-webgis-gis]) ============ */
+
+/* DSH 用 data-global-panel 标识替换会话的主面板（例如插件页）。保留地图尺寸及相机。
+   模型选择等浮层按宿主自己的层级显示，打开时不影响地图。
+   DSH marks the main panel that replaces the conversation (e.g. plugin pages) with data-global-panel. Map size and camera are preserved.
+   Overlays such as the model selector render at the host's own layer and do not affect the map while open.
+   */
+:global(html:has([data-global-panel])) .gisLayer,
+:global(html:has([data-global-panel])) .modeSelectorRoot {
+  visibility: hidden;
+}
+
+/* 对话列：右侧嵌入面板。conversation 槽是 display:contents（无盒），实际盒是它的
+     直接子元素 [data-phase]（ConversationRoot）。
+     ⚠️ 槽名随宿主版本变过：≤0.1.2 是 [data-slot="conversation"]，0.1.5+ 把会话并入
+     'main' 槽并以 key 'conversation' 注册，锚点成了 [data-slot="main.conversation"]。
+     两个都写，兼容两代宿主。
+   Chat column: embedded right panel. The conversation slot is display:contents (no box); the real box is its
+   direct child [data-phase] (ConversationRoot).
+   Note: the slot name changed across host versions: <=0.1.2 used [data-slot="conversation"], while 0.1.5+ merged the conversation into
+   the 'main' slot registered under key 'conversation', so the anchor became [data-slot="main.conversation"].
+   Both selectors are included to support both host generations.
+   */
+:global(html[data-webgis-gis]) [data-slot="conversation"] > [data-phase],
+:global(html[data-webgis-gis]) [data-slot="main.conversation"] > [data-phase] {
+  width: var(--webgis-chat-width, 360px);
+  flex: 0 0 auto;
+  min-height: 0;
+  /* centerCol 是 column flex：align-self:flex-end 即把会话推到中列右缘。
+     右侧栏展开时中列自动变窄，会话跟着左移，与地图的 right 偏移保持贴合。
+   centerCol is a column flex container: align-self:flex-end pushes the conversation to the right edge of the center column.
+   When the right sidebar expands, the center column narrows and the conversation shifts left, staying aligned with the map's right offset.
+   */
+  align-self: flex-end;
+  background: var(--dsw-alias-bg-base, #1a2334);
+  border-left: 1px solid var(--dsw-alias-border-l1, #2d3a4f);
+}
+
+/* 3. 会话列表保持可见（其下方是地图，需盖在地图之上） / 3. Keep the session list visible (the map sits beneath it and must stay below) */
+:global(html[data-webgis-gis]) [data-slot="sidebar"] > * {
+  position: relative;
+  z-index: 30;
+}
+
+/* 4. GIS 模式隐藏右侧详情栏（仅 ≤0.1.2 的旧宿主有 details 槽）。
+     0.1.5+ 的 rightbar 是有标签页的右侧栏（用户主动展开的文件预览等），**不隐藏**——
+     改为让地图让出轨道宽度（见规则 1 的 --webgis-rightbar-width）。
+   4. In GIS mode, hide the right details column (only old hosts <=0.1.2 have a details slot).
+   The 0.1.5+ rightbar is a tabbed right sidebar (e.g. file previews the user opened on purpose) and is **not hidden**;
+   instead the map yields the track width (see --webgis-rightbar-width in rule 1).
+   */
+:global(html[data-webgis-gis]) [data-slot="details"] > * {
+  display: none;
+}
+
+/* ---- 出图弹窗（ExportMapDialog） / Export map dialog (ExportMapDialog) ---- */
+.exportOverlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dm-backdrop);
+  backdrop-filter: blur(3px);
+  z-index: 1000;
+}
+.exportCard {
+  width: min(92vw, 480px);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--dm-panel-bg-opaque);
+  border: 1px solid var(--dm-border);
+  border-radius: 14px;
+  box-shadow: var(--dm-specular), var(--dm-shadow-lg);
+  backdrop-filter: var(--dm-vibrancy);
+  font-family: var(--dm-font);
+  color: var(--dm-text);
+  font-size: 13px;
+  animation: dmPanelIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.exportHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--dm-divider);
+}
+.exportClose {
+  background: transparent;
+  border: none;
+  color: var(--dm-text-secondary);
+  font-size: 18px;
+  line-height: 1;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.exportClose:hover { background: var(--dm-surface-hover); color: var(--dm-text-strong); }
+.exportBody {
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.exportField { display: flex; flex: none; flex-direction: column; gap: 4px; }
+.exportLabel { color: var(--dm-text-secondary); font-size: 12px; }
+.exportInput {
+  background: var(--dm-input-bg);
+  border: 1px solid var(--dm-border-strong);
+  border-radius: 8px;
+  color: var(--dm-text);
+  padding: 6px 9px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.exportInput:focus { border-color: var(--dm-accent); box-shadow: 0 0 0 3px var(--dm-accent-ring); }
+.exportLayerList { max-height: max(76px, 18vh); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; }
+.exportLayerItem { display: flex; align-items: center; gap: 6px; }
+.exportSwatch { width: 14px; height: 10px; border-radius: 2px; flex: none; border: 1px solid var(--dm-swatch-border); }
+.exportCheck { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
+.exportPreview { max-width: 100%; margin-top: 2px; border-radius: 6px; border: 1px solid var(--dm-border-glass); background: #0f172a; }
+.exportErr { color: var(--dm-danger); font-size: 12px; }
+.exportFooter {
+  flex: none;
+  border-top: 1px solid var(--dm-border-glass-soft);
+  padding: 10px 14px;
+  background: var(--dm-panel-bg-opaque);
+}
+.exportActions { display: flex; gap: 8px; }
+
+/* 设置分组（图层 / 版式与输出）：折叠头 + 右侧参数摘要 / Settings group (layers / layout & output): collapse header + parameter summary on the right */
+.exportSection {
+  flex: none;
+  border: 1px solid var(--dm-border-glass-soft);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.exportSectionHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  background: var(--dm-surface-subtle);
+  border: 0;
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.exportSectionHead:hover { background: var(--dm-surface-subtle-hover); }
+.exportSectionArrow { color: var(--dm-text-secondary); flex: none; }
+.exportSectionTitle { flex: none; }
+.exportSectionSummary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dm-text-secondary);
+  font-weight: 400;
+  font-size: 11.5px;
+  text-align: right;
+}
+.exportSectionBody { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+/* 「版式与输出」子卡片：内容较长时在卡片内上下滚动 / "Layout & output" sub-card: scrolls vertically inside the card when content is long */
+.exportSectionBodyScroll { max-height: max(180px, 44vh); overflow-y: auto; overscroll-behavior: contain; }
+.exportRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.exportRowLabel { color: var(--dm-text-secondary); font-size: 12px; min-width: 34px; }
+
+/* 出图：纸张下拉、方向/分辨率按钮组、输出像素提示 / Map export: paper dropdown, orientation/resolution button groups, output-pixel hint */
+.exportSelect {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 240px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.exportSelect:focus { border-color: var(--dm-accent); }
+.exportSeg { display: inline-flex; align-items: center; gap: 4px; }
+.exportSegBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--dm-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.exportSegBtn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.exportSegBtn:disabled { opacity: 0.4; cursor: default; }
+.exportSegBtn:hover:not(:disabled).exportSegBtnActive { background: var(--dm-accent-soft); }
+.exportSegBtnActive,
+.exportSegBtn:hover:not(:disabled).exportSegBtnActive {
+  border-color: var(--dm-accent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  font-weight: 600;
+}
+.exportPageIcon { width: 10px; height: 13px; border: 1.5px solid currentColor; border-radius: 2px; flex: none; }
+.exportPageIconWide { width: 13px; height: 10px; }
+.exportDpiUnit { font-size: 11.5px; color: var(--dm-text-muted); }
+.exportHint { margin-left: auto; font-size: 11px; color: var(--dm-text-muted); white-space: nowrap; }
+
+/* 出图：布局样式卡片（缩略图 + 名称 + 说明） / Map export: layout style cards (thumbnail + name + description) */
+.exportRowTop { display: flex; align-items: flex-start; gap: 12px; }
+.exportRowTop .exportRowLabel { padding-top: 8px; }
+/* 样式卡片：窗口较矮时在卡片组内上下滚动 / Style cards: scroll vertically inside the card group when the window is short */
+.exportStyleGrid { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: max(150px, 30vh); overflow-y: auto; overscroll-behavior: contain; }
+.exportStyleCard {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: start;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--dm-border-strong);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--dm-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.exportStyleCard:hover { background: rgba(255, 255, 255, 0.06); }
+.exportStyleCard:hover.exportStyleCardActive { background: var(--dm-accent-soft); }
+.exportStyleCardActive { border-color: var(--dm-accent); background: var(--dm-accent-soft); }
+.exportStyleName { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; line-height: 16px; }
+.exportStyleDot { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--dm-text-muted); flex: none; }
+.exportStyleCardActive .exportStyleDot {
+  border-color: var(--dm-accent);
+  background: radial-gradient(circle, var(--dm-accent) 0 45%, transparent 50%);
+}
+.exportStyleDesc { grid-column: 2; font-size: 11px; line-height: 1.45; color: var(--dm-text-secondary); }
+
+/* 缩略图：白底小页面，各样式自己摆放标题、副标题、地图、面板和色带 / Thumbnail: a small white page where each style arranges its title, subtitle, map, panels, and color ramp */
+.exportThumbClassic, .exportThumbEditorial, .exportThumbMapRight, .exportThumbMapLeft {
+  grid-row: 1 / span 2;
+  position: relative;
+  width: 40px;
+  height: 54px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 3px;
+  background: #fff;
+  overflow: hidden;
+}
+.exportThumbClassic i, .exportThumbEditorial i, .exportThumbMapRight i, .exportThumbMapLeft i { position: absolute; display: block; }
+.exportThumbMapRight .exportThumbMap, .exportThumbMapLeft .exportThumbMap, .exportThumbClassic .exportThumbMap, .exportThumbEditorial .exportThumbMap { background: #bfe1ea; }
+.exportThumbClassic .exportThumbTitle { left: 4px; right: 4px; top: 4px; height: 4px; background: #334155; }
+.exportThumbClassic .exportThumbMap { left: 4px; right: 4px; top: 11px; bottom: 13px; }
+.exportThumbClassic .exportThumbPanel { left: 4px; right: 4px; bottom: 4px; height: 7px; border: 1px solid #94a3b8; border-radius: 1px; }
+.exportThumbClassic .exportThumbSub, .exportThumbClassic .exportThumbRamp { display: none; }
+.exportThumbEditorial .exportThumbTitle { left: 4px; right: 4px; top: 3px; height: 7px; background: #1e293b; border-radius: 1px; }
+.exportThumbEditorial .exportThumbMap { left: 4px; top: 13px; bottom: 4px; width: 20px; }
+.exportThumbEditorial .exportThumbPanel { left: 27px; top: 13px; width: 9px; height: 9px; background: #dbeafe; border: 0.5px solid #93c5fd; border-radius: 1px; }
+.exportThumbEditorial .exportThumbRamp { left: 27px; top: 25px; width: 9px; height: 14px; background: #fff; border: 0.5px solid #94a3b8; border-radius: 0; }
+.exportThumbEditorial .exportThumbSub { display: none; }
+.exportThumbMapRight .exportThumbTitle, .exportThumbMapLeft .exportThumbTitle { left: 4px; top: 4px; width: 15px; height: 3px; background: #1e293b; border-radius: 0.5px; }
+.exportThumbMapRight .exportThumbSub, .exportThumbMapLeft .exportThumbSub { left: 4px; top: 9px; width: 12px; height: 2px; background: #cbd5e1; border-radius: 0.5px; }
+.exportThumbMapRight .exportThumbMap { left: 17px; right: 3px; top: 4px; bottom: 11px; }
+.exportThumbMapRight .exportThumbPanel { left: 4px; top: 15px; width: 11px; height: 13px; }
+.exportThumbMapRight .exportThumbRamp { left: 4px; bottom: 7px; width: 14px; height: 3px; }
+.exportThumbMapLeft .exportThumbMap { left: 3px; right: 17px; top: 14px; bottom: 11px; }
+.exportThumbMapLeft .exportThumbPanel { left: 25px; top: 14px; width: 11px; height: 13px; }
+.exportThumbMapLeft .exportThumbRamp { right: 4px; bottom: 7px; width: 14px; height: 3px; }
+.exportThumbMapRight .exportThumbRamp, .exportThumbMapLeft .exportThumbRamp {
+  background: linear-gradient(90deg, #fff1e6 0%, #fdd0b0 20%, #fba77a 40%, #f5824a 60%, #e6551f 80%, #b91c1c 100%);
+  border-radius: 0.5px;
+}
+.exportThumbMapRight .exportThumbPanel, .exportThumbMapLeft .exportThumbPanel { background: #fff; border: 0.5px solid #cbd5e1; border-radius: 1.5px; }
+.exportPreview { max-height: 42vh; object-fit: contain; }
+.exportBtn, .exportBtnPrimary {
+  flex: 1;
+  background: var(--dm-btn-bg);
+  border: 1px solid var(--dm-btn-border);
+  color: var(--dm-btn-text);
+  font-weight: 500;
+  border-radius: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+.exportBtn:disabled { opacity: 0.45; cursor: default; }
+.exportBtn:hover:not(:disabled) { background: var(--dm-btn-hover); border-color: var(--dm-border-strong); }
+.exportBtn:active:not(:disabled),
+.exportBtnPrimary:active:not(:disabled) { transform: scale(0.98); }
+.exportBtnPrimary { background: var(--dm-accent-bg); border-color: transparent; color: #fff; }
+.exportBtnPrimary:hover:not(:disabled) { background: var(--dm-accent-bg-hover); }
+
+/* GIS 懒加载占位：首次进 GIS 拉 gis chunk 时的居中提示。 / GIS lazy-load placeholder: centered hint while the gis chunk loads on first entry into GIS. */
+.gisLoading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dm-text-secondary);
+  font-size: 13px;
+  background: var(--dm-loading-bg);
+}
+
+/* ============ GIS 布局：地图/对话列之间的拖拽分隔条 / GIS layout: draggable resizer between map and chat column ============ */
+
+.chatResizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  width: 8px;
+  z-index: 25;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+}
+
+/* 悬停/拖动时给一条可见竖线提示可拖 / Show a visible vertical line on hover/drag to indicate draggability */
+.chatResizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.chatResizer:hover::after,
+.chatResizer[data-dragging='true']::after {
+  background: var(--dsw-alias-border-l2, #3b82f6);
+}
+
+/* ============ 对话文件拖拽上图 & 传统模式左侧唤醒热区 / Chat file drop-to-map & legacy-mode left wake drop zone ============ */
+
+/* 传统模式下拖动文件时，在屏幕左侧浮现的「松手开启 GIS 窗口并上图」热区（不遮挡右侧对话输入框） / Drop zone that appears on the left of the screen when dragging a file in legacy mode ("release to open the GIS window and load the map"), without covering the chat input on the right */
+.wakeDropZone {
+  position: fixed;
+  top: 48px;
+  bottom: 16px;
+  width: min(44vw, 520px);
+  z-index: 95;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 12px;
+  border-radius: 16px;
+  border: 2px dashed var(--dm-accent);
+  background: var(--dm-wake-bg);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--dm-shadow-lg);
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.wakeDropZoneActive {
+  border-color: var(--dm-accent);
+  background: var(--dm-wake-bg-active);
+  transform: scale(1.01);
+}
+
+.wakeDropCard,
+.mapDropCard {
+  pointer-events: none;
+  text-align: center;
+  padding: 24px 28px;
+  max-width: 420px;
+  color: var(--dm-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.wakeDropIcon {
+  font-size: 36px;
+  line-height: 1.1;
+  margin-bottom: 10px;
+}
+
+.wakeDropTitle,
+.mapDropTitle {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  margin-bottom: 8px;
+  color: var(--dm-drop-title);
+}
+
+.wakeDropSub,
+.mapDropSub {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--dm-drop-sub);
+}
+
+/* GIS 模式下拖文件进入左侧地图框的高亮蒙层 / Highlight overlay shown when dragging a file over the left map frame in GIS mode */
+.mapDropOverlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 60;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  border: 2.5px dashed var(--dm-accent);
+  background: var(--dm-drop-overlay-bg);
+  backdrop-filter: blur(4px);
+}
+
+/* 地图顶部上图进度/结果通知条 / Notification bar at the top of the map for map-load progress/results */
+.entryToast {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  max-width: min(86%, 560px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--dm-toast-loading-text);
+  box-shadow: var(--dm-shadow);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.entryToastLoading {
+  background: var(--dm-toast-loading-bg);
+  border: 1px solid var(--dm-toast-loading-border);
+  color: var(--dm-toast-loading-text);
+}
+
+.entryToastOk {
+  background: var(--dm-toast-ok-bg);
+  border: 1px solid var(--dm-toast-ok-border);
+  color: var(--dm-toast-ok-text);
+}
+
+.entryToastFail {
+  background: var(--dm-toast-fail-bg);
+  border: 1px solid var(--dm-toast-fail-border);
+  color: var(--dm-toast-fail-text);
+}
+
+.entryToastInfo {
+  background: var(--dm-toast-loading-bg);
+  border: 1px solid var(--dm-border);
+  color: var(--dm-text-secondary);
+}
+
+/* ============ .rgis 工程导入方式确认弹框 / .rgis project import-mode confirmation dialog ============ */
+.projectModalBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dm-backdrop);
+  backdrop-filter: blur(4px);
+}
+
+.projectModalCard {
+  width: min(90%, 380px);
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--dm-panel-bg-opaque);
+  color: var(--dm-text);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-lg);
+  backdrop-filter: var(--dm-vibrancy);
+  font-family: var(--dm-font);
+  animation: dmPanelIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.projectModalTitle {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--dm-text-strong);
+}
+
+.projectModalDesc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dm-text-secondary);
+  margin-bottom: 16px;
+  word-break: break-all;
+}
+
+.projectModalActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.projectModalBtn {
+  padding: 6px 13px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--dm-btn-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-btn-text);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.projectModalBtn:hover {
+  background: var(--dm-btn-hover);
+  border-color: var(--dm-border-strong);
+}
+
+.projectModalBtn:active {
+  transform: scale(0.97);
+}
+
+.projectModalBtnPrimary {
+  border-color: transparent;
+  background: var(--dm-accent-bg);
+  color: #ffffff;
+}
+
+.projectModalBtnPrimary:hover {
+  background: var(--dm-accent-bg-hover);
+  border-color: transparent;
+}
+
+.projectModalBtnDanger {
+  border-color: transparent;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.projectModalBtnDanger:hover {
+  background: #b91c1c;
+  border-color: transparent;
+}
+
+.projectModalBtnGhost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--dm-text-secondary);
+}
+
+.projectModalBtnGhost:hover {
+  background: var(--dm-surface-subtle-hover);
+  border-color: transparent;
+  color: var(--dm-text);
+}
+
+
+/* ============ 图层面板：极简隐形拖拽角 + 36px macOS 折叠胶囊 + 行内更多按钮 / Layer panel: minimal invisible resize corner + 36px macOS collapse pill + inline more button ============ */
+.layerResizeHandle {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+.layerResizeRight {
+  top: 0;
+  right: -3px;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+}
+.layerResizeBottom {
+  left: 0;
+  bottom: -3px;
+  height: 7px;
+  width: 100%;
+  cursor: row-resize;
+}
+/* 彻底隐藏粗蓝色 L 形折角：常态完全不可见，仅面板 hover 时柔和呈现极细 macOS 对角抓手且严格在圆角内 / Completely hide the thick blue L-shaped corner: invisible by default; on panel hover, softly show a very thin macOS diagonal grip strictly inside the rounded corner */
+.layerResizeCorner {
+  right: 3px;
+  bottom: 3px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  border: 0;
+  border-radius: 0 0 8px 0;
+  opacity: 0;
+  background-image: linear-gradient(
+    135deg,
+    transparent 44%,
+    var(--dm-grip) 44%,
+    var(--dm-grip) 52%,
+    transparent 52%,
+    transparent 68%,
+    var(--dm-grip) 68%,
+    var(--dm-grip) 76%,
+    transparent 76%
+  );
+  transition: opacity 160ms ease;
+}
+.layerPanel:hover .layerResizeCorner { opacity: 0.42; }
+.layerResizeCorner:hover { opacity: 0.85; }
+.layerPanelResizing { user-select: none; }
+
+/* 折叠态：严格对齐 58px 左 / 12px 顶 / 36px 高 / 10px 圆角（与左侧 NavigationControl 顶边齐平） / Collapsed state: exactly aligns to 58px left / 12px top / 36px height / 10px radius (flush with the top edge of the left NavigationControl) */
+.layerPanelPill {
+  position: absolute;
+  left: 58px;
+  top: 12px;
+  z-index: 21;
+  appearance: none;
+  box-sizing: border-box;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-panel-bg);
+  color: var(--dm-text);
+  font-family: var(--dm-font);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: dmPillIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+.layerPanelPill:hover {
+  background: var(--dm-panel-bg-strong);
+  border-color: var(--dm-border-strong);
+}
+.layerPanelPill:active {
+  transform: scale(0.97);
+}
+.layerPanelPillArrow { color: var(--dm-text-secondary); font-size: 10px; }
+
+/* 行尾「更多」按钮：左键打开菜单，替代遮挡图层名的原生 title 提示 / Row-end "More" button: left-click opens the menu, replacing the native title tooltip that obscured layer names */
+.layerRowMore {
+  appearance: none;
+  flex: none;
+  background: 0 0;
+  border: 0;
+  color: var(--dm-text-secondary);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+.layerRow:hover .layerRowMore,
+.layerRowMore:focus-visible { opacity: 1; }
+.layerRowMore:hover { background: var(--dm-surface-subtle-hover); color: var(--dm-text); }
+
+/* 保存工程弹框（项目名称 + 工作目录保存 / 另存 .rgis） / Save project dialog (project name + save to working directory / save as .rgis) */
+.saveProjectModal {
+  width: min(92%, 480px);
+  max-height: 88%;
+  overflow-y: auto;
+  background: var(--dm-panel-bg-opaque);
+  color: var(--dm-text);
+  border: 1px solid var(--dm-border);
+}
+
+.saveModalHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.saveModalHead .projectModalTitle {
+  margin-bottom: 0;
+}
+
+.saveNameField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.saveNameLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dm-text-secondary);
+}
+
+.saveNameInput {
+  width: 100%;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.saveNameInput:focus {
+  border-color: var(--dm-accent);
+  box-shadow: 0 0 0 3px var(--dm-accent-ring);
+}
+
+.saveOptionList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saveOptionBtn {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--dm-btn-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 100ms ease;
+}
+
+.saveOptionBtn:hover:not(:disabled) {
+  border-color: var(--dm-border-strong);
+  background: var(--dm-btn-hover);
+}
+
+.saveOptionBtn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.saveOptionBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.saveOptionBtnPrimary {
+  border-color: transparent;
+  background: var(--dm-accent-soft);
+}
+
+.saveOptionBtnPrimary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--dm-accent-soft-hover);
+}
+
+.saveOptionTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dm-text-strong);
+  word-break: break-all;
+}
+
+.saveOptionBtnPrimary .saveOptionTitle {
+  color: var(--dm-accent-text);
+}
+
+.saveOptionDesc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dm-text-secondary);
+}
+
+.saveSummary {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dm-text-secondary);
+  margin-bottom: 10px;
+}
+
+.saveStatusText {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dm-text-secondary);
+  margin: 8px 0;
+}
+
+.saveStatusError {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dm-danger, #d33);
+  margin: 8px 0;
+}
+
+.saveDmapNotice {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--dm-warning-border, rgba(214, 158, 46, 0.45));
+  background: var(--dm-warning-bg, rgba(214, 158, 46, 0.1));
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dm-text);
+}
+
+.saveDmapNoticeBlocked {
+  border-color: var(--dm-danger-border, rgba(211, 51, 51, 0.45));
+  background: var(--dm-danger-bg, rgba(211, 51, 51, 0.1));
+}
+
+.saveDmapNoticeTitle {
+  font-weight: 600;
+  color: var(--dm-text-strong);
+  margin-bottom: 4px;
+}
+
+.saveDmapImpactList {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  max-height: 148px;
+  overflow-y: auto;
+}
+
+.saveDmapImpactList li {
+  margin-bottom: 4px;
+  word-break: break-word;
+}
+
+.saveLinkBtn {
+  appearance: none;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-accent);
+  background: transparent;
+  color: var(--dm-accent-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.saveLinkBtn:hover {
+  background: var(--dm-accent-soft);
+}
+
+.savePackSection {
+  margin-top: 10px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-surface-subtle, rgba(127, 127, 127, 0.06));
+  max-height: 248px;
+  overflow-y: auto;
+}
+
+.savePackHead {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dm-text-strong);
+  margin-bottom: 3px;
+}
+
+.savePackGroup {
+  margin-top: 9px;
+}
+
+.savePackGroupTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dm-text-strong);
+  margin-bottom: 5px;
+}
+
+.savePackNone {
+  font-size: 11.5px;
+  color: var(--dm-text-secondary);
+  padding-left: 2px;
+}
+
+.savePackItem {
+  display: block;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-panel-bg-opaque);
+  margin-bottom: 5px;
+}
+
+.savePackItem:last-child {
+  margin-bottom: 0;
+}
+
+.savePackItemName {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dm-text-strong);
+  word-break: break-word;
+}
+
+.savePackItemMeta {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--dm-text-secondary);
+}
+
+.savePackItemPath {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.savePackItemWarn {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--dm-warning-text, #b7791f);
+}
+
+.savePackCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--dm-text);
+  cursor: pointer;
+}
+
+.savePackCheck input {
+  margin: 0;
+}
+
+.savePackBadge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  background: var(--dm-surface-subtle-hover);
+  color: var(--dm-text-secondary);
+}
+
+.saveSidecarNote {
+  margin-top: 10px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dm-text-secondary);
+}
+
+.saveModalActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* ============ V-0.2.3: 通用辅助 & 图层模式徽章 / V-0.2.3: shared helpers & layer-mode badges ============ */
+
+.hiddenFileInput {
+  display: none;
+}
+
+.layerModeBadge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 5px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  vertical-align: middle;
+}
+
+/* ============ V-0.2.3: 地图分屏 HTML 视图（iframe panes） / V-0.2.3: split-map HTML views (iframe panes) ============ */
+
+.iframeDock {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--dm-panel-bg-strong);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text);
+  font-family: var(--dm-font);
+  z-index: 26;
+  overflow: hidden;
+  box-shadow: var(--dm-specular);
+}
+
+.iframeDockRight {
+  height: 100%;
+  min-width: 260px;
+  max-width: 65%;
+  border-left: 1px solid var(--dm-border);
+}
+
+.iframeDockBottom {
+  width: 100%;
+  min-height: 180px;
+  max-height: 62%;
+  border-top: 1px solid var(--dm-border);
+}
+
+.iframeSplitter {
+  position: absolute;
+  z-index: 5;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+
+.iframeSplitterVertical {
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 7px;
+  cursor: col-resize;
+}
+
+.iframeSplitterHorizontal {
+  left: 0;
+  right: 0;
+  top: -3px;
+  height: 7px;
+  cursor: row-resize;
+}
+
+.iframeSplitter:hover,
+.iframeSplitterActive {
+  background: var(--dm-accent-soft-hover);
+}
+
+.iframeDockHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--dm-divider);
+  background: var(--dm-surface-subtle);
+  user-select: none;
+}
+
+.iframeDockTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--dm-text);
+}
+
+.iframeDockTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.iframeDockCount {
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dm-surface);
+}
+
+.iframeDockActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.iframePager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--dm-surface);
+  margin-right: 2px;
+}
+
+.iframePageNum {
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--dm-text-secondary);
+  padding: 0 4px;
+}
+
+.iframeIconBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 90ms ease;
+}
+
+.iframeIconBtn:hover:not(:disabled) {
+  background: var(--dm-surface-hover);
+  color: var(--dm-text);
+}
+
+.iframeIconBtn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.iframeIconBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.iframeIconBtnActive {
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+}
+
+.iframeSettingsWrap {
+  position: relative;
+}
+
+.iframeSettingsPopover {
+  position: absolute;
+  top: 30px;
+  right: 0;
+  z-index: 40;
+  width: 224px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--dm-popup-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: dmPanelIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.iframeSettingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.iframeSettingLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dm-text);
+  white-space: nowrap;
+}
+
+.iframeSegGroup {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border-subtle);
+  gap: 2px;
+}
+
+.iframeSegBtn {
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 9px;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.iframeSegBtn:hover {
+  color: var(--dm-text);
+}
+
+.iframeSegBtnActive {
+  background: var(--dm-panel-bg-opaque);
+  color: var(--dm-text-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.iframeSettingHint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--dm-text-muted);
+}
+
+.iframePaneList {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  overflow: hidden;
+  background: var(--dm-surface-2);
+}
+
+.iframePaneListCol {
+  flex-direction: column;
+}
+
+.iframePaneListRow {
+  flex-direction: row;
+}
+
+.iframeSubPane {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-panel-bg-opaque);
+  box-shadow: var(--dm-shadow-sm);
+  overflow: hidden;
+}
+
+.iframeSubPaneHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--dm-divider);
+  background: var(--dm-surface-subtle);
+  user-select: none;
+}
+
+.iframeSubPaneTitle {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dm-text-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.iframeSubPaneActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.iframeMiniBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dm-text-muted);
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.iframeMiniBtn:hover {
+  background: var(--dm-surface-hover);
+  color: var(--dm-text);
+}
+
+.iframeMiniBtnActive {
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+}
+
+.iframeFrameWrap {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  background: #ffffff;
+}
+
+.iframeElement {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.iframeCollapsedPill {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 25;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-panel-bg);
+  box-shadow: var(--dm-specular), var(--dm-shadow-sm);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text);
+  font-family: var(--dm-font);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  animation: dmPillIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.iframeCollapsedPill:hover {
+  background: var(--dm-panel-bg-strong);
+  border-color: var(--dm-border-strong);
+}
+
+.iframeCollapsedPill:active {
+  transform: scale(0.97);
+}
+
+.iframeCollapsedPillBottom {
+  top: auto;
+  right: 14px;
+  bottom: 48px;
+}
+
+/* 右侧/右下角最小化胶囊统一纵向堆叠容器（SQL Console 在上，看板/网页在下） */
+.collapsedPillsStack {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.collapsedPillsStackBottom {
+  top: auto;
+  right: 14px;
+  bottom: 48px;
+}
+
+.collapsedPillItem {
+  position: static;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  pointer-events: auto;
+}
+
+/* ============ V-0.2.3: TripsLayer 轨迹播放控制条 / V-0.2.3: TripsLayer track playback bar ============ */
+
+.tripsBar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 23;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+  height: 38px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text);
+  font-family: var(--dm-font);
+  user-select: none;
+  transition: bottom 0.16s ease;
+  animation: dmPillIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tripsBarCompact {
+  gap: 6px;
+  padding: 0 8px 0 5px;
+}
+
+.tripsIconBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, transform 90ms ease;
+}
+
+.tripsIconBtn:hover {
+  background: var(--dm-surface-hover);
+  color: var(--dm-text);
+}
+
+.tripsIconBtn:active {
+  transform: scale(0.94);
+}
+
+.tripsPlayBtn {
+  background: var(--dm-accent);
+  color: #ffffff;
+}
+
+.tripsPlayBtn:hover {
+  background: var(--dm-accent-bg-hover);
+  color: #ffffff;
+}
+
+.tripsTimeReadout {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dm-text);
+  min-width: 48px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.tripsScrubber {
+  width: 150px;
+  min-width: 80px;
+  max-width: 220px;
+  height: 4px;
+  accent-color: var(--dm-accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+.tripsBarCompact .tripsScrubber {
+  width: 100px;
+}
+
+.tripsChipBtn {
+  appearance: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--dm-btn-border);
+  border-radius: 999px;
+  background: var(--dm-btn-bg);
+  color: var(--dm-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.tripsChipBtn:hover {
+  background: var(--dm-btn-hover);
+  color: var(--dm-text);
+}
+
+.tripsChipActive {
+  background: var(--dm-accent-soft);
+  border-color: transparent;
+  color: var(--dm-accent-text);
+}
+
+.tripsChipActive:hover {
+  background: var(--dm-accent-soft-hover);
+  color: var(--dm-accent-text);
+}
+
+/* ============ V-0.2.3: 添加 3D Tiles 弹窗 / V-0.2.3: Add 3D Tiles dialog ============ */
+
+.tile3dModal {
+  width: 430px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tile3dSeg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border-subtle);
+}
+
+.tile3dSegBtn {
+  appearance: none;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 4px;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.tile3dSegBtn:hover {
+  color: var(--dm-text);
+}
+
+.tile3dSegBtnActive {
+  background: var(--dm-panel-bg-opaque);
+  color: var(--dm-text-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.tile3dHint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--dm-text-muted);
+  margin-top: 2px;
+}
+
+.tile3dInfoBox {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--dm-surface);
+  border: 1px solid var(--dm-border-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dm-text-secondary);
+}
+
+.tile3dRow2 {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.tile3dRow2 > :first-child {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.tile3dErr {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dm-danger-bg);
+  border: 1px solid var(--dm-danger-border);
+  color: var(--dm-danger-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* ============ V-0.3.1: 资源配置中心（在线地图服务 / 基础底图方案 / 数据库源） / V-0.3.1: resource configuration center (online map services / basemap schemes / database sources) ============ */
+
+.resServiceList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.resSubLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
+  margin-bottom: 4px;
+}
+
+.resServiceRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border));
+  background: var(--dsw-alias-bg-module-platform, var(--dm-surface));
+}
+
+.resServiceMeta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.resServiceName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, var(--dm-text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+.resServiceOps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.resMiniBtn {
+  appearance: none;
+  font: inherit;
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border));
+  background: transparent;
+  color: var(--dsw-alias-label-primary, var(--dm-text));
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.resMiniBtn:hover:not(:disabled) {
+  background: var(--dsw-alias-bg-module-platform, var(--dm-surface-hover));
+  border-color: var(--dsw-alias-border-l1, var(--dm-border-strong));
+}
+
+.resMiniBtn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.resStatusOk {
+  font-size: 11.5px;
+  color: #10b981;
+  margin: 0;
+}
+
+.resStatusErr {
+  font-size: 11.5px;
+  color: #f87171;
+  margin: 0;
+}
+
+.resFormBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border));
+  background: var(--dsw-alias-bg-module-platform, var(--dm-surface-subtle));
+}
+
+.resGrid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.resGrid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.schemeToolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.schemeMetaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.schemeComposer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.schemeCol {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border));
+  background: var(--dsw-alias-bg-module-platform, var(--dm-surface-subtle));
+  overflow: hidden;
+  min-height: 196px;
+  max-height: 280px;
+}
+
+.schemeColHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
+  border-bottom: 1px solid var(--dsw-alias-border-l2, var(--dm-divider));
+}
+
+.schemeColCount {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base, var(--dm-surface));
+}
+
+.schemeList {
+  flex: 1 1 0%;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.schemeItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border));
+  background: var(--dsw-alias-bg-base, var(--dm-panel-bg-opaque));
+  cursor: grab;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.schemeItem:active {
+  cursor: grabbing;
+}
+
+.schemeItemDisabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.schemeItemDropTarget {
+  border-color: var(--dsw-alias-brand-primary, var(--dm-accent));
+  box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary, var(--dm-accent));
+}
+
+.schemeGrip {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary, var(--dm-grip));
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.schemeItemMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.schemeItemName {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, var(--dm-text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schemeItemTags {
+  font-size: 10.5px;
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+}
+
+.schemeDefaultPill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(10, 132, 255, 0.14);
+  color: #0a84ff;
+  flex-shrink: 0;
+}
+
+.schemeEmptyDrop {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 18px 10px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary, var(--dm-text-muted));
+  border: 1px dashed var(--dsw-alias-border-l2, var(--dm-border));
+  border-radius: 8px;
+}
+
+.iframeEmptyState {
+  flex: 1 1 0%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 18px;
+  text-align: center;
+  border-radius: 10px;
+  border: 1px dashed var(--dm-border-strong);
+  background: var(--dm-surface-subtle);
+}
+
+.iframeEmptyTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--dm-text-strong);
+}
+
+.iframeEmptyDesc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dm-text-secondary);
+  max-width: 280px;
+}
+
+.iframeEmptyBtn {
+  margin-top: 4px;
+  appearance: none;
+  border: 1px solid var(--dm-btn-border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: var(--dm-btn-bg);
+  color: var(--dm-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.iframeEmptyBtn:hover {
+  background: var(--dm-btn-hover);
+  border-color: var(--dm-border-strong);
+}
+
+.iframeMediaStage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 16, 24, 0.92);
+  overflow: auto;
+}
+
+.iframeMediaImg {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.iframeMediaVideo {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: #000;
+}
+
+.addDbFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+/* ============ V-0.3.1: 图层右键菜单重构、分组文件夹、单图层导出与属性弹窗 / V-0.3.1: refactored layer context menu, group folders, single-layer export and properties popup ============ */
+
+.layerGroupBlock {
+  display: flex;
+  flex-direction: column;
+}
+
+.layerGroupRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  background: var(--dm-surface-subtle);
+  border: 1px solid transparent;
+  user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.layerGroupRow:hover {
+  background: var(--dm-surface-hover);
+}
+
+.layerGroupChevron {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.layerGroupFolder {
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.layerGroupName {
+  flex: 1 1 0%;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dm-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layerGroupCount {
+  margin-left: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dm-text-muted);
+}
+
+.layerRowIndented {
+  margin-left: 16px;
+}
+
+.layerMenuItem:disabled {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+
+.layerMenuItemSplit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.layerMenuSubWrap {
+  position: relative;
+}
+
+.layerSubmenu {
+  position: absolute;
+  top: -4px;
+  left: calc(100% + 4px);
+  min-width: 160px;
+  max-width: 220px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--dm-popup-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  z-index: 60;
+}
+
+/* 不可见透明命中桥接层：消除右键菜单项与右侧子菜单之间 4px 悬空缝隙，避免鼠标经过空隙时瞬间关闭子菜单 */
+.layerSubmenu::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: -6px;
+  width: 6px;
+  background: transparent;
+}
+
+/* 图层右键菜单「显示标注」的设置子菜单：比普通子菜单宽，放得下字段下拉和大小切换 / Layer context menu "Show labels" settings submenu: wider than a normal submenu to fit the field dropdown and size toggle */
+.layerSubmenuLabels {
+  width: 252px;
+  min-width: 0;
+  max-width: none;
+  padding: 8px 9px;
+}
+
+.layerSubmenuLabels .styleRow + .styleRow,
+.layerSubmenuLabels .styleHint + .styleRow {
+  margin-top: 8px;
+}
+
+.layerExportCheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--dm-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.layerPropsModal {
+  width: 460px;
+  max-width: calc(100vw - 32px);
+  max-height: 86vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 常规页里的子卡片（显示 / 数据 / 字段）：嵌在常规卡片内部 / Sub-cards on the General page (Display / Data / Fields): nested inside the General card */
+.layerPropsSubCard {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--dm-surface-2);
+  border: 1px solid var(--dm-border-subtle);
+}
+
+.layerPropsSubTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dm-text-secondary);
+}
+
+/* 「不透明度：数值」与调节条同一行：名称定宽不换行，调节条占满剩余宽度 / "Opacity: value" shares a row with the slider: the label has a fixed non-wrapping width and the slider fills the remaining space */
+.layerPropsSliderRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.layerPropsSliderLabel {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+}
+
+.layerPropsSliderRow input[type='range'] {
+  flex: 1 1 0%;
+  min-width: 0;
+  margin: 0;
+}
+
+/* 两个输入框同一行、等宽 / Two inputs on the same row with equal width */
+.layerPropsPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+
+.layerPropsPair .saveNameField {
+  margin-bottom: 0;
+}
+
+.layerPropsGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dm-surface-subtle);
+  border: 1px solid var(--dm-border-subtle);
+}
+
+.layerPropsRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dm-text);
+}
+
+.layerPropsRow > span:first-child {
+  color: var(--dm-text-secondary);
+  flex-shrink: 0;
+}
+
+.layerPropsBreak {
+  word-break: break-all;
+  text-align: right;
+  font-size: 11px;
+  color: var(--dm-text-body);
+}
+
+.layerPropsTableWrap {
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 9px;
+  border: 1px solid var(--dm-border-subtle);
+  background: var(--dm-surface-subtle);
+}
+
+.layerPropsTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.layerPropsTable th,
+.layerPropsTable td {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--dm-table-row-border);
+  color: var(--dm-text);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layerPropsTable th {
+  position: sticky;
+  top: 0;
+  background: var(--dm-table-head-bg);
+  color: var(--dm-text-secondary);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.addDbModal {
+  width: 470px;
+  max-width: calc(100vw - 32px);
+  max-height: 86vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+/* 「表」下拉：自定义菜单与输入框等宽，超长表名 / 几何类型以省略号收尾 / "Table" dropdown: the custom menu matches the input width; long table names / geometry types are truncated with an ellipsis */
+.addDbSelectWrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.addDbSelectBtn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.addDbSelectBtn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.addDbSelectName,
+.addDbSelectMeta,
+.addDbSelectOptionName,
+.addDbSelectOptionMeta {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.addDbSelectName {
+  flex: 1 1 auto;
+}
+
+.addDbSelectMeta {
+  flex: 0 1 auto;
+  max-width: 55%;
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+}
+
+.addDbSelectArrow {
+  flex: 0 0 auto;
+  color: var(--dm-text-secondary);
+}
+
+.addDbSelectMenu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  padding: 5px;
+  overflow-y: auto;
+  border-radius: 10px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  font-family: var(--dm-font);
+  color: var(--dm-text);
+  animation: dmPanelIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.addDbSelectMenuDown {
+  top: calc(100% + 4px);
+}
+
+.addDbSelectMenuUp {
+  bottom: calc(100% + 4px);
+}
+
+.addDbSelectOption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dm-text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.addDbSelectOption:hover:not(:disabled),
+.addDbSelectOptionActive {
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+}
+
+.addDbSelectOptionBody {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.addDbSelectOptionMeta {
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+}
+
+.addDbSelectOptionCheck {
+  flex: 0 0 auto;
+  color: var(--dm-accent);
+}
+
+.addDbSettingsBox {
+  border-radius: 10px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-surface-subtle);
+  overflow: visible;
+}
+
+.addDbSettingsToggle {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dm-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.addDbSettingsToggle:hover {
+  background: var(--dm-surface-hover);
+}
+
+.addDbSettingsToggleLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.addDbSettingsArrow {
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  width: 10px;
+  display: inline-block;
+}
+
+.addDbSettingsBadges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.addDbInfoBadge {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dm-surface);
+  color: var(--dm-text-secondary);
+  border: 1px solid var(--dm-border-subtle);
+}
+
+.addDbActiveBadge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+}
+
+.addDbWarnBadge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dm-amber-bg);
+  color: var(--dm-amber);
+}
+
+.addDbSettingsBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-top: 1px solid var(--dm-divider);
+}
+
+.addDbGeomReadonly {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-input-bg);
+}
+
+.addDbGeomColName {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dm-text-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.addDbWhereHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.addDbWhereActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.addDbWhereTextarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 58px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border-strong);
+  background: var(--dm-input-bg);
+  color: var(--dm-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.addDbWhereTextarea:focus {
+  border-color: var(--dm-accent);
+  box-shadow: 0 0 0 3px var(--dm-accent-ring);
+}
+
+.addDbChipRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.addDbChipPrefix {
+  font-size: 11.5px;
+  color: var(--dm-text-secondary);
+  margin-right: 2px;
+}
+
+.addDbChip {
+  appearance: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--dm-btn-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.addDbChip:hover {
+  background: var(--dm-btn-hover);
+  border-color: var(--dm-border-strong);
+}
+
+.addDbFnWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.addDbFnPopover {
+  position: absolute;
+  left: 0;
+  bottom: 28px;
+  z-index: 45;
+  min-width: 196px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--dm-popup-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.addDbFnItem {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dm-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.addDbFnItem:hover {
+  background: var(--dm-surface-hover);
+}
+
+.addDbFnDesc {
+  font-size: 10.5px;
+  color: var(--dm-text-muted);
+}
+
+/* ============ 多图层/瓦片子层选择弹框 / Multi-layer & vector-tile sublayer selection dialog ============ */
+.multiLayerCard {
+  width: min(94%, 680px);
+  max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.multiLayerHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.multiLayerHead .projectModalTitle {
+  margin-bottom: 0;
+  word-break: break-all;
+}
+.multiLayerClose {
+  border: none;
+  background: transparent;
+  color: var(--dm-text-secondary);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.multiLayerClose:hover {
+  background: var(--dm-surface-subtle-hover);
+  color: var(--dm-text);
+}
+.multiLayerToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.multiLayerSearch {
+  flex: 1 1 200px;
+  min-width: 140px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-input-bg, var(--dm-panel-bg));
+  color: var(--dm-text);
+  font-size: 12.5px;
+  outline: none;
+}
+.multiLayerSearch:focus {
+  border-color: var(--dm-accent-bg);
+}
+.multiLayerToolbarBtns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.multiLayerDefaultNote {
+  font-size: 12px;
+  color: var(--dm-accent-text, var(--dm-text-secondary));
+}
+.multiLayerList {
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--dm-border);
+  border-radius: 10px;
+  background: var(--dm-surface-subtle, var(--dm-panel-bg));
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.multiLayerEmpty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--dm-text-secondary);
+}
+.multiLayerRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--dm-text);
+  cursor: pointer;
+  user-select: none;
+}
+.multiLayerRow:hover {
+  background: var(--dm-surface-subtle-hover);
+}
+.multiLayerRowChecked {
+  background: var(--dm-surface-subtle-hover);
+}
+.multiLayerRowDisabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.multiLayerCheck {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--dm-accent-bg);
+}
+.multiLayerName {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.multiLayerNameText {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.multiLayerSubtitle {
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.multiLayerBadge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--dm-border);
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+}
+.multiLayerBadgeMuted {
+  color: #b45309;
+  border-color: rgba(180, 83, 9, 0.4);
+}
+.multiLayerMeta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--dm-text-secondary);
+  white-space: nowrap;
+}
+.multiLayerWarn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.08);
+}
+.multiLayerWarnText {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dm-text);
+}
+.multiLayerWarnActions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.multiLayerError {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #dc2626;
+  word-break: break-word;
+}
+.multiLayerCard .projectModalActions {
+  margin-top: 4px;
+}
+.projectModalBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* ============ 从本地路径加载弹窗 / Load-from-local-path dialog ============ */
+.localPathModal {
+  width: min(92%, 520px);
+}
+.localPathInput {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-input-bg, var(--dm-panel-bg));
+  color: var(--dm-text);
+  font-size: 12.5px;
+  outline: none;
+}
+.localPathInput:focus {
+  border-color: var(--dm-accent-bg);
+}
+
+/* ============ 图层属性：瓦片子层编辑 / Layer properties: vector-tile sublayers ============ */
+.tileSublayerList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.tileSublayerRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-surface-subtle, transparent);
+  font-size: 12px;
+}
+.tileSublayerVisible {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.tileSublayerName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dm-text);
+}
+.tileSublayerColor {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+.tileSublayerColor input[type='color'] {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--dm-border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.tileSublayerOpacity {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dm-text-secondary);
+}
+.tileSublayerOpacity input[type='range'] {
+  width: 64px;
+}
+/* ============ 图层卷帘对比（CompareView / CompareLayersModal） / Layer swipe compare ============ */
+.mapViewCanvasHidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.compareRoot {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: hidden;
+  background: var(--dm-panel-bg-strong);
+}
+
+/* 用更高优先级压住 maplibre-gl.css 的 .maplibregl-map { position: relative }（异步 CSS 可能晚于本文件加载）。 / Outrank .maplibregl-map's relative positioning regardless of async CSS order. */
+.compareRoot > .compareMapLeft,
+.compareRoot > .compareMapRight {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100%;
+  height: 100%;
+}
+
+.compareMapLeft {
+  z-index: 1;
+}
+
+.compareMapRight {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.compareRoot .maplibregl-canvas {
+  outline: none;
+}
+
+.compareTopBar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.compareSideTag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 24vw;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow);
+  color: var(--dm-text);
+  font-size: 12px;
+  line-height: 1.3;
+  pointer-events: none;
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.compareSideTag b {
+  flex: none;
+  color: var(--dm-accent);
+  font-weight: 600;
+}
+
+.compareSideTag span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compareActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow);
+  color: var(--dm-text);
+  font-size: 12px;
+  backdrop-filter: var(--dm-vibrancy);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.compareBasemapToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.compareBasemapToggle input {
+  margin: 0;
+}
+
+.compareBarBtn {
+  border: 1px solid var(--dm-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-text);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.compareBarBtn:hover {
+  background: var(--dm-btn-hover-bg, rgba(255, 255, 255, 0.14));
+}
+
+.compareBarBtnPrimary {
+  background: var(--dm-accent-bg);
+  border-color: var(--dm-accent-bg);
+  color: #fff;
+}
+
+.compareBarBtnPrimary:hover {
+  background: var(--dm-accent-bg-hover);
+}
+
+.compareEmptyHint {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 8;
+  pointer-events: none;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  color: var(--dm-text-muted, var(--dm-text));
+  font-size: 12px;
+  box-shadow: var(--dm-shadow);
+}
+
+.compareEmptyLeft {
+  left: 25%;
+}
+
+.compareEmptyRight {
+  left: 75%;
+}
+
+.compareDivider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  margin-left: -12px;
+  z-index: 30;
+  cursor: ew-resize;
+  touch-action: none;
+  pointer-events: auto;
+  outline: none;
+}
+
+.compareDividerLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.35), 0 0 8px rgba(15, 23, 42, 0.35);
+}
+
+.compareHandle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 26px;
+  height: 44px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: var(--dm-panel-bg-strong);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow);
+  color: var(--dm-text);
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.compareHandle span {
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.65;
+}
+
+.compareDivider:focus-visible .compareHandle {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 2px;
+}
+
+.compareDragging {
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.comparePopup {
+  position: absolute;
+  z-index: 40;
+  transform: translate(-50%, calc(-100% - 14px));
+  min-width: 160px;
+  max-width: min(340px, 42vw);
+  max-height: 60%;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dm-popup-bg);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow-lg, var(--dm-shadow));
+  color: var(--dm-text);
+  pointer-events: auto;
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.comparePopupClose {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  border: none;
+  background: transparent;
+  color: var(--dm-text);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.comparePopupClose:hover {
+  opacity: 1;
+}
+
+.comparePopupBody {
+  min-width: 150px;
+}
+
+/* ---- 对比图层选择弹窗 / Compare layer selection modal ---- */
+.compareModalBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.compareModalCard {
+  width: min(700px, 96%);
+  max-height: 88%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--dm-panel-bg-opaque);
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular), var(--dm-shadow-lg, var(--dm-shadow));
+  color: var(--dm-text);
+  backdrop-filter: var(--dm-vibrancy);
+}
+
+.compareModalHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.compareModalTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.compareModalX {
+  border: none;
+  background: transparent;
+  color: var(--dm-text);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.compareModalX:hover {
+  opacity: 1;
+}
+
+.compareModalDesc {
+  font-size: 12px;
+  color: var(--dm-text-muted, var(--dm-text));
+  line-height: 1.5;
+}
+
+.compareModalEmpty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--dm-text-muted, var(--dm-text));
+}
+
+.compareModalColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.compareCol {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--dm-border);
+  border-radius: 10px;
+  background: var(--dm-input-bg-alt);
+  overflow: hidden;
+}
+
+.compareColTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--dm-border);
+  background: var(--dm-panel-bg);
+}
+
+.compareColCount {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--dm-accent-bg);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.compareList {
+  overflow: auto;
+  padding: 4px;
+  max-height: 320px;
+}
+
+.compareRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.compareRow:hover {
+  background: var(--dm-btn-bg);
+}
+
+.compareRowDisabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.compareRowDisabled:hover {
+  background: transparent;
+}
+
+.compareCheck {
+  margin: 0;
+  flex: none;
+}
+
+.compareSwatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.compareRowName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compareRowReason {
+  flex: none;
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.compareModalOptions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.compareBasemapCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.compareModalError {
+  color: #ef4444;
+  font-size: 12px;
+}
+
+.compareModalActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.compareBtn {
+  border: 1px solid var(--dm-border);
+  background: var(--dm-btn-bg);
+  color: var(--dm-text);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.compareBtn:hover:not(:disabled) {
+  background: var(--dm-btn-hover-bg, rgba(255, 255, 255, 0.14));
+}
+
+.compareBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.compareBtnPrimary {
+  background: var(--dm-accent-bg);
+  border-color: var(--dm-accent-bg);
+  color: #fff;
+}
+
+.compareBtnPrimary:hover:not(:disabled) {
+  background: var(--dm-accent-bg-hover);
+}
+
+@media (max-width: 640px) {
+  .compareSideTag {
+    display: none;
+  }
+  .compareModalColumns {
+    grid-template-columns: 1fr;
+  }
+  .compareList {
+    max-height: 180px;
+  }
+}

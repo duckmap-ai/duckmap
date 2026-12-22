@@ -1,0 +1,145 @@
+/**
+ * 会话消息轮询 Hook：抽屉打开时 1.2s 拉全量；关闭时 4s 拉摘要供地图按钮徽标展示。
+ * Polling hook: full view while the drawer is open (1.2s), summary while closed (4s) for the map badge.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  emptyMessageAnalysisCounts,
+  emptyMessageCounts,
+  type SessionMessageAnalysisCounts,
+  type SessionMessageCounts,
+  type SessionMessagesResponse,
+  type SessionMessagesSummary,
+} from '@duckmap/shared/messages'
+import {
+  clearSessionMessages,
+  fetchSessionMessages,
+  fetchSessionMessagesSummary,
+} from './messages-api.js'
+
+const FULL_POLL_MS = 1200
+const SUMMARY_POLL_MS = 4000
+
+export interface SessionMessagesState {
+  view: SessionMessagesResponse | null
+  summary: SessionMessagesSummary | null
+  counts: SessionMessageCounts
+  analysis: SessionMessageAnalysisCounts
+  total: number
+  cap: number
+  dropped: number
+  persisted: SessionMessagesSummary['persisted']
+  loading: boolean
+  error: string | null
+  refresh: () => void
+  clear: () => Promise<boolean>
+}
+
+function summaryOfView(view: SessionMessagesResponse): SessionMessagesSummary {
+  return {
+    rev: view.rev,
+    total: view.total,
+    cap: view.cap,
+    dropped: view.dropped,
+    counts: view.counts,
+    analysis: view.analysis ?? emptyMessageAnalysisCounts(),
+    persisted: view.persisted ?? null,
+  }
+}
+
+export function useSessionMessages(sessionId: string | undefined, open: boolean): SessionMessagesState {
+  const [view, setView] = useState<SessionMessagesResponse | null>(null)
+  const [summary, setSummary] = useState<SessionMessagesSummary | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const openRef = useRef(open)
+  openRef.current = open
+  const sidRef = useRef(sessionId)
+  sidRef.current = sessionId
+  const hasViewRef = useRef(false)
+  hasViewRef.current = view !== null
+
+  // 切换会话时清空旧会话数据，避免短暂串会话
+  useEffect(() => {
+    setView(null)
+    setSummary(null)
+    setError(null)
+    setLoading(false)
+  }, [sessionId])
+
+  const refreshNow = useCallback(async (signal?: AbortSignal, showLoading = false): Promise<void> => {
+    const sid = sessionId
+    if (showLoading && !hasViewRef.current) setLoading(true)
+    if (openRef.current) {
+      const next = await fetchSessionMessages(sid, signal)
+      if (signal?.aborted || sidRef.current !== sid) return
+      if (next) {
+        setView(next)
+        setSummary(summaryOfView(next))
+        setError(null)
+      } else if (sidRef.current === sid) {
+        setError('fetch_failed')
+      }
+    } else {
+      const next = await fetchSessionMessagesSummary(sid, signal)
+      if (signal?.aborted || sidRef.current !== sid) return
+      if (next) {
+        setSummary(next)
+        setError(null)
+      } else if (sidRef.current === sid) {
+        setError('fetch_failed')
+      }
+    }
+    if (sidRef.current === sid) setLoading(false)
+  }, [sessionId])
+
+  // 打开/关闭与切换会话时立即刷新，并启动对应频率的轮询
+  useEffect(() => {
+    const controller = new AbortController()
+    void refreshNow(controller.signal, open)
+    const timer = window.setInterval(() => {
+      void refreshNow(controller.signal, false)
+    }, open ? FULL_POLL_MS : SUMMARY_POLL_MS)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [sessionId, open, refreshNow])
+
+  const refresh = useCallback((): void => {
+    void refreshNow(undefined, false)
+  }, [refreshNow])
+
+  const clear = useCallback(async (): Promise<boolean> => {
+    const ok = await clearSessionMessages(sessionId)
+    if (ok) {
+      setView((prev) => (prev ? { ...prev, entries: [], total: 0, counts: emptyMessageCounts(), analysis: emptyMessageAnalysisCounts(), dropped: 0, rev: prev.rev + 1 } : prev))
+      setSummary((prev) => (prev ? { ...prev, total: 0, counts: emptyMessageCounts(), analysis: emptyMessageAnalysisCounts(), dropped: 0, rev: prev.rev + 1 } : prev))
+      await refreshNow(undefined, false)
+    }
+    return ok
+  }, [sessionId, refreshNow])
+
+  const effectiveSummary = summary ?? (view ? summaryOfView(view) : null)
+  const counts = view?.counts ?? effectiveSummary?.counts ?? emptyMessageCounts()
+  const analysis = view?.analysis ?? effectiveSummary?.analysis ?? emptyMessageAnalysisCounts()
+  const total = view?.total ?? effectiveSummary?.total ?? 0
+  const cap = view?.cap ?? effectiveSummary?.cap ?? 0
+  const dropped = view?.dropped ?? effectiveSummary?.dropped ?? 0
+  const persisted = view?.persisted ?? effectiveSummary?.persisted ?? null
+
+  return {
+    view,
+    summary: effectiveSummary,
+    counts,
+    analysis,
+    total,
+    cap,
+    dropped,
+    persisted,
+    loading,
+    error,
+    refresh,
+    clear,
+  }
+}

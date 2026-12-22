@@ -1,0 +1,1720 @@
+/**
+ * @duckmap/core 统一应用装配器（createDuckMapApp）。
+ * 替代原 1,215 行耦合 DSH 的 src/index.ts，将状态存储、DuckDB、SQL Console、多数据源、
+ * 60+ HTTP 路由（含回环/同源信任围栏）与 50+ 跨宿主 Agent 工具收敛为单一宿主无关入口：
+ * - `adapter-dsh`：注入 `DshHostRuntime`，把 `app.handleHttpRequest` 挂到 `ctx.webServer`，把 `app.tools` 桥接到 `ctx.tools`；
+ * - `adapter-mcp`：注入 `LocalHostRuntime`，把 `app.tools` 注册到 MCP Server，把 `app.handleHttpRequest` 挂到本地浏览器工作台；
+ * - `apps/studio`：Electron 主进程直接托管 `createDuckMapApp` + `@duckmap/web-ui/dist-spa`。
+ */
+import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import {
+  AMAP_VEC_TILES,
+  emptyBasemapSchemesState,
+  type BasemapSchemesState,
+  type CustomMapService,
+} from '@duckmap/shared'
+import type { AmapConfig } from './amap-config.js'
+import { arrowCacheClearSession } from './arrow-cache.js'
+import { applyDmapProjectToState, isDmapFileName, parseDmapProjectFromPath } from './dmap-project.js'
+import { createDataSourcesManager } from './datasources-manager.js'
+import { createDbManager } from './db-manager.js'
+import { registerDbTools } from './db-tools.js'
+import { getDuckDb } from './duckdb.js'
+import { createFullTableAttrFilter } from './duckdb/attr-filter.js'
+import { summarizeFullField } from './duckdb/field-summary.js'
+import { ingestBigGeojson } from './duckdb/ingestion.js'
+import { filterFullLocation } from './duckdb/location-filter.js'
+import { registerDuckDbTools } from './duckdb-tools.js'
+import { isWebgisRouteBlocked, loadPluginEnabled } from './enabled.js'
+import { disposeAllPlans, disposePlansForSession } from './formats/plan-store.js'
+import { sweepDeadProcTempDirs } from './fs-atomic.js'
+import { GeoJobRunner } from './geo-jobs.js'
+import { registerGeoTools } from './geo-tools.js'
+import { registerGisAssistantSkill, registerGisAssistantTools } from './gis-assistant-skill.js'
+import { resolveSessionWorkDirDetailed } from './host-workdir.js'
+import {
+  handleHtmlPaneAsset,
+  handleHtmlPaneClose,
+  handleHtmlPaneOpen,
+  registerHtmlPaneTools,
+  revokeHtmlPaneTokensForSession,
+} from './html-panes.js'
+import { headerString, isLoopbackHost, isTrustedLocalRequest, json, jsonError, notFound, readBody } from './http-utils.js'
+import { dropLayerResources } from './layer-resources.js'
+import { registerLocatorTool } from './locator-tools.js'
+import {
+  SessionMessageStore,
+  classifyHttpFailure,
+  AnalysisActionRecorder,
+  classifyToolOutcome,
+  handleMessagesClear,
+  handleMessagesClient,
+  handleMessagesGet,
+  buildMessagesSidecarText,
+  isResponseLogged,
+  restoreMessagesFromSidecar,
+  restoreMessagesFromText,
+  saveMessagesSidecar,
+  shouldObserveRoute,
+} from './messages/index.js'
+import { registerPixelTools } from './pixel-tools.js'
+import type { PostgisConfig } from './postgis.js'
+import { registerRgisProjectTools } from './rgis-tools.js'
+import { route, type DuckMapConfig, type RouteApi, type RouteDef } from './route-shared.js'
+import { handleBasemapExtract } from './routes-basemap.js'
+import {
+  handleAmapConfigGet,
+  handleAmapConfigPost,
+  handlePostgisAction,
+  handlePostgisConfigGet,
+  handlePostgisConfigPost,
+  handleRenderConfigGet,
+  handleRenderConfigPost,
+  handleTiandituConfigGet,
+  handleTiandituConfigPost,
+  handleTile3DConfigGet,
+  handleTile3DConfigPost,
+  handleVisionConfigGet,
+  handleVisionConfigPost,
+} from './routes-config.js'
+import { loadRenderConfig } from './render-config.js'
+import {
+  handleDataSourcesAddTable,
+  handleDataSourcesDefault,
+  handleDataSourcesGet,
+  handleDataSourcesPost,
+  handleDataSourcesRemove,
+  handleDataSourcesTables,
+  handleDataSourcesTest,
+} from './routes-datasources.js'
+import { handleAttachment, handleExportImage } from './routes-export.js'
+import {
+  handleExport,
+  handleExportLayer,
+  handleImport,
+  handleInspectFile,
+  handleLayerAction,
+  handleLayerMeta,
+  handleLoadLocal,
+  handleLoadMapLocal,
+  handleProjectExport,
+  handleProjectExportOptions,
+  handleProjectSave,
+  handleProjectSidecar,
+} from './routes-layers.js'
+import {
+  handleBasemapSchemesActivate,
+  handleBasemapSchemesGet,
+  handleBasemapSchemesPost,
+  handleBasemapSchemesRemove,
+  handleMapServicesCustomPost,
+  handleMapServicesCustomRemove,
+  handleMapServicesGet,
+  handleMapServicesTest,
+} from './routes-map-resources.js'
+import {
+  handleEvents,
+  handleServicesGet,
+  handleServicesPost,
+  handleServicesRemove,
+  handleServicesVisibility,
+  handleStaticAsset,
+} from './routes-misc.js'
+import { handleOnlineAdd } from './routes-online.js'
+import { handlePick } from './routes-pick.js'
+import {
+  handleBasemapSync,
+  handleExportSelectedFeatures,
+  handleLayerFields,
+  handleSelectAttr,
+  handleSelectClear,
+  handleSelectSpatial,
+} from './routes-selection.js'
+import { sqlStudioRouteDefs } from './routes-sqlstudio.js'
+import {
+  handleArrow,
+  handleArrowAttr,
+  handleArrowRid,
+  handleDataset,
+  handleGisResult,
+  handleLayerAttrs,
+  handleLayerRender,
+  handleLayerRow,
+  handlePluginConfig,
+  handleState,
+  handleStatus,
+  handleViewportSync,
+} from './routes-state.js'
+import { handleTileAsset, isTileTokenStaticRead } from './routes-tiles.js'
+import {
+  InMemoryCoreToolRegistrar,
+  type CoreToolHost,
+  type CoreToolRegistrar,
+  type CoreToolSpec,
+} from './runtime/core-tool.js'
+import { ExtensionRegistry, type DuckMapCoreInitContext, type DuckMapExtension } from './runtime/extension.js'
+import { createStandaloneRuntime, type HostRuntime } from './runtime/host-runtime.js'
+import { createInitialSeqs, type CoreRouteApi } from './runtime/route-types.js'
+import { SessionCommitQueue } from './session-commit.js'
+import { SessionRegistry, SessionRegistryError, type ManagedSessionRecord, type ManagedSessionRole } from './session-registry.js'
+import {
+  DEFAULT_SNAPSHOT_MAX_AGE_MS,
+  DEFAULT_SNAPSHOT_MAX_BYTES,
+  DEFAULT_SNAPSHOT_MAX_COUNT,
+  listSessionSnapshots,
+  loadSessionSnapshot,
+  saveSessionSnapshot,
+  type SaveSessionSnapshotResult,
+  type SessionSnapshotMeta,
+} from './session-snapshots.js'
+import { SessionStateStore, type WebgisState } from './session-state.js'
+import {
+  autoSaveWorkspaceMap,
+  hasAutoSaveableContent,
+  isInsideWorkspaceMaps,
+  isWorkspaceAutoSaveDisabled,
+  listWorkspaceMaps,
+  renameWorkspaceMap,
+  resolveWorkspaceMapsDir,
+  workspaceRelativePath,
+  type AutoSaveWorkspaceMapResult,
+  type BindProjectToWorkspaceResult,
+} from './workspace-autosave.js'
+import { isRealPathInsideWorkspace } from './local-path.js'
+import { readSessionTitleSafe } from './host-workdir.js'
+import { createSqlStudioManager } from './sql-studio/manager.js'
+import { TelemetryEngine, type TelemetryContextResolverLike } from './telemetry/engine.js'
+import { createTelemetryRouteHandlers } from './telemetry/routes-telemetry.js'
+import type { TiandituConfig } from './tianditu-config.js'
+import {
+  handleTile3DAdd,
+  handleTile3DAsset,
+  registerTile3DTools,
+  revokeTile3dTokensForSession,
+} from './tile3d.js'
+import type { Tile3DConfig } from './tile3d-config.js'
+import type { VisionConfig } from './vision-chain.js'
+import { awaitBasemapExtraction } from './wait-utils.js'
+
+const STATIC_ASSET_PATHS = new Set([
+  '/webgis/maplibre-gl.css',
+  '/webgis/maplibre-gl-csp-worker.js',
+  '/webgis/earcut-worker.js',
+  '/webgis/gis.js',
+  '/webgis/deck.js',
+  '/webgis/tile3d.js',
+  '/webgis/draw.js',
+  '/webgis/export.js',
+  '/webgis/draco_decoder.wasm',
+  '/webgis/draco_wasm_wrapper.js',
+  '/webgis/sqlstudio.js',
+  '/webgis/dash.js',
+])
+
+export interface CreateDuckMapAppOptions {
+  runtime?: HostRuntime
+  config?: Partial<DuckMapConfig>
+  extensions?: readonly DuckMapExtension[]
+  telemetryContextResolver?: TelemetryContextResolverLike
+  /** 受控会话白名单模式的主会话 ID（兼容原单会话严格模式；启用后拒绝未知 sessionId 懒建桶）。 */
+  strictSessionId?: string
+  /** 单进程最多允许并存的受控会话数（默认 8）。 */
+  maxSessions?: number
+  /** 非活跃对照/闲置会话自动脱水休眠超时（毫秒；默认 30 分钟，传 0 关闭后台定时脱水）。 */
+  sessionDehydrateMs?: number
+  /** 单会话 `.dmap` 自动快照体积上限（字节；默认 5MB）。 */
+  snapshotMaxBytes?: number
+  /** 历史快照最大保留时长（毫秒；默认 7 天）。 */
+  snapshotMaxAgeMs?: number
+  /** 历史快照最多保留份数（默认 30 份）。 */
+  snapshotMaxCount?: number
+  /** 可选合规检测回调：返回 true（Air-Gapped 模式）时禁止自动落盘快照。 */
+  isAirGapped?: () => boolean
+  /** 工作空间自动保存防抖时长（毫秒；默认 1200ms；传 0 禁用后台定时防抖但仍支持显式 flush）。 */
+  autoSaveDebounceMs?: number
+}
+
+export interface DuckMapHealthSnapshot {
+  ok: true
+  pid: number
+  instanceId: string
+  sessionId: string | null
+  uptimeMs: number
+  duckdbRunning: boolean
+  duckdbTables: number
+  activeSessions: number
+  registeredSessions: number
+  dehydratedSessions: number
+  layerCount: number
+  layersRev: number
+  sseClients: number
+  memoryRssMb: number
+  activeGeoJobs: number
+  queuedGeoJobs: number
+}
+
+export interface SessionResumeResult {
+  ok: boolean
+  sessionId: string
+  restored: boolean
+  layerCount: number
+  snapshotPath?: string
+  error?: string
+}
+
+export interface DuckMapApp {
+  readonly instanceId: string
+  readonly procTempRoot: string
+  readonly strictSessionId?: string
+  readonly sessionRegistry: SessionRegistry
+  readonly runtime: HostRuntime
+  readonly config: DuckMapConfig
+  readonly routeApi: RouteApi
+  readonly commitQueue: SessionCommitQueue
+  readonly tools: CoreToolRegistrar
+  readonly systemPrompts: ReadonlyMap<string, string>
+  readonly extensions: ExtensionRegistry
+  readonly telemetry: TelemetryEngine
+  /** 只读进程与会话健康快照（供 `/webgis/health` 与运维看门狗使用，不触发懒建桶）。 */
+  getHealth(): DuckMapHealthSnapshot
+  /** 标准 node:http 请求入口（挂载 `/webgis/*` 信任围栏、启停护栏与 60+ 业务路由）。 */
+  handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void>
+  /** 将指定会话脱水休眠：保存轻量 `.dmap` 快照并释放内存/DuckDB 资源，保留白名单注册以便懒唤醒。 */
+  dehydrateSession(sessionId: string): Promise<SaveSessionSnapshotResult>
+  /** 从磁盘快照懒唤醒指定会话（并发请求自动串行防重复加载）。 */
+  rehydrateSession(sessionId: string): Promise<SessionResumeResult>
+  /** 注册并从 `~/.duckmap/sessions/<id>.dmap` 恢复指定历史会话。 */
+  resumeSession(sessionId: string, opts?: { activate?: boolean; label?: string }): Promise<SessionResumeResult>
+  /** 列出本地可恢复的历史会话快照。 */
+  listSnapshots(): Promise<SessionSnapshotMeta[]>
+  /** 立即冲刷指定会话的工作空间自动保存（`<workdir>/maps/<name>.dmap`）。 */
+  flushWorkspaceAutoSave(sessionId?: string, clientCwd?: string): Promise<AutoSaveWorkspaceMapResult>
+  /** 清理指定会话的内存、Arrow 缓存、DuckDB 临时表、解压目录与本地文件令牌。 */
+  disposeSession(sessionId: string): void
+  /** 按会话隔离的消息与诊断日志存储。 */
+  readonly messages: SessionMessageStore
+  /** 分析动作生命周期记录器（SQL Console / 空间大数据 → 消息中心）。 */
+  readonly analysisActions: AnalysisActionRecorder
+  /** 关闭所有资源（先自动快照，再回收 Sessions / PlanStore / DuckDB / PostGIS / GeoJobRunner / Telemetry / Extensions / TempDir）。 */
+  dispose(): Promise<void>
+}
+
+export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp {
+  const startedAt = Date.now()
+  const instanceId = `proc-${process.pid}-${randomBytes(4).toString('hex')}`
+  const strictSessionId = opts.strictSessionId?.trim() || undefined
+  const sessionRegistry = new SessionRegistry({
+    ...(strictSessionId ? { primarySessionId: strictSessionId } : {}),
+    maxSessions: opts.maxSessions ?? 8,
+  })
+  const sessionDehydrateMs = opts.sessionDehydrateMs ?? 30 * 60_000
+  const autoSaveDebounceMs = opts.autoSaveDebounceMs ?? 1200
+  const snapshotMaxBytes = opts.snapshotMaxBytes ?? DEFAULT_SNAPSHOT_MAX_BYTES
+  const snapshotMaxAgeMs = opts.snapshotMaxAgeMs ?? DEFAULT_SNAPSHOT_MAX_AGE_MS
+  const snapshotMaxCount = opts.snapshotMaxCount ?? DEFAULT_SNAPSHOT_MAX_COUNT
+  const rehydrateInFlight = new Map<string, Promise<SessionResumeResult>>()
+  const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const autoSaveInFlight = new Map<string, Promise<AutoSaveWorkspaceMapResult>>()
+  const autoSavePendingCwd = new Map<string, string>()
+  const duckTmpBase = join(tmpdir(), 'dsh-duckmap-duckdb')
+  const procTempRoot = join(duckTmpBase, instanceId)
+  const runtime = opts.runtime ?? createStandaloneRuntime()
+  const duckdbConfig = {
+    ...(opts.config?.duckdb ?? {}),
+    tempDirectory: opts.config?.duckdb?.tempDirectory ?? join(procTempRoot, 'spill'),
+  }
+  const config: DuckMapConfig = {
+    baseTileUrl: opts.config?.baseTileUrl ?? AMAP_VEC_TILES,
+    ...opts.config,
+    duckdb: duckdbConfig,
+  }
+  // 异步清理已退出 PID 的孤儿临时目录（绝不误删运行中其他进程的目录）
+  void sweepDeadProcTempDirs(duckTmpBase, { skipName: instanceId }).catch(() => {})
+
+  const dataDir = runtime.dataDir
+  const visionFile = join(dataDir, 'webgis-vision.json')
+  const postgisFile = join(dataDir, 'webgis-postgis.json')
+  const dbSchemaFile = join(dataDir, 'webgis-dbschema.json')
+  const amapFile = join(dataDir, 'webgis-amap.json')
+  const tiandituFile = join(dataDir, 'webgis-tianditu.json')
+  const tile3dFile = join(dataDir, 'webgis-tile3d.json')
+  const servicesFile = join(dataDir, 'webgis-services.json')
+  const mapServicesFile = join(dataDir, 'webgis-map-services.json')
+  const basemapSchemesFile = join(dataDir, 'webgis-basemap-schemes.json')
+  const datasourcesFile = join(dataDir, 'webgis-datasources.json')
+  const enabledFile = join(dataDir, 'webgis-enabled.json')
+  const renderFile = join(dataDir, 'webgis-render.json')
+  const postgisPasswordRef = 'WEBGIS_POSTGIS_PASSWORD'
+
+  let visionVal: VisionConfig | null = null
+  let postgisVal: PostgisConfig | null = null
+  let amapVal: AmapConfig | null = null
+  let tiandituVal: TiandituConfig | null = null
+  let tile3dVal: Tile3DConfig | null = null
+  let customServicesVal: CustomMapService[] = []
+  let basemapSchemesVal: BasemapSchemesState = emptyBasemapSchemesState()
+
+  const sseClients = new Map<string, Set<ServerResponse>>()
+  const sseStateHash = new Map<string, string>()
+  const activateGisSessions = new Map<string, number>()
+  let activateSeq = 0
+
+  const stateFingerprint = (st: WebgisState): string =>
+    JSON.stringify({
+      l: st.layers.map((x) => [x.id, x.rev, x.visible, x.featureCount, x.color, x.mode, x.name, x.groupId ?? '']),
+      g: st.layerGroups.map((g) => [g.id, g.name, g.collapsed]),
+      nav: st.navigate?.id ?? 0,
+      exp: st.exportRequest?.seq ?? 0,
+      cap: st.capture?.seq ?? 0,
+      bm: st.basemap?.id ?? '',
+      hp: st.htmlPanes.map((p) => p.id),
+    })
+
+  async function flushWorkspaceAutoSave(
+    sessionId?: string,
+    clientCwd?: string,
+  ): Promise<AutoSaveWorkspaceMapResult> {
+    const key = sessionId?.trim() || 'anon'
+    const existingTimer = autoSaveTimers.get(key)
+    if (existingTimer) {
+      clearTimeout(existingTimer)
+      autoSaveTimers.delete(key)
+    }
+    if (!store.has(key)) return { saved: false, reason: 'no-layers' }
+    const st = store.get(key)
+    if (!hasAutoSaveableContent(st)) return { saved: false, reason: 'no-layers' }
+
+    const prev = autoSaveInFlight.get(key)
+    const run = (async (): Promise<AutoSaveWorkspaceMapResult> => {
+      if (prev) await prev.catch(() => {})
+      if (!store.has(key)) return { saved: false, reason: 'no-layers' }
+      const latestState = store.get(key)
+      if (!hasAutoSaveableContent(latestState)) return { saved: false, reason: 'no-layers' }
+      const cwdHint = clientCwd?.trim() || autoSavePendingCwd.get(key)
+      const workDir = await runtime.workspace.resolveWorkdir(sessionId, cwdHint)
+      if (!workDir) {
+        // 工作区不可用：地图仅存在于内存，不能保留“已保存工作区地图”的假象
+        const externalPath = latestState.autoSave?.externalPath
+          ?? (latestState.projectPath && isDmapFileName(latestState.projectPath)
+            ? resolve(latestState.projectPath)
+            : undefined)
+        const hadProject = Boolean(latestState.projectPath || latestState.autoSave)
+        latestState.projectPath = null
+        latestState.projectFormat = null
+        latestState.autoSave = {
+          status: 'no-workspace',
+          ...(externalPath ? { externalPath } : {}),
+        }
+        if (hadProject) notifyStateChanged(sessionId)
+        return {
+          saved: false,
+          reason: 'no-workspace',
+          workDir: null,
+          ...(externalPath ? { externalPath } : {}),
+        }
+      }
+      const sessionTitle = await readSessionTitleSafe(runtime, sessionId).catch(() => undefined)
+      const result = await autoSaveWorkspaceMap(latestState, {
+        workDir,
+        sessionId: key === 'anon' ? undefined : key,
+        sessionTitle,
+        messages,
+        baseTileUrl: config.baseTileUrl,
+      })
+      if (!result.saved && result.reason === 'disabled') {
+        const externalPath = latestState.autoSave?.externalPath
+          ?? (latestState.projectPath && isDmapFileName(latestState.projectPath) && !isInsideWorkspaceMaps(workDir, latestState.projectPath)
+            ? resolve(latestState.projectPath)
+            : undefined)
+        if (latestState.projectPath && isDmapFileName(latestState.projectPath) && !isInsideWorkspaceMaps(workDir, latestState.projectPath)) {
+          latestState.projectPath = null
+          latestState.projectFormat = null
+        }
+        latestState.autoSave = hasAutoSaveableContent(latestState)
+          ? {
+              status: externalPath ? 'external' : 'unsaved',
+              ...(externalPath ? { externalPath } : {}),
+            }
+          : null
+        return {
+          ...result,
+          workDir,
+          ...(externalPath ? { externalPath } : {}),
+        }
+      }
+      return { ...result, workDir: result.workDir ?? workDir }
+    })()
+
+    autoSaveInFlight.set(key, run)
+    try {
+      return await run
+    } finally {
+      if (autoSaveInFlight.get(key) === run) {
+        autoSaveInFlight.delete(key)
+      }
+    }
+  }
+
+  function scheduleWorkspaceAutoSave(sessionId?: string, clientCwd?: string): void {
+    const key = sessionId?.trim() || 'anon'
+    if (clientCwd?.trim()) autoSavePendingCwd.set(key, clientCwd.trim())
+    if (autoSaveDebounceMs <= 0) return
+    if (!store.has(key)) return
+    const st = store.get(key)
+    // 严格懒创建：空白画布（含仅切非默认底图）不触发自动保存
+    if (!hasAutoSaveableContent(st)) return
+    const prev = autoSaveTimers.get(key)
+    if (prev) clearTimeout(prev)
+    const timer = setTimeout(() => {
+      autoSaveTimers.delete(key)
+      void flushWorkspaceAutoSave(sessionId, autoSavePendingCwd.get(key)).catch(() => {})
+    }, autoSaveDebounceMs)
+    timer.unref?.()
+    autoSaveTimers.set(key, timer)
+  }
+
+  /**
+   * 将刚打开/导入的地图工程绑定到当前会话工作区。
+   * - 外部 `.dmap` / `.dmapkg` / `.rgispkg`：复制到 `<workdir>/maps/<name>.dmap`，原文件永不改写；
+   * - 已在当前工作区 maps/ 内：直接确认真实 saved；
+   * - 无工作区：清除外部绑定并标记 `no-workspace`（绝不显示“已保存”或伪造 HTTP 400）。
+   */
+  async function bindProjectToWorkspace(
+    sessionId: string | undefined,
+    bindOpts: { clientCwd?: string; sourcePath?: string } = {},
+  ): Promise<BindProjectToWorkspaceResult> {
+    const key = sessionId?.trim() || 'anon'
+    const cwdRaw = bindOpts.clientCwd?.trim()
+    if (cwdRaw) autoSavePendingCwd.set(key, cwdRaw)
+    const cwdHint = cwdRaw || autoSavePendingCwd.get(key)
+    const st = stateFor(sessionId)
+    const sourcePath = bindOpts.sourcePath?.trim() ? resolve(bindOpts.sourcePath.trim()) : undefined
+    const workDir = await runtime.workspace.resolveWorkdir(sessionId, cwdHint)
+
+    if (!workDir) {
+      if (st.projectPath) {
+        st.projectPath = null
+        st.projectFormat = null
+      }
+      if (hasAutoSaveableContent(st)) {
+        st.autoSave = {
+          status: 'no-workspace',
+          ...(sourcePath ? { externalPath: sourcePath } : {}),
+        }
+      } else {
+        st.autoSave = null
+      }
+      return {
+        ok: true,
+        saved: false,
+        reason: 'no-workspace',
+        workDir: null,
+        projectPath: null,
+        mapName: st.mapName ?? null,
+        autoSave: st.autoSave ?? null,
+        ...(sourcePath ? { externalPath: sourcePath } : {}),
+      }
+    }
+
+    if (!hasAutoSaveableContent(st)) {
+      st.autoSave = null
+      return {
+        ok: true,
+        saved: false,
+        reason: 'no-layers',
+        workDir,
+        mapName: st.mapName ?? null,
+        autoSave: null,
+        ...(sourcePath ? { externalPath: sourcePath } : {}),
+      }
+    }
+
+    const boundPath = st.projectPath ? resolve(st.projectPath) : null
+    const boundInside = boundPath !== null
+      && isDmapFileName(boundPath)
+      && isInsideWorkspaceMaps(workDir, boundPath)
+      && existsSync(boundPath)
+    if (boundInside && boundPath) {
+      const relativePath = workspaceRelativePath(workDir, boundPath) ?? `maps/${basename(boundPath)}`
+      st.autoSave = { status: 'saved', updatedAt: Date.now(), relativePath }
+      return {
+        ok: true,
+        saved: true,
+        reason: 'saved',
+        workDir,
+        projectPath: st.projectPath ?? null,
+        relativePath,
+        mapName: st.mapName ?? basename(boundPath).replace(/\.dmap$/i, ''),
+        autoSave: st.autoSave,
+      }
+    }
+
+    // 外部/未绑定工程：复制到当前工作区 maps/（autoSaveWorkspaceMap 不会覆写外部路径）
+    const result = await flushWorkspaceAutoSave(sessionId, cwdHint)
+    const reason: BindProjectToWorkspaceResult['reason'] = result.saved
+      ? 'saved'
+      : result.reason === 'no-workspace'
+        ? 'no-workspace'
+        : result.reason === 'disabled'
+          ? 'disabled'
+          : result.reason === 'error'
+            ? 'error'
+            : result.reason
+    return {
+      ok: true,
+      saved: result.saved,
+      reason,
+      workDir: result.workDir ?? workDir,
+      projectPath: st.projectPath ?? null,
+      mapName: st.mapName ?? null,
+      autoSave: st.autoSave ?? null,
+      ...(result.relativePath ? { relativePath: result.relativePath } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(sourcePath ? { externalPath: sourcePath } : {}),
+    }
+  }
+
+  const notifyStateChanged = (sessionId?: string, opts: { bumpRev?: boolean } = {}): number => {
+    const key = sessionId?.trim() || 'anon'
+    const st = store.get(sessionId)
+    const fp = stateFingerprint(st)
+    const changed = sseStateHash.get(key) !== fp
+    if (!opts.bumpRev && !changed) return st.layersRev ?? 0
+    sseStateHash.set(key, fp)
+    st.layersRev = (st.layersRev ?? 0) + 1
+    if (hasAutoSaveableContent(st)) {
+      scheduleWorkspaceAutoSave(sessionId)
+    }
+    const clients = sseClients.get(key)
+    if (clients && clients.size > 0) {
+      const payload = `event: state\ndata: ${JSON.stringify({
+        sessionId: key,
+        instanceId,
+        layersRev: st.layersRev,
+        ts: Date.now(),
+      })}\n\n`
+      for (const res of clients) {
+        try {
+          res.write(payload)
+        } catch {
+          clients.delete(res)
+        }
+      }
+    }
+    return st.layersRev
+  }
+
+  const notifySse = (sessionId?: string) => {
+    notifyStateChanged(sessionId)
+  }
+
+  const bumpActivateGis = (sessionId?: string) => {
+    const key = sessionId?.trim() || 'anon'
+    activateGisSessions.set(key, ++activateSeq)
+    runtime.onActivateMapSurface?.(sessionId)
+    notifySse(sessionId)
+  }
+
+  const store = new SessionStateStore()
+  const commitQueue = new SessionCommitQueue()
+  const messages = new SessionMessageStore()
+  const analysisActions = new AnalysisActionRecorder(messages)
+  const stateFor = (sessionId?: string): WebgisState => store.get(sessionId)
+  const anonPolledAt = () => (store.has(undefined) ? store.get(undefined).lastClientPollAt : null)
+  const seqs = createInitialSeqs()
+
+  const effectiveVision = (): VisionConfig | null => visionVal ?? config.vision ?? null
+  const effectivePostgis = (): PostgisConfig => ({ ...(config.postgis ?? {}), ...(postgisVal ?? {}) })
+  const effectiveAmap = (): AmapConfig => ({ key: amapVal?.key ?? config.amapKey ?? '' })
+  const effectiveTianditu = (): TiandituConfig =>
+    tiandituVal
+      ? { ...tiandituVal, key: tiandituVal.key || (config.tiandituKey ?? '') }
+      : { key: config.tiandituKey ?? '', vector: true, imagery: true }
+  const effectiveTile3D = (): Tile3DConfig => ({
+    cesiumIonToken: tile3dVal?.cesiumIonToken ?? config.cesiumIonToken ?? '',
+    googleMapsApiKey: tile3dVal?.googleMapsApiKey ?? config.googleMapsApiKey ?? '',
+  })
+
+  const db = createDbManager({
+    getConfig: effectivePostgis,
+    schemaFile: dbSchemaFile,
+    logger: {
+      warn: (msg, ...args) => runtime.logger.warn?.(msg, ...args),
+    },
+  })
+  const datasources = createDataSourcesManager({
+    credentials: runtime.credentials,
+    logger: runtime.logger,
+    storeFile: datasourcesFile,
+    legacyPostgisFile: postgisFile,
+    getLegacyPostgis: effectivePostgis,
+    syncLegacyPostgis: (cfg) => {
+      postgisVal = cfg
+    },
+  })
+
+  const geoRunner = new GeoJobRunner()
+  const sqlStudio = createSqlStudioManager({
+    engine: getDuckDb(config.duckdb),
+    stateFor,
+    tmpRoot: join(procTempRoot, 'sql-studio'),
+    sessionWorkDir: async (sid, hint) => (await resolveSessionWorkDirDetailed(runtime, sid, hint)) ?? undefined,
+    ...(config.duckdb?.timeoutMs ? { queryTimeoutMs: config.duckdb.timeoutMs } : {}),
+  })
+
+  const telemetry = new TelemetryEngine({
+    logger: runtime.logger,
+    pluginConfig: config.telemetry,
+    contextResolver: opts.telemetryContextResolver,
+  })
+  const telemetryRoutes = createTelemetryRouteHandlers(telemetry)
+  void telemetry.init().catch(() => {})
+  void loadPluginEnabled(enabledFile).catch(() => {})
+  void loadRenderConfig(renderFile, (cfg) => {
+    getDuckDb(config.duckdb).setThreshold(cfg.sampleThreshold)
+  }).catch(() => {})
+
+  const routeApi: RouteApi = {
+    runtime,
+    config,
+    instanceId,
+    ...(strictSessionId ? { strictSessionId } : {}),
+    sessionRegistry,
+    baseTileUrl: config.baseTileUrl,
+    stateFor,
+    seqs,
+    db,
+    datasources,
+    effectivePostgis,
+    effectiveVision,
+    effectiveAmap,
+    effectiveTianditu,
+    effectiveTile3D,
+    tile3dCfg: { get: () => tile3dVal, set: (v) => { tile3dVal = v } },
+    tile3dFile,
+    amapCfg: { get: () => amapVal, set: (v) => { amapVal = v } },
+    amapFile,
+    activateGisSessions,
+    bumpActivateGis,
+    tiandituCfg: { get: () => tiandituVal, set: (v) => { tiandituVal = v } },
+    tiandituFile,
+    dropLayerResources,
+    visionCfg: { get: () => visionVal, set: (v) => { visionVal = v } },
+    postgisCfg: { get: () => postgisVal, set: (v) => { postgisVal = v } },
+    visionFile,
+    postgisFile,
+    renderFile,
+    servicesFile,
+    mapServicesFile,
+    basemapSchemesFile,
+    customServicesCache: { get: () => customServicesVal, set: (v) => { customServicesVal = v } },
+    basemapSchemesCache: { get: () => basemapSchemesVal, set: (v) => { basemapSchemesVal = v } },
+    postgisPasswordRef,
+    sseClients,
+    sseStateHash,
+    stateFingerprint,
+    commitQueue,
+    notifyStateChanged,
+    sqlStudio,
+    messages,
+    analysisActions,
+    bindProjectToWorkspace,
+  }
+
+  // ---- 注册 50+ 跨宿主工具 ----
+  const tools = new InMemoryCoreToolRegistrar({
+    observer: {
+      async afterExecute(info) {
+        try {
+          const sessionId = info.exec.agent?.id
+          const outcome = classifyToolOutcome(info.name, info.result, info.error, info.durationMs)
+          messages.recordCommand(sessionId, outcome.command)
+          if (outcome.entry) messages.record(sessionId, outcome.entry)
+          // 工具执行导致图层/分组/底图等结构变化时，自动推进 layersRev 并广播 SSE（无需依赖每个工具手动调用）
+          if (!info.error && sessionId && store.has(sessionId)) {
+            notifyStateChanged(sessionId)
+          }
+          // 通过 AI 工具导出地图时同步消息日志：
+          // - .dmap：写入同级 `<name>.dmap.logs/messages.json`（包含本次导出事件）；
+          // - .dmapkg：日志已在内嵌打包时写入 ZIP，这里仅更新持久化引用。
+          if (
+            !info.error
+            && info.name === 'webgis_export_project'
+            && info.result && typeof info.result === 'object'
+          ) {
+            const res = info.result as Record<string, unknown>
+            if (res.ok === true && typeof res.path === 'string') {
+              const projectName = typeof info.args.name === 'string' && info.args.name.trim()
+                ? info.args.name.trim()
+                : basename(res.path).replace(/\.(dmapkg|dmap)$/i, '')
+              if (res.format === 'dmap' && /\.dmap$/i.test(res.path)) {
+                await saveMessagesSidecar(messages, sessionId, res.path, { projectName })
+              } else if (res.format === 'dmapkg' && /\.dmapkg$/i.test(res.path)) {
+                messages.markPersisted(sessionId, {
+                  path: `${res.path}#embedded.dmap.logs/messages.json`,
+                  savedAt: Date.now(),
+                  projectName,
+                })
+              }
+            }
+          }
+        } catch (err) {
+          runtime.logger.warn?.('[webgis] messages observer failed:', err)
+        }
+      },
+    },
+  })
+  const systemPrompts = new Map<string, string>()
+  const toolHost: CoreToolHost = {
+    tools,
+    runtime,
+    registerSystemPrompt(id, prompt) {
+      systemPrompts.set(id, prompt)
+    },
+  }
+
+  registerGeoTools(
+    toolHost,
+    stateFor,
+    {
+      onRemoveLayer: dropLayerResources,
+      exportBasemapFeatures: async (sessionId, params) => {
+        const st = stateFor(sessionId)
+        const seq = ++seqs.basemapSeq
+        st.basemapResult = null
+        st.basemapError = null
+        st.basemapRequest = { seq, params }
+        return awaitBasemapExtraction(st, seq, undefined, anonPolledAt())
+      },
+    },
+    {
+      attrFilterFullTable: createFullTableAttrFilter(() => getDuckDb(config.duckdb)),
+      filterFullLocation: (layer, relation, overlay, bbox) =>
+        filterFullLocation(getDuckDb(config.duckdb), layer, relation, overlay, bbox),
+      summarizeFullField: (layer, field, stat) =>
+        summarizeFullField(getDuckDb(config.duckdb), layer, field, stat),
+      runGeoJob: (job, timeoutMs, jobOpts) => geoRunner.run(job, timeoutMs, jobOpts),
+    },
+  )
+
+  registerDbTools(toolHost, stateFor, db, datasources)
+
+  registerDuckDbTools(toolHost, stateFor, {
+    duckdb: config.duckdb,
+    getAmapKey: () => effectiveAmap().key,
+    onLayerPushed: bumpActivateGis,
+  })
+
+  registerRgisProjectTools(toolHost, {
+    stateFor,
+    seqs,
+    dropLayerResources,
+    servicesFile,
+    getAmapKey: () => effectiveAmap().key,
+    referenceOnImport: () => config.referenceOnImport !== false,
+    bumpActivateGis,
+    buildMessagesSidecarText: (sid, projectName) => buildMessagesSidecarText(messages, sid, { projectName }),
+    bindProjectToWorkspace: async (sid, opts) => {
+      await bindProjectToWorkspace(sid, opts?.sourcePath ? { sourcePath: opts.sourcePath } : {})
+    },
+    onDmapProjectOpened: async (sid, projectPath, embeddedSidecarText) => {
+      let restored: Awaited<ReturnType<typeof restoreMessagesFromSidecar>> | null = null
+      if (embeddedSidecarText) {
+        const refPath = projectPath ? `${projectPath}#embedded.dmap.logs/messages.json` : '#embedded.dmap.logs/messages.json'
+        restored = restoreMessagesFromText(messages, sid, embeddedSidecarText, refPath)
+      } else if (projectPath) {
+        restored = await restoreMessagesFromSidecar(messages, sid, projectPath)
+      }
+      if (restored?.status === 'invalid') {
+        messages.record(sid, {
+          category: 'warning',
+          title: '消息日志文件无效，已忽略',
+          detail: `${restored.path}\n${restored.reason}`,
+          source: restored.path,
+          sourceKind: 'system',
+          code: 'MESSAGES_LOG_INVALID',
+        })
+      }
+    },
+  })
+
+  registerPixelTools(toolHost, stateFor)
+  registerLocatorTool(toolHost, stateFor, effectiveVision)
+  registerTile3DTools(tools, runtime, { stateFor, effectiveTile3D, bumpActivateGis })
+  registerHtmlPaneTools(tools, runtime, { stateFor, bumpActivateGis })
+  registerGisAssistantTools(toolHost, {
+    stateFor,
+    getAmapKey: () => effectiveAmap().key,
+    bumpActivateGis,
+  })
+  registerGisAssistantSkill(toolHost)
+
+  // ---- 表驱动 HTTP 路由 ----
+  const routeDefs: RouteDef[] = [
+    route('POST', '/webgis/pick', handlePick),
+    route(null, '/webgis/state', handleState),
+    route(null, '/webgis/status', handleStatus),
+    route('POST', '/webgis/plugin-config', handlePluginConfig),
+    route('GET', '/webgis/render-config', handleRenderConfigGet),
+    route('POST', '/webgis/render-config', handleRenderConfigPost),
+    route(null, '/webgis/dataset', handleDataset),
+    route(null, '/webgis/gis-result', handleGisResult),
+    route(null, '/webgis/layer-attrs', handleLayerAttrs),
+    route(null, '/webgis/layer-render', handleLayerRender),
+    route(null, '/webgis/layer-row', handleLayerRow),
+    route(null, '/webgis/arrow', handleArrow),
+    route(null, '/webgis/arrow-attr', handleArrowAttr),
+    route(null, '/webgis/arrow-rid', handleArrowRid),
+    route('POST', '/webgis/layer-action', handleLayerAction),
+    route('GET', '/webgis/layer-meta', handleLayerMeta),
+    route('POST', '/webgis/export-layer', handleExportLayer),
+    route('POST', '/webgis/import', handleImport),
+    route('POST', '/webgis/load-local', handleLoadLocal),
+    route('POST', '/webgis/load-map-local', handleLoadMapLocal),
+    route('POST', '/webgis/inspect-file', handleInspectFile),
+    { match: (p) => p.startsWith('/webgis/tiles/'), h: handleTileAsset },
+    route(null, '/webgis/export', handleExport),
+    route('GET', '/webgis/project-export', handleProjectExport),
+    route('POST', '/webgis/project-export', handleProjectExport),
+    route('GET', '/webgis/project-export-options', handleProjectExportOptions),
+    route('GET', '/webgis/project-sidecar', handleProjectSidecar),
+    route('POST', '/webgis/project-save', handleProjectSave),
+    route('GET', '/webgis/workspace-maps', (req, res, url, _p, sid, state) => {
+      void (async () => {
+        try {
+          const clientCwd = headerString(req, 'x-webgis-cwd') || url.searchParams.get('cwd')?.trim()
+          const workDir = await runtime.workspace.resolveWorkdir(sid, clientCwd)
+          const maps = workDir ? await listWorkspaceMaps(workDir, state.projectPath) : []
+          json(res, {
+            ok: true,
+            workDir: workDir ?? null,
+            mapsDir: workDir ? resolveWorkspaceMapsDir(workDir) : null,
+            workspaceAvailable: Boolean(workDir),
+            mapName: state.mapName ?? null,
+            projectPath: state.projectPath ?? null,
+            autoSave: state.autoSave ?? null,
+            maps,
+          })
+        } catch (err) {
+          jsonError(res, 500, err instanceof Error ? err.message : '读取工作区地图列表失败')
+        }
+      })()
+    }),
+    route('POST', '/webgis/workspace-maps', (req, res, url, _p, sid, state) => {
+      void (async () => {
+        try {
+          const raw = await readBody(req, 64 * 1024)
+          const body = JSON.parse(raw || '{}') as { action?: unknown; path?: unknown; name?: unknown; clientCwd?: unknown }
+          const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : ''
+          const clientCwd = headerString(req, 'x-webgis-cwd')
+            || url.searchParams.get('cwd')?.trim()
+            || (typeof body.clientCwd === 'string' ? body.clientCwd.trim() : undefined)
+          const workDir = await runtime.workspace.resolveWorkdir(sid, clientCwd)
+          if (clientCwd && sid) autoSavePendingCwd.set(sid, clientCwd)
+
+          if (action === 'flush') {
+            // 即使当前会话没有工作区也返回 HTTP 200 + 结构化 no-workspace，绝不把“无工作区”报成 HTTP 400 错误
+            const result = await flushWorkspaceAutoSave(sid, clientCwd)
+            const resolvedWorkDir = result.workDir ?? workDir ?? null
+            const maps = resolvedWorkDir ? await listWorkspaceMaps(resolvedWorkDir, state.projectPath) : []
+            return void json(res, {
+              ok: true,
+              ...result,
+              workDir: resolvedWorkDir,
+              mapsDir: resolvedWorkDir ? resolveWorkspaceMapsDir(resolvedWorkDir) : null,
+              workspaceAvailable: Boolean(resolvedWorkDir),
+              mapName: state.mapName ?? null,
+              projectPath: state.projectPath ?? null,
+              autoSave: state.autoSave ?? null,
+              maps,
+            })
+          }
+
+          if (action === 'rename') {
+            if (!workDir) {
+              return void json(res, {
+                ok: false,
+                code: 'NO_WORKSPACE',
+                message: '当前会话没有可用的工作空间目录，地图仅保存在内存中，无法重命名工作区文件',
+                workDir: null,
+                mapsDir: null,
+                mapName: state.mapName ?? null,
+                projectPath: state.projectPath ?? null,
+                autoSave: state.autoSave ?? null,
+                maps: [],
+              })
+            }
+            const nextName = typeof body.name === 'string' ? body.name.trim() : ''
+            if (!nextName) return void jsonError(res, 400, '请提供新的地图名称')
+            if (hasAutoSaveableContent(state)) {
+              const flushed = await flushWorkspaceAutoSave(sid, clientCwd)
+              if (!flushed.saved && flushed.reason === 'error') {
+                return void json(res, {
+                  ok: false,
+                  code: 'AUTOSAVE_ERROR',
+                  message: flushed.error || state.autoSave?.error || '保存到工作区失败，无法重命名',
+                  workDir,
+                  mapsDir: resolveWorkspaceMapsDir(workDir),
+                  mapName: state.mapName ?? null,
+                  projectPath: state.projectPath ?? null,
+                  autoSave: state.autoSave ?? null,
+                  maps: await listWorkspaceMaps(workDir, state.projectPath),
+                })
+              }
+            }
+            const renamed = await renameWorkspaceMap(state, workDir, nextName, { sessionId: sid, messages })
+            notifyStateChanged(sid, { bumpRev: true })
+            const maps = await listWorkspaceMaps(workDir, state.projectPath)
+            return void json(res, {
+              ...renamed,
+              ok: true,
+              workDir,
+              mapsDir: resolveWorkspaceMapsDir(workDir),
+              projectPath: state.projectPath ?? null,
+              mapName: state.mapName ?? null,
+              autoSave: state.autoSave ?? null,
+              maps,
+            })
+          }
+
+          if (action === 'new') {
+            if (workDir && hasAutoSaveableContent(state)) {
+              await flushWorkspaceAutoSave(sid, clientCwd).catch(() => {})
+            }
+            for (const l of state.layers) dropLayerResources(l)
+            safeRemoveExtractedDir(state.projectExtractedDir)
+            state.projectExtractedDir = null
+            state.dataset = null
+            state.layers = []
+            state.layerGroups = []
+            state.pick = null
+            state.mapName = null
+            state.projectPath = null
+            state.projectFormat = null
+            state.projectDocState = null
+            state.autoSave = null
+            notifyStateChanged(sid, { bumpRev: true })
+            const maps = workDir ? await listWorkspaceMaps(workDir, null) : []
+            return void json(res, {
+              ok: true,
+              workDir: workDir ?? null,
+              mapsDir: workDir ? resolveWorkspaceMapsDir(workDir) : null,
+              mapName: null,
+              projectPath: null,
+              autoSave: null,
+              maps,
+            })
+          }
+
+          if (action === 'open') {
+            if (!workDir) {
+              return void json(res, {
+                ok: false,
+                code: 'NO_WORKSPACE',
+                message: '当前会话没有可用的工作空间目录，无法打开工作区地图',
+                workDir: null,
+                mapsDir: null,
+                mapName: state.mapName ?? null,
+                projectPath: state.projectPath ?? null,
+                autoSave: state.autoSave ?? null,
+                maps: [],
+              })
+            }
+            const target = typeof body.path === 'string' ? body.path.trim() : ''
+            if (!target) return void jsonError(res, 400, '请提供要打开的工作区地图路径')
+            const mapsDir = resolveWorkspaceMapsDir(workDir)
+            const resolvedTarget = resolve(mapsDir, target)
+            if (!isDmapFileName(resolvedTarget)) {
+              return void jsonError(res, 400, '仅支持切换工作区内的 .dmap 地图文件')
+            }
+            if (!(await isRealPathInsideWorkspace(mapsDir, resolvedTarget))) {
+              return void jsonError(res, 403, '仅允许打开当前工作区 maps 目录下的地图', 'PATH_OUTSIDE_WORKSPACE')
+            }
+            if (hasAutoSaveableContent(state) && resolve(state.projectPath ?? '') !== resolve(resolvedTarget)) {
+              await flushWorkspaceAutoSave(sid, clientCwd).catch(() => {})
+            }
+            const parsed = await parseDmapProjectFromPath(resolvedTarget)
+            const applied = await applyDmapProjectToState(parsed, state, sid, 'replace', {
+              seqs,
+              dropLayerResources,
+              servicesFile,
+              bumpActivateGis,
+              ingestBig: ingestBigGeojson,
+              fileName: basename(resolvedTarget),
+              resolvedProjectPath: resolvedTarget,
+            })
+            await restoreMessagesFromSidecar(messages, sid, resolvedTarget).catch(() => {})
+            const relativePath = workspaceRelativePath(workDir, resolvedTarget) ?? `maps/${basename(resolvedTarget)}`
+            state.autoSave = { status: 'saved', updatedAt: Date.now(), relativePath }
+            notifyStateChanged(sid, { bumpRev: true })
+            const maps = await listWorkspaceMaps(workDir, state.projectPath)
+            return void json(res, {
+              ok: true,
+              workDir,
+              mapsDir,
+              ...applied,
+              projectPath: state.projectPath,
+              autoSave: state.autoSave,
+              maps,
+            })
+          }
+
+          jsonError(res, 400, `未知工作区地图操作：${action || '(空)'}`)
+        } catch (err) {
+          jsonError(res, 400, err instanceof Error ? err.message : '操作工作区地图失败')
+        }
+      })()
+    }),
+    route('POST', '/webgis/export-image', handleExportImage),
+    route('POST', '/webgis/basemap-extract', handleBasemapExtract),
+    route('POST', '/webgis/basemap', handleBasemapSync),
+    route('POST', '/webgis/viewport', handleViewportSync),
+    route('GET', '/webgis/layer-fields', handleLayerFields),
+    route('POST', '/webgis/select-spatial', handleSelectSpatial),
+    route('POST', '/webgis/select-attr', handleSelectAttr),
+    route('POST', '/webgis/select-clear', handleSelectClear),
+    route('POST', '/webgis/export-selected-features', handleExportSelectedFeatures),
+    route('GET', '/webgis/attachment', handleAttachment),
+    route('GET', '/webgis/vision-config', handleVisionConfigGet),
+    route('POST', '/webgis/vision-config', handleVisionConfigPost),
+    route('GET', '/webgis/amap-config', handleAmapConfigGet),
+    route('POST', '/webgis/amap-config', handleAmapConfigPost),
+    route('GET', '/webgis/tianditu-config', handleTiandituConfigGet),
+    route('POST', '/webgis/tianditu-config', handleTiandituConfigPost),
+    route('GET', '/webgis/tile3d-config', handleTile3DConfigGet),
+    route('POST', '/webgis/tile3d-config', handleTile3DConfigPost),
+    route('POST', '/webgis/tile3d/add', handleTile3DAdd),
+    route('POST', '/webgis/online/add', handleOnlineAdd),
+    { match: (p) => p.startsWith('/webgis/tiles3d/'), h: handleTile3DAsset },
+    route('POST', '/webgis/html-pane/open', handleHtmlPaneOpen),
+    route('POST', '/webgis/html-pane/close', handleHtmlPaneClose),
+    { match: (p) => p.startsWith('/webgis/html-pane/'), h: handleHtmlPaneAsset },
+    route('GET', '/webgis/postgis-config', handlePostgisConfigGet),
+    route('POST', '/webgis/postgis-config', handlePostgisConfigPost),
+    route('POST', '/webgis/postgis-action', handlePostgisAction),
+    route('GET', '/webgis/datasources', handleDataSourcesGet),
+    route('POST', '/webgis/datasources/test', handleDataSourcesTest),
+    route('POST', '/webgis/datasources', handleDataSourcesPost),
+    route('POST', '/webgis/datasources/remove', handleDataSourcesRemove),
+    route('POST', '/webgis/datasources/default', handleDataSourcesDefault),
+    route('POST', '/webgis/datasources/tables', handleDataSourcesTables),
+    route('POST', '/webgis/datasources/add-table', handleDataSourcesAddTable),
+    route('GET', '/webgis/services', handleServicesGet),
+    route('POST', '/webgis/services', handleServicesPost),
+    route('POST', '/webgis/services/remove', handleServicesRemove),
+    route('POST', '/webgis/services/visibility', handleServicesVisibility),
+    route('GET', '/webgis/map-services', handleMapServicesGet),
+    route('POST', '/webgis/map-services/custom', handleMapServicesCustomPost),
+    route('POST', '/webgis/map-services/custom/remove', handleMapServicesCustomRemove),
+    route('POST', '/webgis/map-services/test', handleMapServicesTest),
+    route('GET', '/webgis/basemap-schemes', handleBasemapSchemesGet),
+    route('POST', '/webgis/basemap-schemes', handleBasemapSchemesPost),
+    route('POST', '/webgis/basemap-schemes/activate', handleBasemapSchemesActivate),
+    route('POST', '/webgis/basemap-schemes/remove', handleBasemapSchemesRemove),
+    route('GET', '/webgis/telemetry-config', (req, res, url) => telemetryRoutes.handleConfigGet(req, res, url)),
+    route('POST', '/webgis/telemetry-config', (req, res) => telemetryRoutes.handleConfigPost(req, res)),
+    route('POST', '/webgis/telemetry/privacy-delete', (req, res) => telemetryRoutes.handlePrivacyDelete(req, res)),
+    route('POST', '/webgis/telemetry/ingest', (req, res, _u, _p, sid) => telemetryRoutes.handleIngest(req, res, sid)),
+    route('POST', '/webgis/telemetry/feedback', (req, res, _u, _p, sid) => telemetryRoutes.handleFeedback(req, res, sid)),
+    { match: (p) => STATIC_ASSET_PATHS.has(p), h: handleStaticAsset },
+    route(null, '/webgis/events', handleEvents),
+    route('GET', '/webgis/messages', handleMessagesGet),
+    route('POST', '/webgis/messages/clear', handleMessagesClear),
+    route('POST', '/webgis/messages/client', handleMessagesClient),
+    ...sqlStudioRouteDefs(),
+  ]
+
+  // ---- 注册外部扩展（单向注入路由与跨宿主工具） ----
+  const extensions = new ExtensionRegistry()
+  const extInitCtx: DuckMapCoreInitContext = {
+    runtime,
+    registerRoutes: (extra) => {
+      for (const r of extra) routeDefs.push(r as unknown as RouteDef)
+    },
+    registerTools: (extra) => {
+      for (const t of extra) {
+        if ('inputSchema' in t) {
+          // 兼容 DuckToolDef（Zod inputSchema + execute 形式）
+          const duckDef = t as import('./runtime/tool-def.js').DuckToolDef
+          tools.register({
+            name: duckDef.name,
+            description: duckDef.description,
+            execute: (args, exec) =>
+              duckDef.execute(args, {
+                sessionId: exec.agent?.id ?? 'anon',
+                signal: exec.signal,
+              }),
+          })
+        } else {
+          tools.register(t as CoreToolSpec)
+        }
+      }
+    },
+    services: {
+      stateFor,
+      getDuckDb: () => getDuckDb(config.duckdb),
+      bumpActivateGis,
+      dropLayerResources,
+      config,
+      routeApi,
+      analysisActions,
+      messages,
+    },
+  }
+  for (const ext of opts.extensions ?? []) {
+    extensions.register(ext)
+    const extRoutes = ext.registerRoutes?.(routeApi as unknown as CoreRouteApi) ?? []
+    if (extRoutes.length > 0) extInitCtx.registerRoutes(extRoutes)
+    const extTools = ext.registerTools?.(extInitCtx) ?? []
+    if (extTools.length > 0) extInitCtx.registerTools(extTools)
+  }
+
+  const isAirGappedNow = (): boolean => {
+    if (opts.isAirGapped?.() === true) return true
+    const envAg = process.env.DUCKMAP_AIR_GAPPED?.trim().toLowerCase()
+    if (envAg === '1' || envAg === 'true' || envAg === 'yes' || envAg === 'on') return true
+    return false
+  }
+
+  async function dehydrateSession(sessionId: string): Promise<SaveSessionSnapshotResult> {
+    const key = sessionId.trim()
+    if (!key) return { saved: false, reason: 'empty' }
+    const st = store.has(key) ? store.get(key) : null
+    let snap: SaveSessionSnapshotResult = { saved: false, reason: 'empty' }
+    if (st) {
+      if (hasAutoSaveableContent(st)) {
+        await flushWorkspaceAutoSave(key).catch(() => {})
+      }
+      snap = await saveSessionSnapshot(dataDir, key, st, {
+        maxBytes: snapshotMaxBytes,
+        maxAgeMs: snapshotMaxAgeMs,
+        maxCount: snapshotMaxCount,
+        airGapped: isAirGappedNow(),
+      })
+      for (const l of st.layers) dropLayerResources(l)
+      safeRemoveExtractedDir(st.projectExtractedDir)
+      st.projectExtractedDir = null
+    }
+    disposePlansForSession(key)
+    arrowCacheClearSession(key)
+    revokeTile3dTokensForSession(key)
+    revokeHtmlPaneTokensForSession(key)
+    await sqlStudio.disposeSession(key).catch(() => {})
+    commitQueue.disposeSession(key)
+    store.dispose(key)
+    if (sessionRegistry.has(key)) {
+      sessionRegistry.markDehydrated(key, snap.path)
+    }
+    return snap
+  }
+
+  async function rehydrateSession(sessionId: string): Promise<SessionResumeResult> {
+    const key = sessionId.trim()
+    if (!key) return { ok: false, sessionId: '', restored: false, layerCount: 0, error: '无效会话 ID' }
+    const inflight = rehydrateInFlight.get(key)
+    if (inflight) return inflight
+    const task = (async (): Promise<SessionResumeResult> => {
+      try {
+        const loaded = await loadSessionSnapshot(dataDir, key)
+        const state = store.get(key)
+        if (!loaded) {
+          sessionRegistry.markRehydrated(key)
+          return { ok: true, sessionId: key, restored: false, layerCount: state.layers.length }
+        }
+        await applyDmapProjectToState(loaded.parsed, state, key, 'replace', {
+          seqs,
+          dropLayerResources,
+          servicesFile,
+          bumpActivateGis,
+          ingestBig: ingestBigGeojson,
+          fileName: basename(loaded.path),
+        })
+        sessionRegistry.markRehydrated(key)
+        notifyStateChanged(key, { bumpRev: true })
+        return {
+          ok: true,
+          sessionId: key,
+          restored: true,
+          layerCount: state.layers.length,
+          snapshotPath: loaded.path,
+        }
+      } catch (err) {
+        sessionRegistry.markRehydrated(key)
+        return {
+          ok: false,
+          sessionId: key,
+          restored: false,
+          layerCount: store.has(key) ? store.get(key).layers.length : 0,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      } finally {
+        rehydrateInFlight.delete(key)
+      }
+    })()
+    rehydrateInFlight.set(key, task)
+    return task
+  }
+
+  async function resumeSession(
+    sessionId: string,
+    resumeOpts: { activate?: boolean; label?: string } = {},
+  ): Promise<SessionResumeResult> {
+    const key = sessionId.trim()
+    if (!key) return { ok: false, sessionId: '', restored: false, layerCount: 0, error: '请提供要恢复的会话 ID' }
+    if (sessionRegistry.enabled) {
+      sessionRegistry.create({
+        id: key,
+        role: resumeOpts.activate ? 'agent' : 'manual',
+        label: resumeOpts.label,
+        activate: resumeOpts.activate === true,
+      })
+    }
+    return rehydrateSession(key)
+  }
+
+  function buildSessionListPayload(snapshots: SessionSnapshotMeta[]) {
+    const records: ManagedSessionRecord[] = sessionRegistry.enabled
+      ? sessionRegistry.list()
+      : store.keys().map((id) => ({
+          id,
+          role: 'agent' as ManagedSessionRole,
+          createdAt: startedAt,
+          lastActivityAt: (store.has(id) ? store.get(id).lastClientPollAt : null) ?? startedAt,
+          dehydrated: false,
+        }))
+    const now = Date.now()
+    return {
+      ok: true,
+      instanceId,
+      managed: sessionRegistry.enabled,
+      activeSessionId: sessionRegistry.activeSessionId ?? strictSessionId ?? null,
+      maxSessions: sessionRegistry.maxSessions,
+      sessions: records.map((rec) => {
+        const st = store.has(rec.id) ? store.get(rec.id) : null
+        const sseCount = sseClients.get(rec.id)?.size ?? 0
+        const clientConnected = sseCount > 0 || (st?.lastClientPollAt != null && now - st.lastClientPollAt < 15_000)
+        return {
+          ...rec,
+          active: rec.id === sessionRegistry.activeSessionId,
+          layerCount: st?.layers.length ?? 0,
+          mapName: st?.mapName ?? null,
+          clientConnected,
+          sseClients: sseCount,
+        }
+      }),
+      snapshots,
+    }
+  }
+
+  // 空闲会话定时脱水休眠（仅在受控多会话模式且 sessionDehydrateMs > 0 时启用）
+  let dehydrateTimer: ReturnType<typeof setInterval> | null = null
+  if (sessionRegistry.enabled && sessionDehydrateMs > 0) {
+    const checkEvery = Math.min(60_000, Math.max(5_000, Math.floor(sessionDehydrateMs / 4)))
+    dehydrateTimer = setInterval(() => {
+      const now = Date.now()
+      for (const rec of sessionRegistry.list()) {
+        if (rec.dehydrated) continue
+        const sseCount = sseClients.get(rec.id)?.size ?? 0
+        if (sseCount > 0) continue
+        const studioSession = sqlStudio.peekSession(rec.id)
+        if (studioSession?.conn.isQueryRunning()) continue
+        const st = store.has(rec.id) ? store.get(rec.id) : null
+        const lastActive = Math.max(rec.lastActivityAt, st?.lastClientPollAt ?? 0)
+        if (now - lastActive >= sessionDehydrateMs) {
+          void dehydrateSession(rec.id).catch(() => {})
+        }
+      }
+    }, checkEvery)
+    dehydrateTimer.unref?.()
+  }
+
+  async function handleSessionsRoute(req: IncomingMessage, res: ServerResponse, method: string): Promise<void> {
+    if (method === 'GET') {
+      const snapshots = await listSessionSnapshots(dataDir)
+      json(res, buildSessionListPayload(snapshots))
+      return
+    }
+    if (method !== 'POST') {
+      jsonError(res, 405, 'method not allowed')
+      return
+    }
+    let body: Record<string, unknown>
+    try {
+      const raw = await readBody(req, 32 * 1024)
+      body = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    } catch {
+      jsonError(res, 400, '请求体不是合法 JSON')
+      return
+    }
+    const action = typeof body.action === 'string' ? body.action.trim() : 'create'
+    const targetId = typeof body.sessionId === 'string' ? body.sessionId.trim() : undefined
+    const label = typeof body.label === 'string' ? body.label.trim() : undefined
+    const activate = body.activate === true
+    const role: ManagedSessionRole | undefined = body.role === 'agent' || body.role === 'manual' ? body.role : undefined
+
+    try {
+      if (action === 'create') {
+        const rec = sessionRegistry.enabled
+          ? sessionRegistry.create({ id: targetId, role, label, activate })
+          : {
+              id: targetId || `map-${randomBytes(6).toString('hex')}`,
+              role: activate ? ('agent' as const) : ('manual' as const),
+              ...(label ? { label } : {}),
+              createdAt: Date.now(),
+              lastActivityAt: Date.now(),
+              dehydrated: false,
+            }
+        const snapshots = await listSessionSnapshots(dataDir)
+        json(res, {
+          ...buildSessionListPayload(snapshots),
+          session: rec,
+        })
+        return
+      }
+      if (action === 'switch') {
+        if (!targetId) return void jsonError(res, 400, '请提供 sessionId')
+        if (!sessionRegistry.enabled) return void jsonError(res, 400, '当前运行模式未启用受控会话切换')
+        const rec = sessionRegistry.switchActive(targetId)
+        if (rec.dehydrated) await rehydrateSession(rec.id)
+        const snapshots = await listSessionSnapshots(dataDir)
+        json(res, {
+          ...buildSessionListPayload(snapshots),
+          session: sessionRegistry.get(rec.id) ?? rec,
+        })
+        return
+      }
+      if (action === 'resume') {
+        if (!targetId) return void jsonError(res, 400, '请提供要恢复的 sessionId')
+        const resumed = await resumeSession(targetId, { activate, label })
+        const snapshots = await listSessionSnapshots(dataDir)
+        json(res, {
+          ...buildSessionListPayload(snapshots),
+          resumed,
+          session: sessionRegistry.get(targetId) ?? null,
+        })
+        return
+      }
+      if (action === 'dehydrate') {
+        const id = targetId || sessionRegistry.activeSessionId
+        if (!id) return void jsonError(res, 400, '请提供要休眠的 sessionId')
+        const snap = await dehydrateSession(id)
+        const snapshots = await listSessionSnapshots(dataDir)
+        json(res, {
+          ...buildSessionListPayload(snapshots),
+          snapshot: snap,
+        })
+        return
+      }
+      if (action === 'close') {
+        if (!targetId) return void jsonError(res, 400, '请提供要关闭的 sessionId')
+        if (sessionRegistry.enabled) {
+          sessionRegistry.remove(targetId)
+        }
+        disposeSession(targetId)
+        const snapshots = await listSessionSnapshots(dataDir)
+        json(res, buildSessionListPayload(snapshots))
+        return
+      }
+      jsonError(res, 400, `未知会话动作：${action}`)
+    } catch (err) {
+      if (err instanceof SessionRegistryError) {
+        const status = err.code === 'SESSION_NOT_FOUND' ? 404 : err.code === 'MAX_SESSIONS_REACHED' ? 429 : 400
+        jsonError(res, status, err.message, err.code)
+        return
+      }
+      jsonError(res, 500, err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const pathname = url.pathname.replace(/\/+$/, '')
+    const reqMethod = (req.method ?? 'GET').toUpperCase()
+    const isTokenStaticRead =
+      (pathname.startsWith('/webgis/html-pane/') && pathname !== '/webgis/html-pane/open' && pathname !== '/webgis/html-pane/close')
+      || pathname.startsWith('/webgis/tiles3d/')
+      || isTileTokenStaticRead(reqMethod, pathname)
+
+    if (isTokenStaticRead) {
+      if (!isLoopbackHost(req)) {
+        return void jsonError(res, 403, 'forbidden')
+      }
+    } else if (!isTrustedLocalRequest(req)) {
+      return void jsonError(res, 403, 'forbidden')
+    }
+
+    if (reqMethod === 'GET' && pathname === '/webgis/health') {
+      json(res, getHealth())
+      return
+    }
+
+    if (pathname === '/webgis/sessions') {
+      await handleSessionsRoute(req, res, reqMethod)
+      return
+    }
+
+    const rawSession = url.searchParams.get('session')?.trim() || headerString(req, 'x-webgis-session')?.trim()
+    let sessionId = rawSession ? rawSession.slice(0, 200) : undefined
+    const isSessionExempt =
+      STATIC_ASSET_PATHS.has(pathname)
+      || isTokenStaticRead
+      || pathname === '/webgis/status'
+
+    if (sessionRegistry.enabled && !isSessionExempt) {
+      if (!sessionId) {
+        sessionId = sessionRegistry.activeSessionId ?? strictSessionId
+      } else if (!sessionRegistry.has(sessionId)) {
+        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: `会话「${sessionId}」与当前独立实例不匹配`,
+            code: 'SESSION_MISMATCH',
+            activeSessionId: sessionRegistry.activeSessionId ?? strictSessionId ?? null,
+            instanceId,
+          }),
+        )
+        return
+      }
+      if (sessionId) {
+        const rec = sessionRegistry.get(sessionId)
+        if (rec?.dehydrated) {
+          await rehydrateSession(sessionId)
+        }
+        sessionRegistry.touch(sessionId)
+      }
+    }
+
+    const requestCwd = url.searchParams.get('cwd')?.trim() || headerString(req, 'x-webgis-cwd')?.trim()
+    if (requestCwd) {
+      autoSavePendingCwd.set(sessionId?.trim() || 'anon', requestCwd)
+    }
+
+    if (isWebgisRouteBlocked(pathname)) {
+      return void jsonError(res, 503, 'WebGIS 插件已关闭')
+    }
+
+    for (const r of routeDefs) {
+      if (r.match(pathname, reqMethod)) {
+        const state = stateFor(sessionId)
+        const startedReqAt = performance.now()
+        observeRouteResponse(res, reqMethod, pathname, sessionId, startedReqAt)
+        telemetry.observeRoute(pathname, reqMethod, sessionId, res)
+        await r.h(req, res, url, pathname, sessionId, state, routeApi)
+        return
+      }
+    }
+    notFound(res, 'unknown webgis route')
+  }
+
+  /** 捕获失败的 /webgis/* 请求并写入当前会话消息日志（路由显式记录过的响应会跳过）。 */
+  function observeRouteResponse(
+    res: ServerResponse,
+    method: string,
+    pathname: string,
+    sessionId: string | undefined,
+    startedAt: number,
+  ): void {
+    if (!shouldObserveRoute(method, pathname)) return
+    let captured = ''
+    const origEnd = res.end
+    res.end = function (this: ServerResponse, ...args: unknown[]) {
+      try {
+        if (captured.length < 8192) {
+          const chunk = args[0]
+          let text = ''
+          if (typeof chunk === 'string') text = chunk
+          else if (Buffer.isBuffer(chunk)) text = chunk.toString('utf8')
+          else if (chunk instanceof Uint8Array) text = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString('utf8')
+          if (text) captured += text.slice(0, 8192 - captured.length)
+        }
+      } catch {
+        // 捕获响应体失败不影响正常响应
+      }
+      return (origEnd as (...a: unknown[]) => ServerResponse).apply(this, args)
+    } as typeof res.end
+    res.once('finish', () => {
+      try {
+        if (isResponseLogged(res)) return
+        const status = res.statusCode || 200
+        if (status < 400) return
+        const failure = classifyHttpFailure({
+          method,
+          pathname,
+          status,
+          bodyText: captured,
+          durationMs: performance.now() - startedAt,
+          ts: Date.now(),
+        })
+        messages.record(sessionId, failure)
+      } catch (err) {
+        runtime.logger.warn?.('[webgis] messages route observer failed:', err)
+      }
+    })
+  }
+
+  function getHealth(): DuckMapHealthSnapshot {
+    const engine = getDuckDb(config.duckdb)
+    let totalSse = 0
+    for (const set of sseClients.values()) totalSse += set.size
+    const primarySid = sessionRegistry.activeSessionId ?? strictSessionId ?? null
+    const targetSt = primarySid
+      ? (store.has(primarySid) ? store.get(primarySid) : null)
+      : null
+    let layerCount = 0
+    if (targetSt) {
+      layerCount = targetSt.layers.length
+    } else {
+      for (const st of store.all()) layerCount += st.layers.length
+    }
+    const regList = sessionRegistry.list()
+    return {
+      ok: true,
+      pid: process.pid,
+      instanceId,
+      sessionId: primarySid,
+      uptimeMs: Math.max(0, Date.now() - startedAt),
+      duckdbRunning: engine.isRunning(),
+      duckdbTables: engine.tableNames().length,
+      activeSessions: store.size,
+      registeredSessions: regList.length,
+      dehydratedSessions: regList.filter((r) => r.dehydrated).length,
+      layerCount,
+      layersRev: targetSt?.layersRev ?? 0,
+      sseClients: totalSse,
+      memoryRssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      activeGeoJobs: geoRunner.activeCount,
+      queuedGeoJobs: geoRunner.queuedCount,
+    }
+  }
+
+  function safeRemoveExtractedDir(dir: string | null | undefined): void {
+    if (!dir) return
+    const abs = resolve(dir)
+    const tmpBase = resolve(tmpdir())
+    if (!abs.startsWith(tmpBase + '/') && !abs.startsWith(tmpBase + '\\')) return
+    void rm(abs, { recursive: true, force: true }).catch(() => {})
+  }
+
+  function closeSessionSseClients(sessionId: string, reason: string): void {
+    const clients = sseClients.get(sessionId)
+    if (!clients) return
+    const payload = `event: session_closed\ndata: ${JSON.stringify({ sessionId, instanceId, reason })}\n\n`
+    for (const res of clients) {
+      try {
+        if (!res.writableEnded) {
+          res.write(payload)
+          res.end()
+        }
+      } catch { /* ignore */ }
+    }
+    clients.clear()
+    sseClients.delete(sessionId)
+    sseStateHash.delete(sessionId)
+  }
+
+  function disposeSession(sessionId: string): void {
+    const key = sessionId?.trim() || 'anon'
+    const timer = autoSaveTimers.get(key)
+    if (timer) {
+      clearTimeout(timer)
+      autoSaveTimers.delete(key)
+    }
+    autoSavePendingCwd.delete(key)
+    const st = store.has(key) ? store.get(key) : null
+    if (st) {
+      for (const l of st.layers) dropLayerResources(l)
+      safeRemoveExtractedDir(st.projectExtractedDir)
+      st.projectExtractedDir = null
+    }
+    disposePlansForSession(key)
+    arrowCacheClearSession(key)
+    revokeTile3dTokensForSession(key)
+    revokeHtmlPaneTokensForSession(key)
+    void sqlStudio.disposeSession(key).catch(() => {})
+    closeSessionSseClients(key, 'disposed')
+    commitQueue.disposeSession(key)
+    store.dispose(key)
+    messages.dispose(key)
+    activateGisSessions.delete(key)
+  }
+
+  async function dispose(): Promise<void> {
+    if (dehydrateTimer) {
+      clearInterval(dehydrateTimer)
+      dehydrateTimer = null
+    }
+    for (const timer of autoSaveTimers.values()) clearTimeout(timer)
+    autoSaveTimers.clear()
+    // 进程退出前先冲刷所有活跃会话的工作空间自动保存（`<workdir>/maps/<name>.dmap`）
+    for (const key of store.keys()) {
+      const st = store.has(key) ? store.get(key) : null
+      if (st && hasAutoSaveableContent(st)) {
+        await flushWorkspaceAutoSave(key).catch(() => {})
+      }
+    }
+    // 进程退出前为所有仍在内存中的活跃会话落盘轻量 `.dmap` 快照（遵守 Air-Gapped 与 5MB/7天/30份策略）
+    const snapshotAirGapped = isAirGappedNow()
+    if (!snapshotAirGapped) {
+      for (const key of store.keys()) {
+        if (key === 'anon') continue
+        const st = store.has(key) ? store.get(key) : null
+        if (!st) continue
+        await saveSessionSnapshot(dataDir, key, st, {
+          maxBytes: snapshotMaxBytes,
+          maxAgeMs: snapshotMaxAgeMs,
+          maxCount: snapshotMaxCount,
+          airGapped: false,
+        }).catch(() => {})
+      }
+    }
+    for (const key of store.keys()) {
+      disposeSession(key)
+    }
+    for (const key of [...sseClients.keys()]) {
+      closeSessionSseClients(key, 'shutdown')
+    }
+    sseClients.clear()
+    sseStateHash.clear()
+    commitQueue.disposeAll()
+    disposeAllPlans()
+    await extensions.disposeAll()
+    await geoRunner.dispose()
+    await sqlStudio.disposeAll().catch(() => {})
+    await telemetry.dispose().catch(() => {})
+    messages.disposeAll()
+    await getDuckDb(config.duckdb).close().catch(() => {})
+    await rm(procTempRoot, { recursive: true, force: true }).catch(() => {})
+  }
+
+  return {
+    instanceId,
+    procTempRoot,
+    ...(strictSessionId ? { strictSessionId } : {}),
+    sessionRegistry,
+    runtime,
+    config,
+    routeApi,
+    commitQueue,
+    tools,
+    systemPrompts,
+    extensions,
+    telemetry,
+    getHealth,
+    handleHttpRequest,
+    dehydrateSession,
+    rehydrateSession,
+    resumeSession,
+    listSnapshots: () => listSessionSnapshots(dataDir),
+    flushWorkspaceAutoSave,
+    disposeSession,
+    dispose,
+    messages,
+    analysisActions,
+  }
+}

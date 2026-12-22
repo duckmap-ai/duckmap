@@ -1,0 +1,176 @@
+.noticeBox {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(148, 163, 184, 0.06);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.noticeList {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.noticeList li {
+  margin: 2px 0;
+}
+
+.uidRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.uidCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+
+.uidActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dangerBtn {
+  border-color: rgba(239, 68, 68, 0.45) !important;
+  color: #ef4444 !important;
+}
+
+.feedbackDivider {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.feedbackRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.feedbackSelect {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.ratingGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ratingBtn {
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: transparent;
+  color: inherit;
+  border-radius: 5px;
+  min-width: 26px;
+  height: 26px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ratingBtnActive {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.18);
+  color: #f59e0b;
+  font-weight: 600;
+}
+
+.feedbackTextarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 72px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.feedbackOk {
+  font-size: 12px;
+  color: #16a34a;
+  margin: 4px 0 0;
+}
+
+/* 首次进入 Web 地图窗口的非模态一次性提示条 / One-time non-modal notice on first entry into the Web Map window */
+.firstRunNotice {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 25;
+  width: min(440px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--dm-panel-bg-strong, rgba(18, 25, 38, 0.92));
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--dm-border-strong, rgba(148, 163, 184, 0.28));
+  box-shadow: var(--dm-shadow, 0 8px 24px rgba(0, 0, 0, 0.32));
+  color: var(--dm-text-body, #e7ecf3);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.firstRunTitle {
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 4px;
+  color: var(--dm-text-strong, #ffffff);
+}
+
+.firstRunDesc {
+  color: var(--dm-text-secondary, #b7c4d6);
+  margin: 0 0 10px;
+}
+
+.firstRunActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.firstRunBtn {
+  appearance: none;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-accent-bg, #2563eb);
+  background: var(--dm-accent-bg, #2563eb);
+  color: #ffffff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.firstRunBtn:hover:not(:disabled) {
+  background: var(--dm-accent-bg-hover, #1d4ed8);
+}
+
+.firstRunBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

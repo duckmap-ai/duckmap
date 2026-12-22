@@ -1,0 +1,117 @@
+/**
+ * 消息与诊断日志 HTTP 路由：
+ * - `GET  /webgis/messages`（完整视图 + 诊断元信息）与 `?summary=1`（徽标摘要）；
+ * - `POST /webgis/messages/clear`（清除当前会话消息）；
+ * - `POST /webgis/messages/client`（浏览器端异常与失败上报，带每分钟限流）。
+ */
+import {
+  SESSION_MESSAGE_DIAGNOSTICS_COMMANDS,
+  SESSION_MESSAGE_CLIENT_MAX_PER_MINUTE,
+  isMessageCategory,
+  type ClientMessageReport,
+  type SessionMessageMeta,
+  type SessionMessagesResponse,
+  type SessionMessagesSummaryResponse,
+} from '@duckmap/shared/messages'
+import { json, jsonError, readBody } from '../http-utils.js'
+import type { RouteHandler } from '../route-shared.js'
+import { DUCKMAP_CORE_VERSION } from '../version.js'
+import { parseClientAnalysisReport } from './actions.js'
+import { messagesSidecarPath } from './persist.js'
+
+const MAX_CLIENT_REPORT_BODY = 16 * 1024
+
+function maskSessionId(sessionId: string | undefined): string | undefined {
+  if (!sessionId) return undefined
+  if (sessionId.length <= 8) return sessionId
+  return `${sessionId.slice(0, 4)}…${sessionId.slice(-4)}`
+}
+
+export const handleMessagesGet: RouteHandler = (_req, res, url, _pathname, sessionId, state, api) => {
+  const store = api.messages
+  if (url.searchParams.get('summary') === '1') {
+    const body: SessionMessagesSummaryResponse = { ok: true, summary: store.summary(sessionId) }
+    return void json(res, body)
+  }
+  const view = store.view(sessionId)
+  const meta: SessionMessageMeta = {
+    version: DUCKMAP_CORE_VERSION,
+    hostKind: api.runtime.hostKind,
+    platform: process.platform,
+    arch: process.arch,
+    nodeVersion: process.version,
+    generatedAt: Date.now(),
+    ...(maskSessionId(sessionId) ? { sessionId: maskSessionId(sessionId) } : {}),
+    mapName: state.mapName ?? null,
+    projectPath: state.projectPath ?? null,
+    projectFormat: state.projectFormat ?? null,
+    layerCount: state.layers.length,
+    visibleLayerCount: state.layers.filter((l) => l.visible).length,
+    basemapId: state.basemap?.id ?? null,
+    commandCount: store.commandCount(sessionId),
+    commands: store.commands(sessionId, SESSION_MESSAGE_DIAGNOSTICS_COMMANDS),
+    sidecarPath: messagesSidecarPath(state.projectPath),
+  }
+  const body: SessionMessagesResponse = { ok: true, ...view, meta }
+  json(res, body)
+}
+
+export const handleMessagesClear: RouteHandler = (_req, res, _url, _pathname, sessionId, _state, api) => {
+  const view = api.messages.clear(sessionId)
+  json(res, { ok: true, ...view })
+}
+
+export const handleMessagesClient: RouteHandler = (req, res, _url, _pathname, sessionId, _state, api) => {
+  return void (async () => {
+    let raw: string
+    try {
+      raw = await readBody(req, MAX_CLIENT_REPORT_BODY)
+    } catch (err) {
+      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+    }
+    let data: Partial<ClientMessageReport>
+    try {
+      const parsed = JSON.parse(raw || '{}') as unknown
+      if (typeof parsed !== 'object' || parsed === null) return void jsonError(res, 400, '请求体无效')
+      data = parsed as Partial<ClientMessageReport>
+    } catch {
+      return void jsonError(res, 400, '请求体不是有效 JSON')
+    }
+    const title = typeof data.title === 'string' ? data.title.trim() : ''
+    const hasAnalysis = data.analysis !== undefined
+    if (!title && !hasAnalysis) return void jsonError(res, 400, '缺少消息标题 title')
+    let parsedAnalysis: ReturnType<typeof parseClientAnalysisReport> | null = null
+    if (hasAnalysis) {
+      parsedAnalysis = parseClientAnalysisReport(data.analysis)
+      if (!parsedAnalysis.info) {
+        return void jsonError(res, 400, parsedAnalysis.error ?? 'analysis 载荷无效')
+      }
+    }
+    if (!api.messages.allowClientReport(sessionId)) {
+      return void json(res, { ok: true, skipped: true, reason: 'rate_limited', limitPerMinute: SESSION_MESSAGE_CLIENT_MAX_PER_MINUTE })
+    }
+    if (parsedAnalysis?.info) {
+      const entry = api.analysisActions.reportClient(sessionId, {
+        info: parsedAnalysis.info,
+        ...(title ? { title } : {}),
+        ...(typeof data.detail === 'string' && data.detail ? { detail: data.detail } : {}),
+        ...(isMessageCategory(data.category) ? { category: data.category } : {}),
+        ...(typeof data.code === 'string' && data.code.trim() ? { code: data.code.trim() } : {}),
+      })
+      if (!entry) return void jsonError(res, 400, '分析动作记录失败')
+      return void json(res, { ok: true, id: entry.id, seq: entry.seq })
+    }
+    const category = isMessageCategory(data.category) ? data.category : 'error'
+    const entry = api.messages.record(sessionId, {
+      category,
+      title,
+      detail: typeof data.detail === 'string' ? data.detail : '',
+      source: typeof data.source === 'string' && data.source.trim() ? data.source.trim() : 'ui',
+      sourceKind: 'client',
+      ...(typeof data.code === 'string' && data.code.trim() ? { code: data.code.trim() } : {}),
+      ...(typeof data.durationMs === 'number' && Number.isFinite(data.durationMs) ? { durationMs: data.durationMs } : {}),
+      ...(typeof data.request === 'string' && data.request.trim() ? { request: data.request.trim() } : {}),
+    })
+    json(res, { ok: true, id: entry.id, seq: entry.seq })
+  })()
+}
