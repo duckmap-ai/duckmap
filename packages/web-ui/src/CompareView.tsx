@@ -254,7 +254,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       pitch: initialView.pitch,
       attributionControl: false as const,
       localIdeographFontFamily: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif",
-      preserveDrawingBuffer: true,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
     }
     const left = new maplibregl.Map({ ...common, style: compareMapStyle(leftDef, showBasemap), container: leftEl })
     const right = new maplibregl.Map({ ...common, style: compareMapStyle(rightDef, showBasemap), container: rightEl, interactive: false })

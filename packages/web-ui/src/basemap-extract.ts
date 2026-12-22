@@ -29,7 +29,7 @@
  * Boundary (we are not a scraper): `querySourceFeatures` only covers **loaded tiles** = viewport + buffer,
  * making zero extra network requests and never fetching across zoom levels.
  */
-import type { Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
+import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
 import { uiText } from './ui-locale.js'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 
@@ -114,10 +114,10 @@ function geometryKey(g: Geometry | null | undefined): string {
  * Deduplicate: prefer `feature.id` (present on ~100% of tile features), falling back to geometry fingerprint.
  * Tile buffers cause cross-boundary features to appear in adjacent tiles (~1% duplicate rate in practice).
  */
-export function dedupeFeatures(features: MapGeoJSONFeature[]): MapGeoJSONFeature[] {
+export function dedupeFeatures(features: GeoJSONFeature[]): GeoJSONFeature[] {
   const seenId = new Set<string | number>()
   const seenGeom = new Set<string>()
-  const out: MapGeoJSONFeature[] = []
+  const out: GeoJSONFeature[] = []
   for (const f of features) {
     if (f.id != null) {
       const k = typeof f.id === 'number' ? `n${f.id}` : `s${f.id}`
@@ -135,7 +135,7 @@ export function dedupeFeatures(features: MapGeoJSONFeature[]): MapGeoJSONFeature
 }
 
 /** 要素的 name 属性（去空白）。 / Trimmed `name` property of a feature. */
-function nameOf(f: MapGeoJSONFeature): string {
+function nameOf(f: GeoJSONFeature): string {
   const n = (f.properties as Record<string, unknown> | null)?.name
   return typeof n === 'string' ? n.trim() : ''
 }
@@ -150,9 +150,9 @@ function nameOf(f: MapGeoJSONFeature): string {
  * 归组键含 `source_layer`：全量导出时，"人民公园"这个公园面和一个同名 POI 不该被合并。
  * Grouping key includes `source_layer` so a park polygon and a same-named POI are not merged during full export.
  */
-export function groupFeaturesByName(features: MapGeoJSONFeature[]): Feature[] {
-  const groups = new Map<string, MapGeoJSONFeature[]>()
-  const unnamed: MapGeoJSONFeature[] = []
+export function groupFeaturesByName(features: GeoJSONFeature[]): Feature[] {
+  const groups = new Map<string, GeoJSONFeature[]>()
+  const unnamed: GeoJSONFeature[] = []
   for (const f of features) {
     const n = nameOf(f)
     if (!n) { unnamed.push(f); continue }
@@ -229,12 +229,12 @@ export function extractBasemapFeatures(map: MapLibreMap, rawOpts?: ExtractOption
 
   let source = ''
   const usedLayers: string[] = []
-  let hits: MapGeoJSONFeature[] = []
+  let hits: GeoJSONFeature[] = []
   for (const layerName of wanted) {
-    let found: MapGeoJSONFeature[] = []
+    let found: GeoJSONFeature[] = []
     for (const id of vectorSources) {
       if (!map.getSource(id)) continue
-      let got: MapGeoJSONFeature[] = []
+      let got: GeoJSONFeature[] = []
       try {
         got = map.querySourceFeatures(id, { sourceLayer: layerName })
       } catch {
@@ -297,7 +297,7 @@ export function extractBasemapFeatures(map: MapLibreMap, rawOpts?: ExtractOption
   }
 
   // 按几何分成点/线/面（几何族取自要素本身，不信任图层目录 —— 同一个图层里也可能混类型） / Bucket into point/line/polygon by actual feature geometry (a single layer may mix geometry types)
-  const buckets: Record<GeometryKind, MapGeoJSONFeature[]> = { point: [], line: [], polygon: [] }
+  const buckets: Record<GeometryKind, GeoJSONFeature[]> = { point: [], line: [], polygon: [] }
   for (const f of filtered) {
     const k = geometryKind((f.geometry as { type?: string } | null)?.type)
     if (k) buckets[k].push(f)

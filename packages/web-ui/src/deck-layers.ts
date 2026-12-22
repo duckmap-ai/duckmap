@@ -14,11 +14,11 @@
  * 缩放流畅无重算），本模块当前不被任何代码引用、不进 bundle，仅保留作 deck.gl 集成的
  * 参考入口与可复用模式：
  * Heatmaps now use native MapLibre rendering; this module is unreferenced and excluded from bundles,
- * kept as a reference for `MapboxOverlay({ interleaved: true })` and pure-function deck layer factories:
- * - 集成：`@deck.gl/mapbox` 的 `MapboxOverlay({ interleaved: true })`（共享 maplibre WebGL 上下文，
+ * kept as a reference for `MapLibreOverlay({ interleaved: true })` and pure-function deck layer factories:
+ * - 集成：`@deck.gl/maplibre` 的 `MapLibreOverlay({ interleaved: true })`（共享 maplibre WebGL 上下文，
  *   截图/像素拾取同 canvas；样式切换后自动重注入，见 MapView 曾有实现），`map.addControl(overlay)` 挂载，
  *   `overlay.setProps({ layers })` 推送图层；
- *   Integration via `MapboxOverlay({ interleaved: true })` sharing MapLibre's WebGL context;
+ *   Integration via `MapLibreOverlay({ interleaved: true })` sharing MapLibre's WebGL context;
  * - 图层：`@deck.gl/layers` / `@deck.gl/aggregation-layers` 按需引入，props 纯函数构造可单测。
  *   Pure-function props builders for unit testing.
  *

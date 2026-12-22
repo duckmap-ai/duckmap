@@ -12,9 +12,9 @@
  *
  * 管理三块状态：
  * Manages three state areas:
- *  - deck 出图（arc/trips/wall/radial 特效）：MapboxOverlay（interleaved 共享 maplibre WebGL 上下文）
+ *  - deck 出图（arc/trips/wall/radial 特效）：MapLibreOverlay（interleaved 共享 maplibre WebGL 上下文）
  *    + 注册表 + 图层实例缓存 + trips 轨迹 rAF 动画循环；
- *    Visualization layers (arc/trips/wall/radial): interleaved MapboxOverlay + registry + layer cache + trips rAF loop;
+ *    Visualization layers (arc/trips/wall/radial): interleaved MapLibreOverlay + registry + layer cache + trips rAF loop;
  *  - deck 原始数据路径（>10 万点/大文件 arrow / materialized geojson）：zoom 分级密度拉取 / 预取、
  *    arrow 表缓存、rebuild 合并 spec；
  *    Raw large-layer path (>100k features Arrow / materialized GeoJSON): zoom-tiered fetch/prefetch, Arrow table cache, spec rebuild;
@@ -27,7 +27,8 @@
  * Boundary: value-imports heavy deck/Arrow dependencies for `deck.js`; MapLibre is type-imported only.
  */
 import { apiFetch } from '../api-client.js'
-import { MapboxOverlay } from '@deck.gl/mapbox'
+import { uiText } from '../ui-locale.js'
+import { MapLibreOverlay } from '@deck.gl/maplibre'
 import type { Layer as DeckLayer } from '@deck.gl/core'
 import {
   formatTripsTimestamp,
@@ -62,6 +63,14 @@ export interface DeckControllerHost {
   onArrowFallbackGeojson?(id: string, fc: FeatureCollection): void
   /** 错误日志出口（默认 console.warn 语义；MapView 一般不传）。 / Optional error logger (defaults to `console.warn`). */
   onError?(msg: string, ...args: unknown[]): void
+  /** interleaved deck overlay 不可用（WebGL2 缺失或初始化失败）时回调，供宿主展示明确提示。 / Called when the interleaved deck overlay is unavailable (WebGL2 missing or init failed), so the host can surface a clear message. */
+  onOverlayUnavailable?(reason: string): void
+}
+
+/** deck overlay 可用状态（诊断/宿主提示用）。 / Deck overlay availability state (for diagnostics / host messaging). */
+export interface DeckOverlayStatus {
+  state: 'idle' | 'ready' | 'unavailable'
+  reason: string | null
 }
 
 /**
@@ -70,6 +79,17 @@ export interface DeckControllerHost {
  * Deck picking tolerance in pixels (matches MapLibre's 8px `PICK_TOLERANCE_PX` for consistent click feel).
  */
 const DECK_PICK_RADIUS_PX = 8
+
+/**
+ * `@deck.gl/maplibre` 的 interleaved overlay 只在 `map.isStyleLoaded()` 为真时注入 layer group，
+ * 而 MapLibre 的 `isStyleLoaded()` 会等到底图 source 瓦片/字体/图像全部加载完成；若样式的
+ * `styledata`/`sourcedata` 事件在最终就绪前已结束，layer group 可能一直不被加入。
+ * 本地兜底：在 `style.load` / `sourcedata` 与有限次退避定时器里重新下发 layers 以触发重新解析。
+ * Bounded retry delays (ms) for re-resolving map layer groups after style/source readiness.
+ */
+const OVERLAY_RETRY_DELAYS_MS = [250, 500, 1000, 2000, 4000, 8000] as const
+/** 兜底 layer group id 前缀（@deck.gl/maplibre 内部常量，用于判断是否已成功注入）。 / @deck.gl/maplibre layer group id prefix for resolving status. */
+const OVERLAY_LAYER_GROUP_PREFIX = 'deck-maplibre-layer-group'
 
 /** deck overlay 点选命中信息（MapView 只消费这三个字段；缺 overlay/异常返回 null）。 / Deck overlay pick hit result consumed by MapView. */
 export interface DeckPickHit {
@@ -121,8 +141,20 @@ export class DeckController {
   private readonly host: DeckControllerHost
   /** maplibre map（MapView 建图后 setMap 注入；ensureOverlay/syncRawTiers/upsertRaw 需要）。 / MapLibre map instance injected via `setMap`. */
   private map: MapLibreMap | null = null
-  /** deck.gl 出图：MapboxOverlay（interleaved 共享 maplibre WebGL 上下文）+ 出图注册表。 / Interleaved MapboxOverlay sharing MapLibre's WebGL context. */
-  private overlay: MapboxOverlay | null = null
+  /** deck.gl 出图：MapLibreOverlay（interleaved 共享 maplibre WebGL 上下文）+ 出图注册表。 / Interleaved MapLibreOverlay sharing MapLibre's WebGL context. */
+  private overlay: MapLibreOverlay | null = null
+  /** overlay 不可用原因（WebGL2 缺失/初始化失败），避免重复尝试与重复告警。 / Cached unavailability reason to avoid repeated init attempts/alerts. */
+  private overlayUnavailableReason: string | null = null
+  /** overlay 状态（诊断用）。 / Overlay availability state (diagnostics). */
+  private overlayStatus: DeckOverlayStatus = { state: 'idle', reason: null }
+  /** 是否仍有 layer group 待注入（style 未就绪或 group 尚未出现）。 / Whether a layer group is still pending injection. */
+  private overlayLayersPending = false
+  /** 当前绑定样式兜底监听的 map（换图/释放时解绑）。 / Map bound to style fallback listeners. */
+  private overlayFallbackMap: MapLibreMap | null = null
+  /** 有限次退避定时器与尝试计数。 / Bounded retry timer and attempt counter. */
+  private overlayRetryTimer: ReturnType<typeof setTimeout> | null = null
+  private overlayRetryAttempt = 0
+  private overlayRetryExhaustedLogged = false
   /** deck 出图注册表：图层 id → 出图 spec（仅 deck 模式图层在此；其余模式走 maplibre 渲染）。 / Deck chart registry: layer ID -> DeckChartSpec. */
   private deckRegistry: Record<string, DeckChartSpec> = {}
   /** deck 图层缓存：图层 id → 已构造的 deck 层实例（同步时整体下发，避免每帧重建）。 / Built deck layer instances cached by layer ID. */
@@ -169,7 +201,19 @@ export class DeckController {
 
   /** 注入 maplibre map（MapView 建图后调用；换图时也可重注入）。 / Inject MapLibre map instance after creation or recreation. */
   setMap(map: MapLibreMap | null): void {
+    if (this.map !== map) {
+      this.detachOverlayStyleFallbacks()
+      this.cancelOverlayRetry()
+      this.overlayUnavailableReason = null
+      this.overlayStatus = { state: this.overlay ? 'ready' : 'idle', reason: null }
+      this.overlayLayersPending = false
+    }
     this.map = map
+  }
+
+  /** 当前 deck overlay 可用状态（供宿主诊断/提示）。 / Current deck overlay availability (host diagnostics). */
+  getOverlayStatus(): DeckOverlayStatus {
+    return this.overlayStatus
   }
 
   /** 错误日志出口：host 有 onError 走它，否则 console.warn（原 MapView 直接 console.warn 的语义）。 / Route warnings through `host.onError` or `console.warn`. */
@@ -216,13 +260,32 @@ export class DeckController {
     this.deckLayerCache[spec.id] = makeDeckChartLayers(spec, 0)
   }
 
-  /** 确保 deck overlay 存在：map 样式已就绪或已加载即创建（MapLibre 的 map.loaded() 在底图瓦片加载中会返回 false）。 / Lazily create interleaved MapboxOverlay once map style or tiles are loaded. */
-  ensureOverlay(): MapboxOverlay | null {
+  /** 确保 deck overlay 存在：map 样式已就绪或已加载即创建（MapLibre 的 map.loaded() 在底图瓦片加载中会返回 false）。 / Lazily create interleaved MapLibreOverlay once map style or tiles are loaded. */
+  ensureOverlay(): MapLibreOverlay | null {
     if (this.overlay) return this.overlay
     const map = this.map
-    if (!map || (!map.isStyleLoaded() && !map.loaded())) return null
+    if (!map) return null
+    if (this.overlayUnavailableReason) return null
+    if (!map.isStyleLoaded() && !map.loaded()) {
+      this.scheduleOverlayRetry()
+      return null
+    }
+    // @deck.gl/maplibre interleaved 依赖 WebGL2；提前探测并给出明确原因，避免构造失败后静默丢失图层。
+    // @deck.gl/maplibre interleaved requires WebGL2; probe first so failures surface a clear reason instead of silently dropping layers.
+    let webgl2: WebGL2RenderingContext | null = null
     try {
-      const overlay = new MapboxOverlay({
+      webgl2 = map.getCanvas().getContext('webgl2') as WebGL2RenderingContext | null
+    } catch {
+      webgl2 = null
+    }
+    if (!webgl2) {
+      return this.markOverlayUnavailable(uiText(
+        '当前浏览器/设备不支持 WebGL2，Deck 图层无法渲染。',
+        'This browser/device does not support WebGL2; Deck layers cannot render.',
+      ))
+    }
+    try {
+      const overlay = new MapLibreOverlay({
         interleaved: true,
         // deck 出图渲染错误（如个别要素坐标非法）默认会让 interleaved 帧中断、整图停画， / A deck rendering error (e.g. one feature with invalid coordinates) aborts the interleaved frame and freezes the whole map by default,
         // 只有刷新网页才恢复——挂 onError 把错误拦截为日志，其余图层继续渲染。 / recoverable only by reloading the page — attaching onError intercepts it as a log entry so the other layers keep rendering.
@@ -230,11 +293,134 @@ export class DeckController {
       })
       map.addControl(overlay)
       this.overlay = overlay
+      this.overlayUnavailableReason = null
+      this.overlayStatus = { state: 'ready', reason: null }
+      this.overlayLayersPending = false
+      this.attachOverlayStyleFallbacks(map)
       return overlay
     } catch (err) {
-      this.warn('[MapView] deck.gl overlay 初始化失败', err)
-      return null
+      const detail = err instanceof Error ? err.message : String(err)
+      return this.markOverlayUnavailable(uiText(
+        `Deck 图层初始化失败：${detail}`,
+        `Deck overlay initialization failed: ${detail}`,
+      ), err)
     }
+  }
+
+  /** 标记 overlay 不可用：记录状态、写清晰日志并通知宿主（仅一次，避免重复告警）。 / Mark overlay unavailable once with status, clear log and host callback. */
+  private markOverlayUnavailable(reason: string, err?: unknown): null {
+    this.overlayUnavailableReason = reason
+    this.overlayStatus = { state: 'unavailable', reason }
+    this.overlayLayersPending = false
+    this.cancelOverlayRetry()
+    this.detachOverlayStyleFallbacks()
+    if (err !== undefined) this.warn(`[MapView] ${reason}`, err)
+    else this.warn(`[MapView] ${reason}`)
+    try {
+      this.host.onOverlayUnavailable?.(reason)
+    } catch { /* 宿主回调异常不应影响地图主流程 / Host callback errors must not break the map */ }
+    return null
+  }
+
+  /** 当前 maplibre 样式中是否已存在 deck layer group。 / Whether a deck layer group exists in the current MapLibre style. */
+  private hasOverlayLayerGroup(map: MapLibreMap): boolean {
+    try {
+      return map.getLayersOrder().some((id) => id.startsWith(OVERLAY_LAYER_GROUP_PREFIX))
+    } catch {
+      return false
+    }
+  }
+
+  /** 绑定样式就绪兜底事件（style.load / sourcedata）。 / Bind style/source readiness fallback listeners. */
+  private attachOverlayStyleFallbacks(map: MapLibreMap): void {
+    if (this.overlayFallbackMap === map) return
+    this.detachOverlayStyleFallbacks()
+    this.overlayFallbackMap = map
+    map.on('style.load', this.handleOverlayStyleLoad)
+    map.on('sourcedata', this.handleOverlaySourceData)
+  }
+
+  /** 解绑样式兜底事件。 / Detach style fallback listeners. */
+  private detachOverlayStyleFallbacks(): void {
+    const map = this.overlayFallbackMap
+    if (!map) return
+    try {
+      map.off('style.load', this.handleOverlayStyleLoad)
+      map.off('sourcedata', this.handleOverlaySourceData)
+    } catch { /* ignore */ }
+    this.overlayFallbackMap = null
+  }
+
+  private readonly handleOverlayStyleLoad = (): void => {
+    const map = this.map
+    if (!map || !this.overlay) return
+    this.overlayLayersPending = true
+    this.overlayRetryAttempt = 0
+    this.overlayRetryExhaustedLogged = false
+    this.retryOverlayResolution()
+  }
+
+  private readonly handleOverlaySourceData = (): void => {
+    const map = this.map
+    if (!map || !this.overlay || !this.overlayLayersPending) return
+    if (!map.isStyleLoaded()) return
+    this.retryOverlayResolution()
+  }
+
+  private retryOverlayResolution(): void {
+    const map = this.map
+    const overlay = this.overlay
+    if (!map || !overlay) return
+    if (!map.isStyleLoaded()) {
+      this.scheduleOverlayRetry()
+      return
+    }
+    this.cancelOverlayRetry()
+    try {
+      this.pushOverlayLayers(overlay)
+    } catch (err) {
+      this.warn('[MapView] 重新解析 deck.gl 图层组失败', err)
+    }
+  }
+
+  private cancelOverlayRetry(): void {
+    if (this.overlayRetryTimer != null) {
+      clearTimeout(this.overlayRetryTimer)
+      this.overlayRetryTimer = null
+    }
+  }
+
+  /** 有界退避重试：待样式就绪后重新下发 layers，触发 @deck.gl/maplibre 重新解析 layer group。 / Bounded backoff retry to re-push layers once the style is ready. */
+  private scheduleOverlayRetry(): void {
+    if (this.overlayRetryTimer != null) return
+    if (!this.map || this.overlayUnavailableReason) return
+    if (this.overlayRetryAttempt >= OVERLAY_RETRY_DELAYS_MS.length) {
+      if (!this.overlayRetryExhaustedLogged) {
+        this.overlayRetryExhaustedLogged = true
+        this.warn('[MapView] MapLibre 样式/图层组尚未就绪，自动重试次数已用尽；将继续等待后续 style.load / sourcedata 事件恢复')
+      }
+      return
+    }
+    const delay = OVERLAY_RETRY_DELAYS_MS[this.overlayRetryAttempt]!
+    this.overlayRetryAttempt += 1
+    this.overlayRetryTimer = setTimeout(() => {
+      this.overlayRetryTimer = null
+      const map = this.map
+      if (!map || this.overlayUnavailableReason) return
+      if (!this.overlay) {
+        if (!map.isStyleLoaded() && !map.loaded()) {
+          this.scheduleOverlayRetry()
+          return
+        }
+        this.syncLayers()
+        return
+      }
+      if (!map.isStyleLoaded()) {
+        this.scheduleOverlayRetry()
+        return
+      }
+      this.retryOverlayResolution()
+    }, delay)
   }
 
   /** 图层叠放顺序（来自注册表数组顺序，末尾 = 最上层）。deck 内没有 moveLayer，只能靠数组次序。 / Layer stacking order (last = topmost; deck orders strictly by array position). */
@@ -276,12 +462,17 @@ export class DeckController {
     return [...this.extensionOverlayLayers.keys()]
   }
 
-  /** 把注册表里的全部 deck 图层一次性下发到 MapboxOverlay（缺 overlay 则尝试惰性创建，避免注册早于 load 被丢）。
+  /** 把注册表里的全部 deck 图层一次性下发到 MapLibreOverlay（缺 overlay 则尝试惰性创建，避免注册早于 load 被丢）。
    *  按 order 排序；order 里没有的层（如 Arrow raw 层）排在后面。扩展叠加层与点选高亮层追加在最后。
-   *  Push all cached deck layers to MapboxOverlay sorted by `order`, with extension overlay and selection highlight layers appended last. */
+   *  Push all cached deck layers to MapLibreOverlay sorted by `order`, with extension overlay and selection highlight layers appended last. */
   syncLayers(): void {
     const overlay = this.ensureOverlay()
     if (!overlay) return
+    this.pushOverlayLayers(overlay)
+  }
+
+  /** 构建并下发图层列表；若样式未就绪或 layer group 尚未注入，启动有界重试兜底。 / Build & push layer list; schedule bounded retry when style/group is not ready. */
+  private pushOverlayLayers(overlay: MapLibreOverlay): void {
     const cache = this.deckLayerCache
     const ordered = this.order.filter((id) => cache[id] !== undefined)
     const seen = new Set(ordered)
@@ -292,6 +483,20 @@ export class DeckController {
     const sel = makeSelectionLayers(this.selection)
     const focus = makeSelectionLayers(this.focusSelection, 'bright')
     overlay.setProps({ layers: [...layers, ...extensionOverlays, ...sel, ...focus] })
+
+    const map = this.map
+    if (!map) return
+    const needsGroup = layers.length + extensionOverlays.length + sel.length + focus.length > 0
+    const groupReady = !needsGroup || (map.isStyleLoaded() && this.hasOverlayLayerGroup(map))
+    if (groupReady) {
+      this.overlayLayersPending = false
+      this.overlayRetryAttempt = 0
+      this.overlayRetryExhaustedLogged = false
+      this.cancelOverlayRetry()
+    } else {
+      this.overlayLayersPending = true
+      this.scheduleOverlayRetry()
+    }
   }
 
   /** 某 id 的可见范围（deck 出图注册表优先，其次 raw 注册表）；无限制返回 undefined。 / Get zoom range for `id` (from deck chart registry or raw registry). */
@@ -875,6 +1080,8 @@ export class DeckController {
    *  （不做 map.remove——地图生命周期归 MapView）。
    *  Dispose controller: cancel rAF & retry timers, clear caches/listeners, and release overlay/map refs (MapView owns `map.remove`). */
   dispose(): void {
+    this.detachOverlayStyleFallbacks()
+    this.cancelOverlayRetry()
     if (this.tripsRaf != null) cancelAnimationFrame(this.tripsRaf)
     this.tripsRaf = null
     this.tripsDatasetCache = {}
@@ -886,6 +1093,9 @@ export class DeckController {
     this.extensionOverlayLayers.clear()
     this.lastLayers = []
     this.overlay = null
+    this.overlayUnavailableReason = null
+    this.overlayStatus = { state: 'idle', reason: null }
+    this.overlayLayersPending = false
     this.map = null
   }
 }

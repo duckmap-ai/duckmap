@@ -17,12 +17,12 @@
  *  - bright focus (`bright`): bright-blue outline for Pan-mode left-click picks and table-row clicks.
  *
  * 为什么 deck 也要单独有一份：
- * maplibre 的 `moveLayer` 只能调整 **maplibre 自己的** 图层顺序；deck 图层画在 MapboxOverlay 的
+ * maplibre 的 `moveLayer` 只能调整 **maplibre 自己的** 图层顺序；deck 图层画在 MapLibreOverlay 的
  * group 自定义层里（deck.gl 的 `resolveLayerGroups` 在 group 不存在时会 `map.addLayer` 补一个，
  * 补出来的 group 直接落在栈顶），一旦它压在 gis-sel 之上，maplibre 侧怎么置顶都盖不回来 ——
  * 表现就是「高亮面被原图层盖住」。
  * 因此：由 deck 渲染器画的图层命中后由本模块叠放在最顶。
- * Why deck needs its own highlight layers: MapLibre's `moveLayer` cannot reorder above `MapboxOverlay`'s
+ * Why deck needs its own highlight layers: MapLibre's `moveLayer` cannot reorder above `MapLibreOverlay`'s
  * top-level custom group layer, so deck-picked features must be highlighted on top within deck itself.
  *
  * 混合几何分族独立图层 ID：

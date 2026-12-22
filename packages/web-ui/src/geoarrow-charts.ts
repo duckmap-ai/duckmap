@@ -10,7 +10,7 @@
  * deck.gl GeoArrow 图层构造：大文件点/线图层按 Arrow 二进制直吃（@geoarrow/deck.gl-geoarrow）。
  *
  * >10 万图层走「deck 原始数据」渲染路径时，客户端 fetch /webgis/arrow → tableFromIPC 还原 GeoArrow
- * Table（ARROW:extension:name 定位几何列）→ 这里按几何类型构造对应 GeoArrow 图层，挂 MapboxOverlay。
+ * Table（ARROW:extension:name 定位几何列）→ 这里按几何类型构造对应 GeoArrow 图层，挂 MapLibreOverlay。
  *
  * - 点 → GeoArrowScatterplotLayer
  * - 线 → GeoArrowPathLayer（无 worker 依赖）
@@ -25,7 +25,7 @@
  *
  * deck.gl GeoArrow layer construction: large point/line layers consume Arrow binary directly (@geoarrow/deck.gl-geoarrow).
  * When layers above 100k use the "deck raw data" rendering path, the client fetches /webgis/arrow -> tableFromIPC restores a GeoArrow Table
- * (ARROW:extension:name locates the geometry column) -> this module builds the matching GeoArrow layer by geometry type and mounts it on MapboxOverlay.
+ * (ARROW:extension:name locates the geometry column) -> this module builds the matching GeoArrow layer by geometry type and mounts it on MapLibreOverlay.
  * - point -> GeoArrowScatterplotLayer
  * - line -> GeoArrowPathLayer (no worker dependency)
  * - polygon -> GeoArrowPolygonLayer (threads' node builtin is shimmed via tsdown NODE_SHIMS; the earcut worker is self-hosted)

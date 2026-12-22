@@ -12,9 +12,9 @@
  *
  * 特性：
  * Features:
- * - 独立 `MapboxOverlay({ interleaved: false, effects: [lightingEffect] })`，与 MapLibre 相机同步，
- *   避免 MapLibre v4 interleaved 深度缓冲裁剪，同时获得三维环境光 + 主方向光质感；
- *   Separate non-interleaved `MapboxOverlay` with ambient + directional lighting synced to MapLibre's camera (avoids MapLibre v4 depth-buffer clipping);
+ * - 独立 `MapLibreOverlay({ interleaved: false, effects: [lightingEffect] })`，与 MapLibre 相机同步，
+ *   避免 MapLibre interleaved 深度缓冲裁剪，同时获得三维环境光 + 主方向光质感；
+ *   Separate non-interleaved `MapLibreOverlay` with ambient + directional lighting synced to MapLibre's camera (avoids MapLibre depth-buffer clipping);
  * - 自托管 Draco WASM 解码器（`/webgis/draco_wasm_wrapper.js` + `/webgis/draco_decoder.wasm`），离线/受限网零外网依赖；
  *   Self-hosted Draco WASM decoder (`/webgis/draco_*`) for offline/restricted networks;
  * - 支持公开 HTTP(S) `tileset.json`、宿主机令牌化本地目录、Cesium Ion（`CesiumIonLoader`）与 Google Photorealistic 3D Tiles；
@@ -24,7 +24,7 @@
  */
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { AmbientLight, DirectionalLight, LightingEffect } from '@deck.gl/core'
-import { MapboxOverlay } from '@deck.gl/mapbox'
+import { MapLibreOverlay } from '@deck.gl/maplibre'
 import { Tile3DLayer } from '@deck.gl/geo-layers'
 import { CesiumIonLoader, Tiles3DLoader } from '@loaders.gl/3d-tiles'
 import type { LayerSummary } from '../gis-types.js'
@@ -97,7 +97,7 @@ function extractTilesetView(layerId: string, name: string, tileset: unknown): Ti
 
 export function createTile3DController(): Tile3DController {
   let map: MapLibreMap | null = null
-  let overlay: MapboxOverlay | null = null
+  let overlay: MapLibreOverlay | null = null
   let keys: Tile3DKeys = { cesiumIonToken: '', googleMapsApiKey: '' }
   let currentLayers: LayerSummary[] = []
   let exportHidden: ReadonlySet<string> | null = null
@@ -106,10 +106,10 @@ export function createTile3DController(): Tile3DController {
   const loadedTargets = new Map<string, Tile3DLoadedInfo>()
   const reportedErrorLayers = new Set<string>()
 
-  const ensureOverlay = (): MapboxOverlay | null => {
+  const ensureOverlay = (): MapLibreOverlay | null => {
     if (!map) return null
     if (!overlay) {
-      overlay = new MapboxOverlay({
+      overlay = new MapLibreOverlay({
         interleaved: false,
         effects: [makeLightingEffect()],
       })

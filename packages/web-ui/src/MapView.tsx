@@ -1019,6 +1019,7 @@ export function MapView({
         getSessionId: () => sessionRef.current,
         getCachedData: (id) => dataCache.current[id] ?? renderCache.current[id],
         onArrowFallbackGeojson: (id, fc) => { dataCache.current[id] = fc },
+        onOverlayUnavailable: (reason) => { showFileEntryToast('fail', reason, 6500) },
       })
       if (stRenderThresholdRef.current != null) {
         deckRef.current.setSampleThreshold(stRenderThresholdRef.current)
@@ -1042,8 +1043,10 @@ export function MapView({
       deck.setMap(map)
       // interleaved overlay 需 WebGL painter 与样式就绪：MapLibre 的 map.loaded() 在底图瓦片加载中会返回 false， / Interleaved overlay needs the WebGL painter and a ready style: MapLibre's map.loaded() returns false while basemap tiles are loading,
       // 若此前 'load' 事件已触发，仅挂 once('load') 会永久失联——改用 isStyleLoaded() || loaded() + idle 兜底。 / and if 'load' already fired earlier, once('load') alone would never resolve — fall back to isStyleLoaded() || loaded() + idle.
-      if (map.isStyleLoaded() || map.loaded()) deck.ensureOverlay()
-      else map.once('idle', () => { deckRef.current?.ensureOverlay(); deckRef.current?.syncLayers() })
+      deck.ensureOverlay()
+      if (!map.isStyleLoaded() && !map.loaded()) {
+        map.once('idle', () => { deckRef.current?.ensureOverlay(); deckRef.current?.syncLayers() })
+      }
       return deck
     } catch (err) {
       console.warn('[MapView] deck chunk 加载失败，本轮跳过该图层（下轮图层状态变更时重试）', err)
@@ -1145,7 +1148,7 @@ export function MapView({
       localIdeographFontFamily: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif",
       // 必须保留绘制缓冲区：否则浏览器合成后清空 WebGL buffer， / The drawing buffer must be preserved: otherwise the browser clears the WebGL buffer after compositing and
       // getCanvas().toDataURL() 截图是空白（点击截图就只剩合成上去的图钉）。 / getCanvas().toDataURL() screenshots come out blank (only the composited map pin remains).
-      preserveDrawingBuffer: true,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
     })
     mapRef.current = map
     setMapInst(map)
