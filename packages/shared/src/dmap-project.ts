@@ -25,6 +25,7 @@ import type { BaseMapCrs } from './basemaps.js'
 import type { ChartSymbolSpec, LayerVisualStyle } from './map-style-presets.js'
 import type { OverlayService } from './webgis-services.js'
 import type { DisplayMode } from './wire-types.js'
+import { pickLocalized, type DuckMapLocale } from './locale.js'
 
 /** 当前写入的 `.dmap` 扩展协议版本号。 */
 export const DMAP_SCHEMA_VERSION = 2 as const
@@ -71,6 +72,24 @@ export function isUnsupportedRgisFileName(nameOrPath: string): boolean {
 /** 打开 .rgis / .rgisx 时的统一拒绝文案。 */
 export const RGIS_OPEN_UNSUPPORTED_MESSAGE =
   '打开暂不支持 .rgis / .rgisx 文件，请使用 .dmap / .dmapkg 或 .rgispkg 地图文件。'
+
+/** 本地化旧版 .duckmap 拒绝文案。 / Localized rejection text for legacy .duckmap files. */
+export function legacyDmapUnsupportedMessage(locale: DuckMapLocale = 'zh'): string {
+  return pickLocalized(
+    locale,
+    '旧版 .duckmap / .duckmap.zip 格式已不再支持，请使用新版 .dmap（轻量）或 .dmapkg（便携地图包）',
+    'Legacy .duckmap / .duckmap.zip files are no longer supported. Use the new .dmap (lightweight) or .dmapkg (portable package) format.',
+  )
+}
+
+/** 本地化 `.rgis` / `.rgisx` 打开拒绝文案。 / Localized rejection text for opening .rgis / .rgisx. */
+export function rgisOpenUnsupportedMessage(locale: DuckMapLocale = 'zh'): string {
+  return pickLocalized(
+    locale,
+    RGIS_OPEN_UNSUPPORTED_MESSAGE,
+    'Opening .rgis / .rgisx files is not supported. Use .dmap / .dmapkg or .rgispkg map files instead.',
+  )
+}
 
 /** 空间项目保存/另存为格式枚举（内部/历史兼容 4 种）。 */
 export type ProjectExportFormat = 'dmap' | 'dmapkg' | 'rgis' | 'rgispkg'

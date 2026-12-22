@@ -20,6 +20,8 @@ import type { CoreToolHost as Context } from './runtime/core-tool.js'
 import { defineCoreTool as defineTool } from './runtime/core-tool.js'
 import type { JsonValue } from './runtime/tool-def.js'
 import type { FeatureCollection } from 'geojson'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from './runtime-error-i18n.js'
 import type { DisplayMode } from './geo-processing.js'
 import {
   defaultWeightFor, minMax, opAverageNearestNeighbor, opKernelDensity, opLocalMoranI, opMoranI,
@@ -62,7 +64,7 @@ const IDENT_RE = /^(objectid|fid|gid|ogc_fid|id|uuid|.*_id|.*id|code|.*code|.*�
 
 /** 扫描图层属性里的数值字段（含空值率/分布/唯一值），并给出推荐与排除原因。 / Scan numeric fields in layer properties (null rate/distribution/unique values) and provide recommendations and exclusion reasons.
  *  （统计指数目录 geo-indices.ts 的通用体检复用它——只判定、不计算。） / (The generic diagnostics in the index catalog geo-indices.ts reuse this — judgment only, no computation.) */
-export function inspectFields(fc: FeatureCollection): { recommended: FieldReport[]; excluded: FieldReport[] } {
+export function inspectFields(fc: FeatureCollection, locale: DuckMapLocale = 'zh'): { recommended: FieldReport[]; excluded: FieldReport[] } {
   const feats = fc.features
   const n = feats.length
   const keys = new Set<string>()
@@ -104,11 +106,11 @@ export function inspectFields(fc: FeatureCollection): { recommended: FieldReport
     }
     let why: string | undefined
     // 标识/编码列优先按「无空间意义」排除（即使是数值型 ID 也一样），比「非数值字段」更能说明原因。 / Identifier/code columns are excluded first as "spatially meaningless" (even numeric IDs), which explains the reason better than "non-numeric field".
-    if (IDENT_RE.test(field)) why = '标识/编码列（ID、代码等，无空间意义）'
-    else if (nonNumeric > 0 && valid === 0) why = '非数值字段'
-    else if (valid < 3) why = `有效数值过少（${valid} 个）`
-    else if (report.unique <= 1) why = '取值恒定（方差为 0）'
-    else if (nullRate > 0.5) why = `空值/无效值过多（${Math.round(nullRate * 100)}%）`
+    if (IDENT_RE.test(field)) why = pickLocalized(locale, '标识/编码列（ID、代码等，无空间意义）', 'Identifier/code column (ID, code, etc.; no spatial meaning)')
+    else if (nonNumeric > 0 && valid === 0) why = pickLocalized(locale, '非数值字段', 'Non-numeric field')
+    else if (valid < 3) why = pickLocalized(locale, `有效数值过少（${valid} 个）`, `Too few valid numeric values (${valid})`)
+    else if (report.unique <= 1) why = pickLocalized(locale, '取值恒定（方差为 0）', 'Constant value (variance 0)')
+    else if (nullRate > 0.5) why = pickLocalized(locale, `空值/无效值过多（${Math.round(nullRate * 100)}%）`, `Too many nulls/invalid values (${Math.round(nullRate * 100)}%)`)
     if (why) excluded.push({ ...report, excluded: why })
     else recommended.push(report)
   }
@@ -117,8 +119,12 @@ export function inspectFields(fc: FeatureCollection): { recommended: FieldReport
 }
 
 /** 一行字段摘要（给用户看的确认卡片用）。缺值必须显性写出来。 / One-line field summary (for the confirmation card shown to users). Missing values must be stated explicitly. */
-export function fieldLine(r: FieldReport): string {
-  return `${r.field}（有效 ${r.valid}${r.missing > 0 ? `，**缺 ${r.missing}**` : ''}，均值 ${r.mean}，标准差 ${r.std}，唯一值 ${r.unique}）`
+export function fieldLine(r: FieldReport, locale: DuckMapLocale = 'zh'): string {
+  return pickLocalized(
+    locale,
+    `${r.field}（有效 ${r.valid}${r.missing > 0 ? `，**缺 ${r.missing}**` : ''}，均值 ${r.mean}，标准差 ${r.std}，唯一值 ${r.unique}）`,
+    `${r.field} (valid ${r.valid}${r.missing > 0 ? `, **${r.missing} missing**` : ''}, mean ${r.mean}, std ${r.std}, unique ${r.unique})`,
+  )
 }
 
 export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
@@ -142,6 +148,8 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve, pushResult } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
       const radius = typeof args.radiusMeters === 'number' ? args.radiusMeters : 5000
@@ -159,9 +167,18 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
       if (!r.ok) return r // 派发层拦下的（超时/取消/异常） / handled by the dispatch layer (timeout/cancel/error)
       const res = r.value
       if (!res.ok) return Promise.resolve({ ok: false, message: res.message }) // op 自己的业务失败（如网格过密） / op's own business failure (e.g. grid too dense)
-      const out = pushResult('核密度', res.geojson, layer.name, mode)
-      const sampleNote = layer.materialized === false ? `（注意：基于上图抽样子集计算，共 ${layer.totalCount ?? '?'} 行、上图 ${layer.featureCount} 行）` : ''
-      return Promise.resolve({ ...out, message: `${out.message}。展示方式：${MODE_LABEL[mode]}。${sampleNote}${REMINDER}` })
+      const out = pushResult(tr('核密度', 'Kernel density'), res.geojson, layer.name, mode)
+      const sampleNote = layer.materialized === false
+        ? tr(`（注意：基于上图抽样子集计算，共 ${layer.totalCount ?? '?'} 行、上图 ${layer.featureCount} 行）`, ` (Note: computed on the mapped sample subset, ${layer.totalCount ?? '?'} rows total, ${layer.featureCount} mapped)`)
+        : ''
+      const modeLabel = pickLocalized(locale, MODE_LABEL[mode], ({ points: 'points', plane: 'plane heatmap', hex: 'hex heatmap' } as Record<string, string>)[mode] ?? mode)
+      return Promise.resolve({
+        ...out,
+        message: tr(
+          `${out.message}。展示方式：${modeLabel}。${sampleNote}${REMINDER}`,
+          `Created layer ${out.layerId} (${out.featureCount} features). Display mode: ${modeLabel}.${sampleNote} Remind the user that other display modes are available (points / plane heatmap / hex heatmap / arc / trips / wall / radial) and can be requested anytime.`,
+        ),
+      })
     },
   }))
 
@@ -175,6 +192,8 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
       const r = await runGeoOp<ReturnType<typeof opAverageNearestNeighbor>>({
@@ -187,12 +206,15 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
       if (!r.ok) return r
       const res = r.value
       if (!res.ok) return Promise.resolve({ ok: false, message: res.message })
-      const annSample = layer.materialized === false ? `（基于抽样 ${layer.featureCount}/${layer.totalCount ?? '?'} 行）` : ''
+      const annSample = layer.materialized === false ? tr(`（基于抽样 ${layer.featureCount}/${layer.totalCount ?? '?'} 行）`, ` (based on a sample of ${layer.featureCount}/${layer.totalCount ?? '?'} rows)`) : ''
       return Promise.resolve({
         ok: true,
         stat: 'ann',
         value: { observed: res.observed, expected: res.expected, r: res.r, n: res.n, areaM2: res.areaM2 },
-        message: `平均最近邻指数 R=${res.r.toFixed(3)}（<1 聚集 / ≈1 随机 / >1 分散），实测均距 ${res.observed.toFixed(0)}m、期望 ${res.expected.toFixed(0)}m${annSample}`,
+        message: tr(
+          `平均最近邻指数 R=${res.r.toFixed(3)}（<1 聚集 / ≈1 随机 / >1 分散），实测均距 ${res.observed.toFixed(0)}m、期望 ${res.expected.toFixed(0)}m${annSample}`,
+          `Average nearest neighbor R=${res.r.toFixed(3)} (<1 clustered / ≈1 random / >1 dispersed), observed mean distance ${res.observed.toFixed(0)}m, expected ${res.expected.toFixed(0)}m${annSample}`,
+        ),
       })
     },
   }))
@@ -215,12 +237,22 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
     isConcurrencySafe: () => false,
     execute(args, exec) {
       const { layers, resolve } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const targets = typeof args.layer === 'string' && args.layer
         ? (() => { const l = resolve(args.layer); return typeof l === 'string' ? l : [l] })()
         : layers()
       if (typeof targets === 'string') return Promise.resolve({ ok: false, message: targets })
       if (targets.length === 0) {
-        return Promise.resolve({ ok: false, stat: 'moran_inspect', value: { layers: [] }, message: '当前会话还没有任何图层：请先加载数据（webgis_load_dataset / 数据库查询上图）再谈空间自相关分析。' })
+        return Promise.resolve({
+          ok: false,
+          stat: 'moran_inspect',
+          value: { layers: [] },
+          message: tr(
+            '当前会话还没有任何图层：请先加载数据（webgis_load_dataset / 数据库查询上图）再谈空间自相关分析。',
+            'No layers in this session yet: load data first (webgis_load_dataset or a database query) before spatial autocorrelation analysis.',
+          ),
+        })
       }
 
       const report: Array<Record<string, unknown>> = []
@@ -228,18 +260,20 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
       for (const layer of targets) {
         const types = layer.geometryTypes ?? []
         const n = layer.featureCount
-        const { recommended, excluded } = inspectFields(layer.geojson)
+        const { recommended, excluded } = inspectFields(layer.geojson, locale)
         const weightHint = defaultWeightFor(types)
         const canWeight = types.length > 0 && (types.every((t) => t === 'Polygon' || t === 'MultiPolygon') || types.every((t) => t === 'Point' || t === 'MultiPoint' || t === 'LineString' || t === 'MultiLineString'))
         const reasons: string[] = []
-        if (n < 3) reasons.push(`要素过少（${n} 个，空间自相关至少需要 3 个）`)
-        if (types.length === 0) reasons.push('图层没有几何（纯属性表无法做空间分析）')
-        if (!canWeight) reasons.push(`几何类型混杂（${types.join('/')}），无法构造统一邻接关系`)
-        if (recommended.length === 0) reasons.push('没有可用的数值字段（见下）')
+        if (n < 3) reasons.push(tr(`要素过少（${n} 个，空间自相关至少需要 3 个）`, `Too few features (${n}; spatial autocorrelation needs at least 3)`))
+        if (types.length === 0) reasons.push(tr('图层没有几何（纯属性表无法做空间分析）', 'Layer has no geometry (attribute-only tables cannot be used for spatial analysis)'))
+        if (!canWeight) reasons.push(tr(`几何类型混杂（${types.join('/')}），无法构造统一邻接关系`, `Mixed geometry types (${types.join('/')}); cannot build a unified adjacency relation`))
+        if (recommended.length === 0) reasons.push(tr('没有可用的数值字段（见下）', 'No usable numeric fields (see below)'))
         const needFull = layer.materialized === false
         const warning = needFull
-          ? `⚠ 该图层是大文件的抽样显示（${n}/${layer.totalCount ?? '?'} 行）：莫兰指数必须基于全量数据，`
-            + '请先用 webgis_filter_layer / webgis_spatial_filter 把目标范围筛成全量图层再分析。'
+          ? tr(
+            `⚠ 该图层是大文件的抽样显示（${n}/${layer.totalCount ?? '?'} 行）：莫兰指数必须基于全量数据，请先用 webgis_filter_layer / webgis_spatial_filter 把目标范围筛成全量图层再分析。`,
+            `⚠ This layer is a sampled preview of a large file (${n}/${layer.totalCount ?? '?'} rows): Moran's I requires full data; first use webgis_filter_layer / webgis_spatial_filter to materialize a full layer for the target extent.`,
+          )
           : ''
 
         report.push({
@@ -258,38 +292,54 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
         })
 
         const excludedLine = excluded.length
-          ? `已排除字段：${excluded.map((e) => `${e.field}（${e.excluded}）`).join('、')}。`
+          ? tr(
+            `已排除字段：${excluded.map((e) => `${e.field}（${e.excluded}）`).join('、')}。`,
+            `Excluded fields: ${excluded.map((e) => `${e.field} (${e.excluded})`).join(', ')}.`,
+          )
           : ''
         if (reasons.length > 0) {
-          lines.push([
-            `图层「${layer.name}」(${layer.id})：当前无法支持莫兰指数分析 —— ${reasons.join('；')}。`,
-            excludedLine,
-            '建议：换一个有数值属性的图层，或用 webgis_sql_layer 从现有表派生数值列（如密度=数量/面积）。',
-          ].join(''))
+          lines.push(tr(
+            [`图层「${layer.name}」(${layer.id})：当前无法支持莫兰指数分析 —— ${reasons.join('；')}。`, excludedLine, '建议：换一个有数值属性的图层，或用 webgis_sql_layer 从现有表派生数值列（如密度=数量/面积）。'].join(''),
+            [`Layer "${layer.name}" (${layer.id}): cannot run Moran analysis currently — ${reasons.join('; ')}.`, excludedLine, 'Suggestion: use a layer with numeric attributes, or derive a numeric column from the existing table with webgis_sql_layer (e.g. density = count / area).'].join(''),
+          ))
           continue
         }
         const canQueen = types.every((t) => t === 'Polygon' || t === 'MultiPolygon')
         const notRecommendLine = excluded.length
-          ? `不推荐：${excluded.slice(0, 6).map((e) => `${e.field}（${e.excluded}）`).join('、')}。`
+          ? tr(
+            `不推荐：${excluded.slice(0, 6).map((e) => `${e.field}（${e.excluded}）`).join('、')}。`,
+            `Not recommended: ${excluded.slice(0, 6).map((e) => `${e.field} (${e.excluded})`).join(', ')}.`,
+          )
           : ''
-        lines.push([
-          `图层「${layer.name}」(${layer.id})：${n} 个要素（${types.join('/')}），可做空间自相关分析。`,
-          `推荐字段：${recommended.slice(0, 5).map(fieldLine).join('；')}。`,
-          notRecommendLine,
-          `可用权重：${canQueen ? 'queen（默认）/rook/distance/knn' : 'distance/knn（默认 knn k=5）'}；`,
-          `默认参数：置换检验 ${PERMUTATIONS_DEFAULT} 次、显著性 α=0.05、seed=42。`,
-          '可选分析：全局 Moran I（整体聚集强度）与局部 LISA（哪里 HH/LL 聚集，可上图）。',
-          warning ? ` ${warning}` : '',
-        ].join(''))
+        lines.push(tr(
+          [
+            `图层「${layer.name}」(${layer.id})：${n} 个要素（${types.join('/')}），可做空间自相关分析。`,
+            `推荐字段：${recommended.slice(0, 5).map((f) => fieldLine(f, locale)).join('；')}。`,
+            notRecommendLine,
+            `可用权重：${canQueen ? 'queen（默认）/rook/distance/knn' : 'distance/knn（默认 knn k=5）'}；`,
+            `默认参数：置换检验 ${PERMUTATIONS_DEFAULT} 次、显著性 α=0.05、seed=42。`,
+            '可选分析：全局 Moran I（整体聚集强度）与局部 LISA（哪里 HH/LL 聚集，可上图）。',
+            warning ? ` ${warning}` : '',
+          ].join(''),
+          [
+            `Layer "${layer.name}" (${layer.id}): ${n} features (${types.join('/')}), eligible for spatial autocorrelation analysis.`,
+            `Recommended fields: ${recommended.slice(0, 5).map((f) => fieldLine(f, locale)).join('; ')}.`,
+            notRecommendLine,
+            `Available weights: ${canQueen ? 'queen (default) / rook / distance / knn' : 'distance / knn (default knn k=5)'};`,
+            `Default parameters: ${PERMUTATIONS_DEFAULT} permutations, alpha=0.05, seed=42.`,
+            'Optional analyses: global Moran I (overall clustering) and local LISA (where HH/LL cluster; mappable).',
+            warning ? ` ${warning}` : '',
+          ].join(''),
+        ))
       }
 
       const anyFeasible = report.some((r) => r.feasible === true)
       const head = anyFeasible
-        ? '【莫兰分析体检】以下图层可分析，请把推荐字段与默认参数展示给用户并等待确认（用户可选字段/权重/距离/K/置换次数）：'
-        : '【莫兰分析体检】当前没有可直接分析的图层，原因与修正建议如下：'
+        ? tr('【莫兰分析体检】以下图层可分析，请把推荐字段与默认参数展示给用户并等待确认（用户可选字段/权重/距离/K/置换次数）：', '[Moran data check] The following layers are analyzable; show the recommended fields and default parameters to the user and wait for confirmation (the user may change field/weight/distance/K/permutations):')
+        : tr('【莫兰分析体检】当前没有可直接分析的图层，原因与修正建议如下：', '[Moran data check] No directly analyzable layers currently; reasons and fixes are below:')
       const tail = anyFeasible
-        ? '确认后：整体聚集用 webgis_moran_i，热点分布用 webgis_local_moran（会生成带 lisa_class 的新图层）。'
-        : '修正数据后请重新调用本工具体检。'
+        ? tr('确认后：整体聚集用 webgis_moran_i，热点分布用 webgis_local_moran（会生成带 lisa_class 的新图层）。', 'After confirmation: use webgis_moran_i for global clustering and webgis_local_moran for local clusters (produces a new layer with lisa_class).')
+        : tr('修正数据后请重新调用本工具体检。', 'Fix the data and run this inspection again.')
       return Promise.resolve({
         ok: true,
         stat: 'moran_inspect',
@@ -317,10 +367,12 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
       const field = typeof args.field === 'string' ? args.field : ''
-      if (!field) return Promise.resolve({ ok: false, message: 'field 不能为空' })
+      if (!field) return Promise.resolve({ ok: false, message: tr('field 不能为空', 'field cannot be empty') })
       const weight = typeof args.weight === 'string' ? args.weight as WeightType : undefined
       const options = {
         ...(weight ? { type: weight } : {}),
@@ -339,9 +391,11 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
       if (!r.ok) return r
       const res = r.value
       if (!res.ok) return Promise.resolve({ ok: false, message: res.message })
-      const moranSample = layer.materialized === false ? `（注意：基于上图抽样子集计算，共 ${layer.totalCount ?? '?'} 行、上图 ${layer.featureCount} 行——抽样会破坏空间自相关，结论不可靠）` : ''
-      const sig = res.p < 0.05 ? '显著' : '不显著'
-      const dir = res.I > 0 ? '正自相关（同值聚集）' : res.I < 0 ? '负自相关（高低相间）' : '接近随机'
+      const moranSample = layer.materialized === false
+        ? tr(`（注意：基于上图抽样子集计算，共 ${layer.totalCount ?? '?'} 行、上图 ${layer.featureCount} 行——抽样会破坏空间自相关，结论不可靠）`, ` (Note: computed on the mapped sample subset, ${layer.totalCount ?? '?'} rows total, ${layer.featureCount} mapped — sampling breaks spatial autocorrelation; results are unreliable)`)
+        : ''
+      const sig = res.p < 0.05 ? tr('显著', 'significant') : tr('不显著', 'not significant')
+      const dir = res.I > 0 ? tr('正自相关（同值聚集）', 'positive autocorrelation (like values cluster)') : res.I < 0 ? tr('负自相关（高低相间）', 'negative autocorrelation (high/low alternate)') : tr('接近随机', 'near random')
       return Promise.resolve({
         ok: true,
         stat: 'moran_i',
@@ -350,8 +404,10 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
           n: res.n, neighbors: res.neighbors, weight: res.weightType, test: res.test,
           ...(res.note ? { note: res.note } : {}),
         },
-        message: `Moran I=${res.I.toFixed(4)}（${dir}），z=${res.z.toFixed(2)}，p=${res.p.toFixed(4)}（${sig}）；`
-          + `权重 ${res.weightType}${res.note ? `·${res.note}` : ''}，${res.neighbors} 对相邻要素，检验方式 ${res.test}${moranSample}`,
+        message: tr(
+          `Moran I=${res.I.toFixed(4)}（${dir}），z=${res.z.toFixed(2)}，p=${res.p.toFixed(4)}（${sig}）；权重 ${res.weightType}${res.note ? `·${res.note}` : ''}，${res.neighbors} 对相邻要素，检验方式 ${res.test}${moranSample}`,
+          `Moran I=${res.I.toFixed(4)} (${dir}), z=${res.z.toFixed(2)}, p=${res.p.toFixed(4)} (${sig}); weights ${res.weightType}${res.note ? ` · ${localizeRuntimeText(res.note, locale)}` : ''}, ${res.neighbors} neighbor pairs, test ${res.test}${moranSample}`,
+        ),
       })
     },
   }))
@@ -380,10 +436,12 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve, pushResult } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
       const field = typeof args.field === 'string' ? args.field : ''
-      if (!field) return Promise.resolve({ ok: false, message: 'field 不能为空' })
+      if (!field) return Promise.resolve({ ok: false, message: tr('field 不能为空', 'field cannot be empty') })
       const weight = typeof args.weight === 'string' ? args.weight as WeightType : undefined
       const options = {
         ...(weight ? { type: weight } : {}),
@@ -406,13 +464,15 @@ export function registerStatsTools(ctx: Context, rt: GeoToolRuntime): void {
       const mode = typeof args.mode === 'string' ? args.mode as DisplayMode : undefined
       const out = pushResult(`LISA - ${field}`, res.geojson, layer.name, mode)
       const c = res.counts
-      const sampleNote = layer.materialized === false ? '（注意：基于上图抽样子集计算，抽样会破坏空间自相关，结论不可靠）' : ''
+      const sampleNote = layer.materialized === false
+        ? tr('（注意：基于上图抽样子集计算，抽样会破坏空间自相关，结论不可靠）', ' (Note: computed on the mapped sample subset; sampling breaks spatial autocorrelation, so results are unreliable)')
+        : ''
       return Promise.resolve({
         ...out,
-        message: `${out.message}。全局 I=${res.I.toFixed(4)}，权重 ${res.weightType}，检验 ${res.test}，α=${res.alpha}；`
-          + `分类：HH ${c.HH}、LL ${c.LL}、HL ${c.HL}、LH ${c.LH}、不显著 ${c.nonsig}（共 ${res.n} 个要素）。`
-          + '新图层含 lisa_class 字段，可用 webgis_select_by_value 筛出某一类，或用 webgis_set_layer_style 调整配色突出热点。'
-          + sampleNote,
+        message: tr(
+          `${out.message}。全局 I=${res.I.toFixed(4)}，权重 ${res.weightType}，检验 ${res.test}，α=${res.alpha}；分类：HH ${c.HH}、LL ${c.LL}、HL ${c.HL}、LH ${c.LH}、不显著 ${c.nonsig}（共 ${res.n} 个要素）。新图层含 lisa_class 字段，可用 webgis_select_by_value 筛出某一类，或用 webgis_set_layer_style 调整配色突出热点。${sampleNote}`,
+          `Created layer ${out.layerId} (${out.featureCount} features). Global I=${res.I.toFixed(4)}, weights ${res.weightType}, test ${res.test}, α=${res.alpha}; classes: HH ${c.HH}, LL ${c.LL}, HL ${c.HL}, LH ${c.LH}, not significant ${c.nonsig} (${res.n} features total). The new layer contains lisa_class; filter a class with webgis_select_by_value or adjust colors with webgis_set_layer_style to highlight hot spots.${sampleNote}`,
+        ),
       })
     },
   }))

@@ -18,6 +18,8 @@
  * `webgis-services-io.ts` (host side only). Persists to `~/.dsh/webgis-services.json`.
  */
 
+import { pickLocalized, type DuckMapLocale } from './locale.js'
+
 export interface OverlayService {
   id: string
   name: string
@@ -47,18 +49,23 @@ export function parseServices(raw: string): OverlayService[] {
 }
 
 /** 校验并归一化一条服务输入（来自设置卡片）；`id` 可选（新增时由 nextServiceId 生成）。 / Validate and normalize one service input from the settings card; `id` is optional (nextServiceId generates one on insert). */
-export function validateService(input: unknown): { ok: true; svc: OverlayService } | { ok: false; message: string } {
+export function validateService(
+  input: unknown,
+  locale: DuckMapLocale = 'zh',
+): { ok: true; svc: OverlayService } | { ok: false; message: string } {
   const raw = (input ?? {}) as { id?: unknown; name?: unknown; kind?: unknown; url?: unknown; tileSize?: unknown; visible?: unknown }
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 200) : ''
-  if (!name) return { ok: false, message: '服务名称不能为空' }
+  if (!name) return { ok: false, message: pickLocalized(locale, '服务名称不能为空', 'Service name is required') }
   const kind = typeof raw.kind === 'string' && KINDS.has(raw.kind) ? raw.kind as OverlayService['kind'] : ''
-  if (!kind) return { ok: false, message: '类型必须是 xyz / wmts / wms 之一' }
+  if (!kind) return { ok: false, message: pickLocalized(locale, '类型必须是 xyz / wmts / wms 之一', 'Type must be one of xyz / wmts / wms') }
   const url = typeof raw.url === 'string' && raw.url.trim() ? raw.url.trim().slice(0, 2000) : ''
-  if (!url) return { ok: false, message: '服务 URL 不能为空' }
+  if (!url) return { ok: false, message: pickLocalized(locale, '服务 URL 不能为空', 'Service URL is required') }
   let tileSize: number | undefined
   if (raw.tileSize !== undefined && raw.tileSize !== '') {
     const n = Number(raw.tileSize)
-    if (!Number.isInteger(n) || n < 128 || n > 512) return { ok: false, message: 'tileSize 需为 128–512 的整数' }
+    if (!Number.isInteger(n) || n < 128 || n > 512) {
+      return { ok: false, message: pickLocalized(locale, 'tileSize 需为 128–512 的整数', 'tileSize must be an integer between 128 and 512') }
+    }
     tileSize = n
   }
   return {

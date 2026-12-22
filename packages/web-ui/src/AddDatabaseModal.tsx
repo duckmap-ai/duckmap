@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -310,7 +311,7 @@ export function AddDatabaseModal({
     setLoadingTables(true)
     setErr('')
     try {
-      const res = await fetch('/webgis/datasources/tables', {
+      const res = await apiFetch('/webgis/datasources/tables', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ sourceId: sid, refresh }),
@@ -350,7 +351,7 @@ export function AddDatabaseModal({
     setErr('')
     setSettingsOpen(false)
     setWhereExpr('')
-    fetch('/webgis/datasources', { cache: 'no-store' })
+    apiFetch('/webgis/datasources', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((body: { defaultSourceId?: string; sources?: DbDataSourceView[] }) => {
         if (cancelled) return
@@ -421,7 +422,7 @@ export function AddDatabaseModal({
         ...(isSingle && geometryColumn ? { geometryColumn } : {}),
         ...(isSingle && whereExpr.trim() ? { where: whereExpr.trim() } : {}),
       }
-      const res = await fetch(sessionUrl(sessionId, '/webgis/datasources/add-table'), {
+      const res = await apiFetch(sessionUrl(sessionId, '/webgis/datasources/add-table'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),

@@ -39,6 +39,10 @@
       "types": "./dist/dmap-project.d.ts",
       "default": "./dist/dmap-project.js"
     },
+    "./locale": {
+      "types": "./dist/locale.d.ts",
+      "default": "./dist/locale.js"
+    },
     "./map-services-catalog": {
       "types": "./dist/map-services-catalog.d.ts",
       "default": "./dist/map-services-catalog.js"

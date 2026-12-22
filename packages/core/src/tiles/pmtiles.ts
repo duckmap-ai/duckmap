@@ -18,7 +18,7 @@ import {
   PMTiles, SharedPromiseCache, Compression, TileType, tileIdToZxy,
   type DecompressFunc, type Header, type RangeResponse, type Source,
 } from 'pmtiles'
-import { TileArchiveError, errMessage } from './errors.js'
+import { TileArchiveError, errMessage, errMessageEn } from './errors.js'
 import { decompressTileBytes, discoverVectorLayers, MAX_DECOMPRESSED_TILE_BYTES, TileCorruptError } from './mvt.js'
 import { mergeFields, normalizeVectorLayersMeta } from './meta.js'
 import type { TileFormat, TileKind, TileMetadata, TileVectorLayerMeta } from './types.js'
@@ -43,7 +43,7 @@ export class FileHandleSource implements Source {
     return this.key
   }
   async getBytes(offset: number, length: number, signal?: AbortSignal): Promise<RangeResponse> {
-    if (signal?.aborted) throw new Error('PMTiles 读取已取消')
+    if (signal?.aborted) throw Object.assign(new Error('PMTiles 读取已取消'), { messageEn: 'PMTiles read was cancelled' })
     const n = Number.isFinite(length) ? Math.max(0, Math.floor(length)) : 0
     if (n === 0) return { data: new ArrayBuffer(0) }
     const buf = Buffer.allocUnsafe(n)
@@ -51,7 +51,7 @@ export class FileHandleSource implements Source {
     this.stats.reads += 1
     this.stats.bytes += bytesRead
     if (bytesRead <= 0) {
-      throw new Error(`PMTiles range 读取越界（offset=${offset}, length=${length}）`)
+      throw Object.assign(new Error(`PMTiles range 读取越界（offset=${offset}, length=${length}）`), { messageEn: `PMTiles range read out of bounds (offset=${offset}, length=${length})` })
     }
     const out = new Uint8Array(bytesRead)
     out.set(buf.subarray(0, bytesRead))
@@ -67,7 +67,7 @@ function copyBuffer(bytes: Uint8Array): ArrayBuffer {
 
 function gunzipBounded(bytes: Uint8Array): Uint8Array {
   if (bytes.byteLength > 64 * 1024 * 1024) {
-    throw new TileCorruptError('PMTiles 压缩数据超过 64MB 上限')
+    throw new TileCorruptError('PMTiles 压缩数据超过 64MB 上限', 'PMTiles compressed data exceeds the 64MB limit')
   }
   try {
     const out = gunzipSync(bytes, { maxOutputLength: MAX_DECOMPRESSED_TILE_BYTES })
@@ -76,9 +76,9 @@ function gunzipBounded(bytes: Uint8Array): Uint8Array {
     if (err instanceof TileCorruptError) throw err
     const msg = errMessage(err)
     if (/maxOutputLength|too large|larger than|Cannot create a Buffer/i.test(msg)) {
-      throw new TileCorruptError('PMTiles 瓦片解压后超过 32MB 上限')
+      throw new TileCorruptError('PMTiles 瓦片解压后超过 32MB 上限', 'Decompressed PMTiles tile exceeds the 32MB limit')
     }
-    throw new Error(`PMTiles gzip 解压失败：${msg}`)
+    throw Object.assign(new Error(`PMTiles gzip 解压失败：${msg}`), { messageEn: `Failed to gunzip PMTiles data: ${msg}` })
   }
 }
 
@@ -102,7 +102,7 @@ export function createPmTilesDecompress(): DecompressFunc {
       return copyBuffer(gunzipBounded(bytes))
     }
     const label = compression === Compression.Brotli ? 'Brotli' : compression === Compression.Zstd ? 'Zstd' : String(compression)
-    throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的 PMTiles 压缩方式（${label}），仅支持 None/Gzip`)
+    throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的 PMTiles 压缩方式（${label}），仅支持 None/Gzip`, `Unsupported PMTiles compression (${label}); only None/Gzip is supported`)
   }
 }
 
@@ -139,7 +139,7 @@ export async function openPmtiles(filePath: string): Promise<PmTilesHandle> {
   try {
     fh = await open(filePath, 'r')
   } catch {
-    throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', `找不到 PMTiles 文件：${filePath}`)
+    throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', `找不到 PMTiles 文件：${filePath}`, `PMTiles file not found: ${filePath}`)
   }
   const stats: PmTilesStats = { reads: 0, bytes: 0 }
   let closed = false
@@ -151,10 +151,10 @@ export async function openPmtiles(filePath: string): Promise<PmTilesHandle> {
   try {
     const st = await fh.stat()
     if (!st.isFile()) {
-      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `PMTiles 路径不是文件：${filePath}`)
+      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `PMTiles 路径不是文件：${filePath}`, `PMTiles path is not a file: ${filePath}`)
     }
     if (st.size < 127) {
-      throw new TileArchiveError('TILE_ARCHIVE_INVALID', 'PMTiles 文件过小或已损坏（不足 127 字节头）')
+      throw new TileArchiveError('TILE_ARCHIVE_INVALID', 'PMTiles 文件过小或已损坏（不足 127 字节头）', 'The PMTiles file is too small or corrupt (header shorter than 127 bytes)')
     }
     const decompress = createPmTilesDecompress()
     const source = new FileHandleSource(fh, `file:${filePath}:${st.ino}:${st.size}`, stats)
@@ -167,19 +167,19 @@ export async function openPmtiles(filePath: string): Promise<PmTilesHandle> {
     } catch (err) {
       if (err instanceof TileArchiveError) throw err
       if (err instanceof TileCorruptError) {
-        throw new TileArchiveError('TILE_ARCHIVE_INVALID', `PMTiles 头部损坏：${errMessage(err)}`)
+        throw new TileArchiveError('TILE_ARCHIVE_INVALID', `PMTiles 头部损坏：${errMessage(err)}`, `Corrupt PMTiles header: ${errMessageEn(err)}`)
       }
       const msg = errMessage(err)
       if (/Wrong magic number/i.test(msg)) {
-        throw new TileArchiveError('TILE_ARCHIVE_INVALID', '不是有效的 PMTiles 文件（缺少 PMTiles 魔数）')
+        throw new TileArchiveError('TILE_ARCHIVE_INVALID', '不是有效的 PMTiles 文件（缺少 PMTiles 魔数）', 'Not a valid PMTiles file (missing PMTiles magic)')
       }
       if (/spec version/i.test(msg)) {
-        throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `仅支持 PMTiles v3：${msg}`)
+        throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `仅支持 PMTiles v3：${msg}`, `Only PMTiles v3 is supported: ${msg}`)
       }
-      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `PMTiles 头部解析失败：${msg}`)
+      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `PMTiles 头部解析失败：${msg}`, `Failed to parse PMTiles header: ${msg}`)
     }
     if (header.specVersion !== 3) {
-      throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `仅支持 PMTiles v3（当前 v${header.specVersion}）`)
+      throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `仅支持 PMTiles v3（当前 v${header.specVersion}）`, `Only PMTiles v3 is supported (current v${header.specVersion})`)
     }
 
     // 瓦片类型 / tile type
@@ -195,21 +195,21 @@ export async function openPmtiles(filePath: string): Promise<PmTilesHandle> {
       case TileType.Webp:
         format = 'webp'; tileKind = 'raster'; break
       case TileType.Avif:
-        throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', 'PMTiles AVIF 瓦片格式不受支持（请使用 PNG/JPEG/WebP 或 MVT）')
+        throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', 'PMTiles AVIF 瓦片格式不受支持（请使用 PNG/JPEG/WebP 或 MVT）', 'PMTiles AVIF tiles are not supported (use PNG/JPEG/WebP or MVT)')
       default:
-        throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的 PMTiles 瓦片类型（tileType=${header.tileType}）`)
+        throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的 PMTiles 瓦片类型（tileType=${header.tileType}）`, `Unsupported PMTiles tile type (tileType=${header.tileType})`)
     }
 
     // 压缩方式校验 / compression validation
     const tc = header.tileCompression
     if (tc !== Compression.None && tc !== Compression.Gzip && tc !== Compression.Unknown) {
       const label = tc === Compression.Brotli ? 'Brotli' : tc === Compression.Zstd ? 'Zstd' : String(tc)
-      throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的 PMTiles 瓦片压缩方式（${label}），仅支持 None/Gzip`)
+      throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的 PMTiles 瓦片压缩方式（${label}），仅支持 None/Gzip`, `Unsupported PMTiles tile compression (${label}); only None/Gzip is supported`)
     }
     const ic = header.internalCompression
     if (ic !== Compression.None && ic !== Compression.Gzip && ic !== Compression.Unknown) {
       const label = ic === Compression.Brotli ? 'Brotli' : ic === Compression.Zstd ? 'Zstd' : String(ic)
-      throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的 PMTiles 内部压缩方式（${label}）`)
+      throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的 PMTiles 内部压缩方式（${label}）`, `Unsupported PMTiles internal compression (${label})`)
     }
 
     // 元数据 JSON / metadata JSON (range read)
@@ -221,7 +221,7 @@ export async function openPmtiles(filePath: string): Promise<PmTilesHandle> {
       } catch (err) {
         if (err instanceof TileArchiveError) throw err
         if (err instanceof TileCorruptError) {
-          throw new TileArchiveError('TILE_ARCHIVE_INVALID', `PMTiles 元数据损坏：${errMessage(err)}`)
+          throw new TileArchiveError('TILE_ARCHIVE_INVALID', `PMTiles 元数据损坏：${errMessage(err)}`, `Corrupt PMTiles metadata: ${errMessageEn(err)}`)
         }
         // 元数据 JSON 损坏不阻止出图，忽略 / Ignore corrupt metadata JSON rather than blocking display
       }
@@ -241,12 +241,12 @@ export async function openPmtiles(filePath: string): Promise<PmTilesHandle> {
       } catch (err) {
         if (err instanceof TileCorruptError) throw err
         if (err instanceof TileArchiveError) throw err
-        throw new TileCorruptError(`读取 PMTiles 瓦片失败：${errMessage(err)}`)
+        throw new TileCorruptError(`读取 PMTiles 瓦片失败：${errMessage(err)}`, `Failed to read PMTiles tile: ${errMessageEn(err)}`)
       }
       if (!res) return null
       const bytes = new Uint8Array(res.data)
       if (bytes.byteLength > MAX_DECOMPRESSED_TILE_BYTES) {
-        throw new TileCorruptError('瓦片超过 32MB 上限')
+        throw new TileCorruptError('瓦片超过 32MB 上限', 'Tile exceeds the 32MB limit')
       }
       if (tileKind === 'vector') {
         if (bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
@@ -365,7 +365,7 @@ export async function openPmtiles(filePath: string): Promise<PmTilesHandle> {
   } catch (err) {
     await closeFh()
     if (err instanceof TileArchiveError) throw err
-    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `打开 PMTiles 失败：${errMessage(err)}`)
+    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `打开 PMTiles 失败：${errMessage(err)}`, `Failed to open PMTiles: ${errMessageEn(err)}`)
   }
 }
 

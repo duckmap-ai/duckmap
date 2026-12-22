@@ -56,6 +56,7 @@ test('Workspace auto-save switcher, status pill, Cmd/Ctrl+S flush, and package e
   assert.match(layerPanel, /action: 'open'/)
   assert.match(layerPanel, /action: 'rename'/)
   assert.match(layerPanel, /action: 'new'/)
+  assert.match(layerPanel, /action: 'delete'/)
   assert.match(layerPanel, /styles\.autoSavePill/)
   assert.match(layerPanel, /styles\.layerMapSwitcherBtn/)
   assert.match(layerPanel, /\/webgis\/project-export-options/)
@@ -141,13 +142,66 @@ test('自动保存冲刷与便携包导出前均冲刷样式持久化队列（�
   assert.match(styleDrawer, /persistLayerAction\(\{ id: layer\.id, action: 'set-thematic', thematic: null \}\)/)
   assert.match(styleDrawer, /registerStyleFlush\(\(\) => \{ flushPendingRef\.current\(\) \}\)/)
   assert.match(layerPanel, /import \{ flushStylePersistence, trackStylePersist \} from '\.\/style-persist\.js'/)
-  // 冲刷自动保存与导出便携包都必须先 await 冲刷再发请求
-  assert.match(layerPanel, /await flushStylePersistence\(\)\s*\n\s*const res = await fetch\(sessionUrl\(props\.sessionId, '\/webgis\/workspace-maps'\)/)
+  // 冲刷自动保存、删除地图与导出便携包都必须先 await 冲刷再发请求
+  // Note: apiFetch injects locale header; both use the same sessionUrl('/webgis/workspace-maps') endpoint.
+  assert.match(layerPanel, /await flushStylePersistence\(\)\s*\n\s*const res = await apiFetch\(sessionUrl\(props\.sessionId, '\/webgis\/workspace-maps'\)/)
   assert.match(layerPanel, /await flushStylePersistence\(\)\s*\n\s*const payload = buildProjectPayload\(safeName, exportFormat\)/)
   assert.match(layerPanel, /trackStylePersist\(req\)/)
   assert.match(stylePersist, /export async function flushStylePersistence/)
   assert.match(stylePersist, /export function registerStyleFlush/)
   assert.match(stylePersist, /export function trackStylePersist/)
+})
+
+test('Delete Map replaces Clear Map: deletes current workspace .dmap, confirms with path, and disables without a bound workspace file', () => {
+  assert.match(layerPanel, /const deleteCurrentMap = async/)
+  assert.match(layerPanel, /const deleteCurrentMap = async[\s\S]*?await flushStylePersistence\(\)[\s\S]*?action: 'delete'/)
+  assert.match(layerPanel, /const \[deleteConfirmOpen, setDeleteConfirmOpen\] = useState\(false\)/)
+  assert.match(layerPanel, /props\.t\('layer\.deleteBtn'\)/)
+  assert.match(layerPanel, /props\.t\('layer\.deleteConfirmTitle'\)/)
+  assert.match(layerPanel, /props\.t\('layer\.deleteConfirmDesc', \{ path:/)
+  assert.match(layerPanel, /deleteDisabled = busy \|\| !currentMapIsWorkspaceDmap/)
+  assert.match(layerPanel, /props\.t\('layer\.deleteNoFileTitle'\)/)
+  assert.match(layerPanel, /props\.t\('layer\.deleteNoWorkspaceTitle'\)/)
+  assert.match(layerPanel, /props\.t\('project\.confirmBtn'\)/)
+  // No Clear Map semantics remain in the workbench menu
+  assert.doesNotMatch(layerPanel, /layer\.clear|clearConfirmOpen|setClearConfirmOpen/)
+  // zh/en delete copy keys must exist and remain human + GEO readable
+  const zh = createTranslator('zh')
+  const en = createTranslator('en')
+  for (const key of [
+    'layer.deleteTitle',
+    'layer.deleteBtn',
+    'layer.deleteConfirmTitle',
+    'layer.deleteConfirmDesc',
+    'layer.deleteConfirmBtn',
+    'layer.deleteCancelBtn',
+    'layer.deleteNoFileTitle',
+    'layer.deleteNoWorkspaceTitle',
+    'layer.deleteDisabledTitle',
+    'layer.deleteDone',
+    'layer.deleteMissing',
+    'layer.deleteFailed',
+    'project.confirmBtn',
+  ]) {
+    assert.notEqual(zh(key), key, `${key} missing in zh`)
+    assert.notEqual(en(key), key, `${key} missing in en`)
+  }
+  assert.equal(zh('layer.deleteBtn'), '删除地图')
+  assert.equal(en('layer.deleteBtn'), 'Delete Map')
+  assert.match(zh('layer.deleteConfirmDesc'), /\{path\}/)
+  assert.match(zh('layer.deleteConfirmDesc'), /不可恢复/)
+  assert.match(en('layer.deleteConfirmDesc'), /\{path\}/)
+  assert.match(en('layer.deleteConfirmDesc'), /cannot be undone/)
+  for (const stale of [
+    "'layer.clearTitle'",
+    "'layer.clearBtn'",
+    "'layer.clearConfirmTitle'",
+    "'layer.clearConfirmDesc'",
+    "'layer.clearConfirmBtn'",
+    "'layer.clearCancelBtn'",
+  ]) {
+    assert.equal(dictionary.includes(stale), false, `stale key ${stale} should be removed`)
+  }
 })
 
 test('style-persist 屏障：冲刷防抖回调并等待在途写请求（失败不阻塞）', async () => {

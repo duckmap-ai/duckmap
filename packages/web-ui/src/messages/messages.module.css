@@ -21,6 +21,7 @@
   --dm-msg-loss: #fb923c;
   --dm-msg-loss-soft: rgba(251, 146, 60, 0.16);
   --dm-msg-success: #34d399;
+  --dm-msg-success-soft: rgba(52, 211, 153, 0.16);
 }
 
 :global(:root[data-duckmap-theme="light"]) {
@@ -28,13 +29,14 @@
   --dm-msg-error-soft: rgba(220, 38, 38, 0.09);
   --dm-msg-warning: #b45309;
   --dm-msg-warning-soft: rgba(217, 119, 6, 0.11);
-  --dm-msg-info: #2563eb;
-  --dm-msg-info-soft: rgba(37, 99, 235, 0.09);
+  --dm-msg-info: #007aff;
+  --dm-msg-info-soft: rgba(0, 122, 255, 0.10);
   --dm-msg-network: #7c3aed;
   --dm-msg-network-soft: rgba(124, 58, 237, 0.09);
   --dm-msg-loss: #c2410c;
   --dm-msg-loss-soft: rgba(234, 88, 12, 0.10);
   --dm-msg-success: #059669;
+  --dm-msg-success-soft: rgba(5, 150, 105, 0.10);
 }
 
 @keyframes msgPanelIn {
@@ -143,7 +145,8 @@
   position: absolute;
   top: 12px;
   right: 12px;
-  bottom: 12px;
+  /* 浮层抽屉避开底部状态条 / Keep the floating drawer clear of the bottom status bar */
+  bottom: 46px;
   width: 380px;
   max-width: calc(100% - 24px);
   z-index: 30;
@@ -839,7 +842,7 @@
   .drawer {
     top: 8px;
     right: 8px;
-    bottom: 8px;
+    bottom: 46px;
     left: 8px;
     width: auto;
     max-width: none;

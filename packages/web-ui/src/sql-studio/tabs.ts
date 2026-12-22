@@ -35,6 +35,7 @@ import {
   type WorkspaceDocKind,
 } from '@duckmap/shared/studio-docs'
 import type { ResultSetState, StudioProfileResponse, StudioQueryResponse } from './types.js'
+import { uiLocale, uiText } from '../ui-locale.js'
 
 export type StudioTabKind = 'query' | 'notebook' | 'dashboard'
 export type RunMode = 'single' | 'all' | null
@@ -238,7 +239,7 @@ export function createTab(kind: StudioTabKind, opts: CreateTabOptions = {}): Stu
   const id = opts.id ?? 0
   if (kind === 'query') {
     const sql = opts.sql ?? ''
-    const title = opts.title ?? '未命名查询'
+    const title = opts.title ?? uiText('未命名查询', 'Untitled query')
     return {
       id,
       kind: 'query',
@@ -321,7 +322,7 @@ export function createTabFromFile(
     return { ...tab, savedText: content, dirty: false }
   }
   if (kind === 'notebook') {
-    const parsed = parseNotebookText(content)
+    const parsed = parseNotebookText(content, { locale: uiLocale() })
     if (parsed.ok) {
       const tab = createTab('notebook', { ...opts, filePath: normPath, title, doc: parsed.doc })
       return { ...tab, title, savedText: serializeNotebook(parsed.doc), dirty: false }
@@ -349,7 +350,7 @@ export function createTabFromFile(
       results: {},
     }
   }
-  const parsed = parseDashboardText(content)
+  const parsed = parseDashboardText(content, { locale: uiLocale() })
   if (parsed.ok) {
     const tab = createTab('dashboard', { ...opts, filePath: normPath, title, doc: parsed.doc })
     return { ...tab, title, savedText: serializeDashboard(parsed.doc), dirty: false }
@@ -453,11 +454,11 @@ export function validateNotebookSource(sourceText: string): { ok: true; doc: Not
       errors: [{
         path: '$',
         code: 'JSON_PARSE',
-        message: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`,
+        message: uiText(`JSON 解析失败：${err instanceof Error ? err.message : String(err)}`, `JSON parse failed: ${err instanceof Error ? err.message : String(err)}`),
       }],
     }
   }
-  return validateNotebookDoc(parsed)
+  return validateNotebookDoc(parsed, { locale: uiLocale() })
 }
 
 export function updateNotebookCell(
@@ -585,11 +586,11 @@ export function validateDashboardSource(sourceText: string): { ok: true; doc: Da
       errors: [{
         path: '$',
         code: 'JSON_PARSE',
-        message: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`,
+        message: uiText(`JSON 解析失败：${err instanceof Error ? err.message : String(err)}`, `JSON parse failed: ${err instanceof Error ? err.message : String(err)}`),
       }],
     }
   }
-  return validateDashboardDoc(parsed)
+  return validateDashboardDoc(parsed, { locale: uiLocale() })
 }
 
 export function upsertDashboardCard(tab: DashboardTabState, card: DashboardCard): DashboardTabState {
@@ -866,5 +867,5 @@ export function buildDashboardForSave(tab: DashboardTabState, now: string = new 
 }
 
 export function validateNotebookTabDoc(doc: unknown): { ok: true; doc: NotebookFile } | { ok: false; errors: DocValidationError[] } {
-  return validateNotebookDoc(doc)
+  return validateNotebookDoc(doc, { locale: uiLocale() })
 }

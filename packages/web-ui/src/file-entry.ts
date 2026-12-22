@@ -15,6 +15,7 @@
  *    补挂原生拖拽载荷（`application/x-dsh-duckmap-file`）与浮动右键菜单项（紧跟「在浮窗中打开」之后）； / attach native drag payloads (`application/x-dsh-duckmap-file`) and a floating context-menu item (right after "Open in floating window");
  * 3. 统一上图状态反馈 store（`useFileEntryToast`），在地图顶部实时展示解析/地理编码进度与结果。 / 3. Unified map-import status feedback store (`useFileEntryToast`) showing parse/geocode progress and results at the top of the map.
  */
+import { apiFetch, getApiLocale } from './api-client.js'
 import { useSyncExternalStore } from 'react'
 import { sessionUrl } from './sessionUrl.js'
 import { webgisModeStore } from './webgisMode.js'
@@ -25,7 +26,7 @@ import {
   isLegacyDuckmapFileName,
   isLegacyDuckmapZipBytes,
   isUnsupportedRgisFileName,
-  RGIS_OPEN_UNSUPPORTED_MESSAGE,
+  rgisOpenUnsupportedMessage,
 } from '@duckmap/shared/dmap-project'
 import { MAX_BROWSER_UPLOAD_BYTES, formatMb, gdbUploadGuide, uploadLimitGuide } from '@duckmap/shared/upload-limits'
 import { prefillComposerDraft } from './composer-prefill.js'
@@ -74,17 +75,15 @@ function isGisOrHtmlFile(nameOrPath: string | null | undefined): boolean {
 }
 
 function isEnglishUi(): boolean {
-  try {
-    return (document.documentElement.lang || '').toLowerCase().startsWith('en')
-  } catch {
-    return false
-  }
+  return getApiLocale() === 'en'
+}
+
+function lt(zh: string, en: string): string {
+  return isEnglishUi() ? en : zh
 }
 
 function dashWorkspaceOnlyText(): string {
-  return isEnglishUi()
-    ? 'Dashboard files must come from the local workspace'
-    : '看板文件需来自本地工作区'
+  return lt('看板文件需来自本地工作区', 'Dashboard files must come from the local workspace')
 }
 
 export function isRgisProjectFile(nameOrPath: string | null | undefined): boolean {
@@ -97,14 +96,22 @@ export type ProjectImportMode = 'merge' | 'replace'
 
 /** 旧 `.duckmap` / `.duckmap.zip` 已彻底不支持时的统一提示。 */
 export function legacyDuckmapUnsupportedText(name?: string): string {
+  if (isEnglishUi()) {
+    const label = name ? `"${name}" ` : ''
+    return `${label}uses the legacy .duckmap / .duckmap.zip map format, which is no longer supported. Please use a .dmap / .dmapkg or .rgispkg map file instead.`
+  }
   const label = name ? `「${name}」` : ''
   return `${label}为旧版 .duckmap / .duckmap.zip 地图格式，现已彻底不支持。请使用新版 .dmap / .dmapkg 或 .rgispkg 地图文件。`
 }
 
 /** 打开非打包 `.rgis` / `.rgisx` 暂不再兼容时的统一提示。 */
 export function unsupportedRgisText(name?: string): string {
+  if (isEnglishUi()) {
+    const label = name ? `"${name}": ` : ''
+    return `${label}${rgisOpenUnsupportedMessage('en')}`
+  }
   const label = name ? `「${name}」` : ''
-  return `${label}${RGIS_OPEN_UNSUPPORTED_MESSAGE}`
+  return `${label}${rgisOpenUnsupportedMessage('zh')}`
 }
 
 /** 判断文件是否属于已废弃的旧版 .duckmap 格式。 */
@@ -409,7 +416,7 @@ function fileToBase64(blob: Blob): Promise<string> {
       const comma = s.indexOf(',')
       resolve(comma >= 0 ? s.slice(comma + 1) : s)
     }
-    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'))
+    reader.onerror = () => reject(reader.error ?? new Error(lt('读取文件失败', 'Failed to read file')))
     reader.readAsDataURL(blob)
   })
 }
@@ -449,7 +456,9 @@ function reportOversizedUpload(
 ): void {
   reportClientMessage(sessionId, {
     category: 'info',
-    title: `「${fileName}」${formatMb(sizeBytes)} 超过 32MB 浏览器上传上限`,
+    title: isEnglishUi()
+      ? `"${fileName}" (${formatMb(sizeBytes)}) exceeds the 32MB browser upload limit`
+      : `「${fileName}」${formatMb(sizeBytes)} 超过 32MB 浏览器上传上限`,
     detail: guideText,
     source: 'file-entry',
     code: 'FILE_TOO_LARGE',
@@ -466,7 +475,7 @@ function presentOutcome(outcome: LoadOutcome): void {
 
 async function postJson(sessionId: string | undefined, path: string, payload: unknown): Promise<ApiBody> {
   const activeCwd = getSharedFileEntryStore().activeCurrentCwd?.trim()
-  const res = await fetch(sessionUrl(sessionId, path), {
+  const res = await apiFetch(sessionUrl(sessionId, path), {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -509,37 +518,46 @@ function applyReferencePrompt(sessionId: string | undefined, body: ApiBody): voi
 
 /** 把加载响应汇总成一句话 toast（多图层层数/名称、跳过项、部分失败原因）。 / Summarize a load response into one toast line. */
 export function summarizeLoadToast(body: ApiBody, fallbackText: string): { kind: 'ok' | 'fail'; text: string } {
+  const en = isEnglishUi()
+  const sep = en ? ', ' : '、'
+  const semi = en ? '; ' : '；'
   const layers = Array.isArray(body.layers) ? body.layers : []
   const failed = Array.isArray(body.failed) ? body.failed : []
   const skipped = Array.isArray(body.skipped) ? body.skipped : []
   const warnings = Array.isArray(body.warnings) ? body.warnings : []
   const loadedCount = layers.length
   const names = layers.map((l) => l?.name).filter((n): n is string => typeof n === 'string' && n.length > 0)
-  const skippedText = skipped.length > 0 ? `；跳过非空间表：${skipped.map((s) => s.name).join('、')}` : ''
+  const skippedText = skipped.length > 0
+    ? (en ? `; Skipped non-spatial tables: ${skipped.map((s) => s.name).join(sep)}` : `；跳过非空间表：${skipped.map((s) => s.name).join(sep)}`)
+    : ''
 
   if (failed.length > 0) {
     const detail = failed
-      .map((f) => `${f.name ?? '未知图层'}（${f.message ?? f.error ?? f.reason ?? '未知错误'}）`)
-      .join('；')
+      .map((f) => en
+        ? `${f.name ?? 'Unknown layer'} (${f.message ?? f.error ?? f.reason ?? 'Unknown error'})`
+        : `${f.name ?? '未知图层'}（${f.message ?? f.error ?? f.reason ?? '未知错误'}）`)
+      .join(semi)
     if (loadedCount > 0) {
-      let text = `已加载 ${loadedCount} 层，失败 ${failed.length} 层：${detail}`
-      if (names.length > 0) text += `；已加载：${names.join('、')}`
+      let text = en
+        ? `Loaded ${loadedCount} layer(s), ${failed.length} failed: ${detail}`
+        : `已加载 ${loadedCount} 层，失败 ${failed.length} 层：${detail}`
+      if (names.length > 0) text += (en ? `; Loaded: ${names.join(sep)}` : `；已加载：${names.join(sep)}`)
       text += skippedText
       return { kind: 'ok', text }
     }
-    return { kind: 'fail', text: `加载失败：${detail}` }
+    return { kind: 'fail', text: en ? `Load failed: ${detail}` : `加载失败：${detail}` }
   }
   if (loadedCount === 0) {
     return { kind: 'ok', text: body.message ?? fallbackText }
   }
   let text: string
   if (loadedCount > 1 && names.length > 0) {
-    text = `已加载 ${loadedCount} 层：${names.join('、')}`
+    text = en ? `Loaded ${loadedCount} layers: ${names.join(sep)}` : `已加载 ${loadedCount} 层：${names.join(sep)}`
   } else {
-    text = body.message ?? (names[0] ? `已上图：${names[0]}` : fallbackText)
+    text = body.message ?? (names[0] ? (en ? `Added to map: ${names[0]}` : `已上图：${names[0]}`) : fallbackText)
   }
   text += skippedText
-  if (warnings.length > 0) text += `；提示：${warnings.join('；')}`
+  if (warnings.length > 0) text += (en ? `; Notes: ${warnings.join('; ')}` : `；提示：${warnings.join('；')}`)
   return { kind: 'ok', text }
 }
 
@@ -557,10 +575,10 @@ async function runBrowserImport(
     return { kind: 'fail', fileName: name, text: unsupportedRgisText(name) }
   }
   if (/\.gdb$/i.test(cleanName)) {
-    return { kind: 'fail', fileName: name, text: gdbUploadGuide(name) }
+    return { kind: 'fail', fileName: name, text: gdbUploadGuide(name, getApiLocale()) }
   }
   if (file.size > MAX_BROWSER_UPLOAD_BYTES) {
-    const text = uploadLimitGuide(name, file.size)
+    const text = uploadLimitGuide(name, file.size, getApiLocale())
     reportOversizedUpload(sessionId, name, file.size, text)
     return { kind: 'fail', fileName: name, text }
   }
@@ -584,7 +602,7 @@ async function runBrowserImport(
     if (!chosen) return { kind: 'cancelled', fileName: name, text: '' }
     mode = chosen
   }
-  setEntryToast({ kind: 'loading', text: `正在解析并上图：${name}…` })
+  setEntryToast({ kind: 'loading', text: lt(`正在解析并上图：${name}…`, `Parsing and adding to map: ${name}…`) })
   try {
     const data = await fileToBase64(file)
     let body = await postJson(sessionId, '/webgis/import', { name, data, ...(mode ? { mode } : {}) })
@@ -594,11 +612,11 @@ async function runBrowserImport(
       await openLayerSelectionDialog({
         inspect,
         submit: async (layers: string[]) => {
-          setEntryToast({ kind: 'loading', text: `正在加载所选 ${layers.length} 个图层：${name}…` })
+          setEntryToast({ kind: 'loading', text: lt(`正在加载所选 ${layers.length} 个图层：${name}…`, `Loading selected ${layers.length} layers: ${name}…`) })
           try {
             out.body = await postJson(sessionId, '/webgis/import', { runId: inspect.runId, layers })
           } catch (err) {
-            setEntryToast({ kind: 'fail', text: `上图失败：${errText(err)}` }, 6500)
+            setEntryToast({ kind: 'fail', text: lt(`上图失败：${errText(err)}`, `Failed to add to map: ${errText(err)}`) }, 6500)
             throw err
           }
         },
@@ -607,9 +625,9 @@ async function runBrowserImport(
       body = out.body
     }
     applyReferencePrompt(sessionId, body)
-    return { ...summarizeLoadToast(body, `已上图：${name}`), fileName: name }
+    return { ...summarizeLoadToast(body, lt(`已上图：${name}`, `Added to map: ${name}`)), fileName: name }
   } catch (err) {
-    return { kind: 'fail', fileName: name, text: `上图失败：${errText(err)}` }
+    return { kind: 'fail', fileName: name, text: lt(`上图失败：${errText(err)}`, `Failed to add to map: ${errText(err)}`) }
   }
 }
 
@@ -635,11 +653,11 @@ async function finishLoadLocalResponse(
     await openLayerSelectionDialog({
       inspect,
       submit: async (layers: string[]) => {
-        setEntryToast({ kind: 'loading', text: `正在加载所选 ${layers.length} 个图层：${display}…` })
+        setEntryToast({ kind: 'loading', text: lt(`正在加载所选 ${layers.length} 个图层：${display}…`, `Loading selected ${layers.length} layers: ${display}…`) })
         try {
           out.body = await postJson(sessionId, '/webgis/load-local', { runId: inspect.runId, layers })
         } catch (err) {
-          setEntryToast({ kind: 'fail', text: `上图失败：${errText(err)}` }, 6500)
+          setEntryToast({ kind: 'fail', text: lt(`上图失败：${errText(err)}`, `Failed to add to map: ${errText(err)}`) }, 6500)
           throw err
         }
       },
@@ -648,7 +666,7 @@ async function finishLoadLocalResponse(
     finalBody = out.body
   }
   applyReferencePrompt(sessionId, finalBody)
-  return { ...summarizeLoadToast(finalBody, `已上图：${display}`), fileName: display }
+  return { ...summarizeLoadToast(finalBody, lt(`已上图：${display}`, `Added to map: ${display}`)), fileName: display }
 }
 
 /** 按对话/工作区引用在地图停靠面板打开 .dash 看板（仅本地工作区路径，拒绝 http(s) URL）。 */
@@ -658,15 +676,15 @@ export async function openConversationDashInPane(
   clientCwd: string | undefined = getSharedFileEntryStore().activeCurrentCwd,
 ): Promise<void> {
   webgisModeStore.setMode(sessionId, 'gis')
-  const display = ref.name || ref.path?.split(/[\\/]/).pop() || '看板'
+  const display = ref.name || ref.path?.split(/[\\/]/).pop() || lt('看板', 'Dashboard')
   const rawPath = ref.path
   if (!rawPath || /^https?:\/\//i.test(rawPath)) {
     setEntryToast({ kind: 'fail', text: dashWorkspaceOnlyText() }, 5500)
     return
   }
-  setEntryToast({ kind: 'loading', text: `正在地图分屏打开看板：${display}…` })
+  setEntryToast({ kind: 'loading', text: lt(`正在地图分屏打开看板：${display}…`, `Opening dashboard in map split pane: ${display}…`) })
   try {
-    const res = await fetch(sessionUrl(sessionId, '/webgis/html-pane/open'), {
+    const res = await apiFetch(sessionUrl(sessionId, '/webgis/html-pane/open'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -698,13 +716,13 @@ export async function openConversationDashInPane(
         iframePanesStore.syncFromServer(panes, seq, body.focusId ?? null)
       }
       iframePanesStore.openPanel()
-      setEntryToast({ kind: 'ok', text: body.message ?? `已在地图分屏打开：${display}` }, 4000)
+      setEntryToast({ kind: 'ok', text: body.message ?? lt(`已在地图分屏打开：${display}`, `Opened in map split pane: ${display}`) }, 4000)
       return
     }
     throw new Error(body.message ?? `HTTP ${res.status}`)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    setEntryToast({ kind: 'fail', text: `打开看板失败：${msg}` }, 6000)
+    setEntryToast({ kind: 'fail', text: lt(`打开看板失败：${msg}`, `Failed to open dashboard: ${msg}`) }, 6000)
   }
 }
 
@@ -721,11 +739,11 @@ export async function openConversationHtmlInPane(
   }
   webgisModeStore.setMode(sessionId, 'gis')
   const display = ref.name || ref.path?.split(/[\\/]/).pop() || 'HTML'
-  setEntryToast({ kind: 'loading', text: `正在地图分屏打开：${display}…` })
+  setEntryToast({ kind: 'loading', text: lt(`正在地图分屏打开：${display}…`, `Opening in map split pane: ${display}…`) })
   try {
     const candidatePath = ref.path || (!ref.url ? ref.name : undefined)
     if (candidatePath) {
-      const res = await fetch(sessionUrl(sessionId, '/webgis/html-pane/open'), {
+      const res = await apiFetch(sessionUrl(sessionId, '/webgis/html-pane/open'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -743,7 +761,7 @@ export async function openConversationHtmlInPane(
       }
       if (res.ok && body.ok !== false && Array.isArray(body.panes)) {
         iframePanesStore.syncFromServer(body.panes, body.htmlPanesSeq ?? Date.now(), body.pane?.id ?? null)
-        setEntryToast({ kind: 'ok', text: body.message ?? `已在地图分屏打开：${display}` }, 4000)
+        setEntryToast({ kind: 'ok', text: body.message ?? lt(`已在地图分屏打开：${display}`, `Opened in map split pane: ${display}`) }, 4000)
         return
       }
       if (!ref.url) {
@@ -751,17 +769,17 @@ export async function openConversationHtmlInPane(
       }
     }
     if (ref.url) {
-      const dl = await fetch(ref.url, { credentials: 'same-origin' })
-      if (!dl.ok) throw new Error(`拉取 HTML 失败（HTTP ${dl.status}）`)
+      const dl = await apiFetch(ref.url, { credentials: 'same-origin' })
+      if (!dl.ok) throw new Error(lt(`拉取 HTML 失败（HTTP ${dl.status}）`, `Failed to fetch HTML (HTTP ${dl.status})`))
       const htmlText = await dl.text()
       iframePanesStore.addLocalPane(display, htmlText)
-      setEntryToast({ kind: 'ok', text: `已在地图分屏打开：${display}` }, 4000)
+      setEntryToast({ kind: 'ok', text: lt(`已在地图分屏打开：${display}`, `Opened in map split pane: ${display}`) }, 4000)
       return
     }
-    throw new Error('缺少 HTML 文件路径或地址')
+    throw new Error(lt('缺少 HTML 文件路径或地址', 'Missing HTML file path or URL'))
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    setEntryToast({ kind: 'fail', text: `打开分屏失败：${msg}` }, 6500)
+    setEntryToast({ kind: 'fail', text: lt(`打开分屏失败：${msg}`, `Failed to open split pane: ${msg}`) }, 6500)
   }
 }
 
@@ -771,7 +789,7 @@ async function runConversationFileInGis(
 ): Promise<LoadOutcome> {
   // 1) 立即将当前会话切到左侧 GIS 地图模式 / 1) Immediately switch the current session to left-side GIS map mode
   webgisModeStore.setMode(sessionId, 'gis')
-  const display = ref.name || ref.path?.split(/[\\/]/).pop() || '数据文件'
+  const display = ref.name || ref.path?.split(/[\\/]/).pop() || lt('数据文件', 'Data file')
   if (isLegacyDuckmapFileName(ref.path || ref.url || display)) {
     return { kind: 'fail', fileName: display, text: legacyDuckmapUnsupportedText(display) }
   }
@@ -783,7 +801,7 @@ async function runConversationFileInGis(
     projectMode = chosen
   }
 
-  setEntryToast({ kind: 'loading', text: `正在解析并上图：${display}…` })
+  setEntryToast({ kind: 'loading', text: lt(`正在解析并上图：${display}…`, `Parsing and adding to map: ${display}…`) })
 
   try {
     // 优先走宿主机本地路径直读（零浏览器往返拷贝，支持大文件、.gdb 目录与本地离线瓦片归档，不受 32MB 限制） / Prefer host-local path reads (no browser size cap)
@@ -806,17 +824,17 @@ async function runConversationFileInGis(
 
     // 回退：若是网关授权 URL（如附件或预览流），浏览器同源拉取 Blob 后走 /webgis/import；>32MB 给出明确引导 / Fallback: gateway URL -> Blob -> /webgis/import; >32MB guided rejection
     if (ref.url) {
-      const dl = await fetch(ref.url, { credentials: 'same-origin' })
-      if (!dl.ok) throw new Error(`拉取文件失败（HTTP ${dl.status}）`)
+      const dl = await apiFetch(ref.url, { credentials: 'same-origin' })
+      if (!dl.ok) throw new Error(lt(`拉取文件失败（HTTP ${dl.status}）`, `Failed to fetch file (HTTP ${dl.status})`))
       const lenHeader = Number(dl.headers.get('content-length') ?? '')
       if (Number.isFinite(lenHeader) && lenHeader > MAX_BROWSER_UPLOAD_BYTES) {
-        const guide = uploadLimitGuide(display, lenHeader)
+        const guide = uploadLimitGuide(display, lenHeader, getApiLocale())
         reportOversizedUpload(sessionId, display, lenHeader, guide)
         throw new Error(guide)
       }
       const blob = await dl.blob()
       if (blob.size > MAX_BROWSER_UPLOAD_BYTES) {
-        const guide = uploadLimitGuide(display, blob.size)
+        const guide = uploadLimitGuide(display, blob.size, getApiLocale())
         reportOversizedUpload(sessionId, display, blob.size, guide)
         throw new Error(guide)
       }
@@ -831,9 +849,9 @@ async function runConversationFileInGis(
       })
       return await finishLoadLocalResponse(sessionId, display, body)
     }
-    throw new Error('缺少文件路径或地址')
+    throw new Error(lt('缺少文件路径或地址', 'Missing file path or URL'))
   } catch (err) {
-    return { kind: 'fail', fileName: display, text: `上图失败：${errText(err)}` }
+    return { kind: 'fail', fileName: display, text: lt(`上图失败：${errText(err)}`, `Failed to add to map: ${errText(err)}`) }
   }
 }
 
@@ -939,11 +957,11 @@ export async function handleGisDropTransfer(
             const htmlText = await file.text()
             iframePanesStore.addLocalPane(file.name, htmlText)
           }
-          setEntryToast({ kind: 'ok', text: `已在地图分屏打开：${file.name}` }, 4000)
+          setEntryToast({ kind: 'ok', text: lt(`已在地图分屏打开：${file.name}`, `Opened in map split pane: ${file.name}`) }, 4000)
           handled = true
           htmlHandled = true
         } catch (err) {
-          setEntryToast({ kind: 'fail', text: `读取文件失败：${err instanceof Error ? err.message : String(err)}` }, 5000)
+          setEntryToast({ kind: 'fail', text: lt(`读取文件失败：${err instanceof Error ? err.message : String(err)}`, `Failed to read file: ${err instanceof Error ? err.message : String(err)}`) }, 5000)
           handled = true
           htmlHandled = true
         }
@@ -961,12 +979,12 @@ export async function handleGisDropTransfer(
         outcomes.push(await runConversationFileInGis({ name: file.name, path: hostPath }, sessionId))
         handled = true
       } else if (isGdbName) {
-        outcomes.push({ kind: 'fail', fileName: file.name, text: gdbUploadGuide(file.name) })
+        outcomes.push({ kind: 'fail', fileName: file.name, text: gdbUploadGuide(file.name, getApiLocale()) })
         handled = true
       } else if (isGisSupportedFile(file.name)) {
         if (typeof file.size === 'number' && file.size > MAX_BROWSER_UPLOAD_BYTES) {
           // 无宿主机路径且超 32MB：前置拒绝，不读入内存/base64 / No host path & >32MB: reject before reading into memory/base64
-          const guide = uploadLimitGuide(file.name, file.size)
+          const guide = uploadLimitGuide(file.name, file.size, getApiLocale())
           reportOversizedUpload(sessionId, file.name, file.size, guide)
           outcomes.push({ kind: 'fail', fileName: file.name, text: guide })
         } else {
@@ -985,17 +1003,34 @@ export async function handleGisDropTransfer(
         const oks = useful.filter((o) => o.kind === 'ok')
         const fails = useful.filter((o) => o.kind === 'fail')
         const parts: string[] = []
-        if (oks.length > 0) parts.push(`已加载 ${oks.length} 个文件：${oks.map((o) => o.fileName).join('、')}`)
-        if (fails.length > 0) {
-          parts.push(`失败 ${fails.length} 个：${fails.map((o) => `${o.fileName}（${o.text}）`).join('；')}`)
+        const en = isEnglishUi()
+        const sep = en ? ', ' : '、'
+        const semi = en ? '; ' : '；'
+        if (oks.length > 0) {
+          parts.push(en
+            ? `Loaded ${oks.length} file(s): ${oks.map((o) => o.fileName).join(sep)}`
+            : `已加载 ${oks.length} 个文件：${oks.map((o) => o.fileName).join(sep)}`)
         }
-        showFileEntryToast(oks.length === 0 && fails.length > 0 ? 'fail' : 'ok', parts.join('；'), fails.length > 0 ? 7000 : 5000)
+        if (fails.length > 0) {
+          parts.push(en
+            ? `${fails.length} failed: ${fails.map((o) => `${o.fileName} (${o.text})`).join(semi)}`
+            : `失败 ${fails.length} 个：${fails.map((o) => `${o.fileName}（${o.text}）`).join(semi)}`)
+        }
+        showFileEntryToast(oks.length === 0 && fails.length > 0 ? 'fail' : 'ok', parts.join(semi), fails.length > 0 ? 7000 : 5000)
       }
       return true
     }
-    const firstName = dt.files[0]?.name ?? '文件'
-    const sizeNote = dt.files[0] && typeof dt.files[0].size === 'number' && dt.files[0].size > MAX_BROWSER_UPLOAD_BYTES ? `（${formatMb(dt.files[0].size)} 超过 32MB 上传上限，请使用 File → Load map from local 打开地图工程，或 Data → Load data from local 加载数据文件；也可以从工作区文件树拖入）` : ''
-    setEntryToast({ kind: 'fail', text: `暂不支持该文件格式：${firstName}${sizeNote}（支持 .dmap/.dmapkg/.rgis/.rgisx/.rgispkg/.xlsx/.csv/.geojson/.json/.geojsonl/.geojsonseq/.ndjson/.shp/.zip/.kml/.kmz/.gpx/.gpkg/.gdb/.tab/.mif/.fgb/.parquet/.geoparquet/.topojson/.mbtiles/.pmtiles；旧 .duckmap/.duckmap.zip 已不再支持）` }, 5000)
+    const en = isEnglishUi()
+    const firstName = dt.files[0]?.name ?? lt('文件', 'File')
+    const oversized = !!(dt.files[0] && typeof dt.files[0].size === 'number' && dt.files[0].size > MAX_BROWSER_UPLOAD_BYTES)
+    const sizeNote = oversized
+      ? (en
+        ? ` (${formatMb(dt.files[0]!.size)} exceeds the 32MB upload limit; use File → Load map from local for map projects, or Data → Load data from local for data files; you can also drag it in from the workspace file tree)`
+        : `（${formatMb(dt.files[0]!.size)} 超过 32MB 上传上限，请使用 File → Load map from local 打开地图工程，或 Data → Load data from local 加载数据文件；也可以从工作区文件树拖入）`)
+      : ''
+    setEntryToast({ kind: 'fail', text: en
+      ? `Unsupported file format: ${firstName}${sizeNote} (supported: .dmap/.dmapkg/.rgis/.rgisx/.rgispkg/.xlsx/.csv/.geojson/.json/.geojsonl/.geojsonseq/.ndjson/.shp/.zip/.kml/.kmz/.gpx/.gpkg/.gdb/.tab/.mif/.fgb/.parquet/.geoparquet/.topojson/.mbtiles/.pmtiles; legacy .duckmap/.duckmap.zip is no longer supported)`
+      : `暂不支持该文件格式：${firstName}${sizeNote}（支持 .dmap/.dmapkg/.rgis/.rgisx/.rgispkg/.xlsx/.csv/.geojson/.json/.geojsonl/.geojsonseq/.ndjson/.shp/.zip/.kml/.kmz/.gpx/.gpkg/.gdb/.tab/.mif/.fgb/.parquet/.geoparquet/.topojson/.mbtiles/.pmtiles；旧 .duckmap/.duckmap.zip 已不再支持）` }, 5000)
     return true
   }
 

@@ -13,6 +13,7 @@
  * Map click/capture pipeline: feature picking, attribute-popup screenshot (red dot = user click position, only present on clicks), pick reporting, and fit-to-extent.
  * Split out of MapView.tsx.
  */
+import { apiFetch } from './api-client.js'
 import type { Point, Map as MapLibreMap } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
 import { sessionUrl } from './sessionUrl.js'
@@ -202,7 +203,7 @@ export function fitToGeoJSON(map: MapLibreMap, geojson: unknown): void {
 
 /** 右键清除图钉：通知 host 清掉最近一次 pick（坐标/要素/截图），后续 webgis_get_pick 将重新捕获当前视图。 / Right-click clears the pin: tells the host to clear the most recent pick (coords/features/screenshot); a subsequent webgis_get_pick will recapture the current view. */
 export function clearPick(sessionId?: string): void {
-  fetch(sessionUrl(sessionId, '/webgis/pick'), {
+  apiFetch(sessionUrl(sessionId, '/webgis/pick'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ clear: true }),
@@ -231,7 +232,7 @@ export function recordPick(
   const payload: Record<string, unknown> = { lng, lat, features }
   if (captureSeq !== undefined) payload.captureSeq = captureSeq
   if (shot) payload.screenshot = shot
-  // 原先这里是 fetch(...).catch(() => {}) —— 回传被拒（体积 413 / 路由 404 / 断网）时完全静默， / Previously this was fetch(...).catch(() => {}) — completely silent when the report was rejected (payload 413 / route 404 / offline),
+  // 原先这里是 apiFetch(...).catch(() => {}) —— 回传被拒（体积 413 / 路由 404 / 断网）时完全静默， / Previously this was apiFetch(...).catch(() => {}) — completely silent when the report was rejected (payload 413 / route 404 / offline),
   // host 侧只剩一句「截图超时」。改为失败时把原因也送回去（见 post-json.ts）。 / leaving the host with only "screenshot timed out". Now the failure reason is sent back too (see post-json.ts).
   void postJsonReportingFailure('/webgis/pick', sessionId, payload,
     captureSeq === undefined ? undefined : { captureSeq })

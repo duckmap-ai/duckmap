@@ -15,7 +15,10 @@
  */
 import { join } from 'node:path'
 import { summarize } from './geo-processing.js'
-import { json, jsonError, notFound, readBody } from './http-utils.js'
+import { json, notFound, readBody } from './http-utils.js'
+import { fail, requestLocale, say } from './i18n.js'
+import { localizedErrorText, localizeRuntimeText, localizedErrorTextOr} from './runtime-error-i18n.js'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 import { isPluginEnabled, savePluginEnabled, setPluginEnabled } from './enabled.js'
 import { getRenderConfig } from './render-config.js'
 import {
@@ -28,7 +31,7 @@ import { arrowCacheGet, arrowCacheSet } from './arrow-cache.js'
 import { buildFullServiceCatalog } from '@duckmap/shared/map-services-catalog'
 import { resolveActiveSchemeBaseMaps } from '@duckmap/shared/basemap-schemes'
 import { getLayerClipboardSummary } from './layer-clipboard.js'
-import { parseWhereExpr, evaluateWhereExpr, compileWhereToDuckSql, parseLayerWhere } from './where-expr.js'
+import { parseWhereExpr, evaluateWhereExpr, compileWhereToDuckSql, parseLayerWhere, localizeWhereExprMessage } from './where-expr.js'
 import {
   countDuckLayerRows, fetchDuckLayerAttrPage, fetchDuckLayerAttrRowsByRids,
   fetchDuckLayerFeatures, fetchDuckLayerRowByRid, hasDuckQueryableTable,
@@ -183,13 +186,14 @@ export const handlePluginConfig: RouteHandler = (req, res, _url, _pathname, _ses
       })
       json(res, { ok: true, enabled: next })
     } catch (err) {
-      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
 
-export const handleDataset: RouteHandler = (_req, res, _url, _pathname, _sessionId, state) => {
-  if (!state.dataset) return void notFound(res, 'no dataset loaded')
+export const handleDataset: RouteHandler = (req, res, _url, _pathname, _sessionId, state) => {
+  if (!state.dataset) return void notFound(res, say(req, '未加载数据集', 'No dataset loaded'))
   json(res, state.dataset.geojson)
 }
 
@@ -198,13 +202,13 @@ function isDuckFullLayer(layer: Parameters<typeof hasDuckQueryableTable>[0]): bo
   return hasDuckQueryableTable(layer) && isUnmaterializedDuckLayer(layer)
 }
 
-export const handleGisResult: RouteHandler = (_req, res, url, _pathname, _sessionId, state) => {
+export const handleGisResult: RouteHandler = (req, res, url, _pathname, _sessionId, state) => {
   return void (async () => {
     try {
       // 客户端按 rev 变更拉取某个结果图层的全量 GeoJSON。 / The client fetches the full GeoJSON of one result layer when its rev changes.
       const id = url.searchParams.get('id') ?? ''
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
 
       // 未物化 DuckDB 图层（如未物化挂载的 GeoParquet 图层）：layer.geojson 只是 2000 行抽样预览，
       // 全量数据在 duckTable 里。行数在渲染阈值内时直接从 DuckDB 读取完整要素（带 __i = __rid 供行回查/高亮），
@@ -254,7 +258,8 @@ export const handleGisResult: RouteHandler = (_req, res, url, _pathname, _sessio
       }
       json(res, { ...layer.geojson, features } as unknown as GeoJson)
     } catch (err) {
-      jsonError(res, 500, `读取图层数据失败：${err instanceof Error ? err.message : String(err)}`)
+      const detail = localizedErrorText(err, requestLocale(req))
+      fail(req, res, 500, 'LAYER_DATA_READ_FAILED', `读取图层数据失败：${detail}`, `Failed to read layer data: ${detail}`)
     }
   })()
 }
@@ -262,7 +267,7 @@ export const handleGisResult: RouteHandler = (_req, res, url, _pathname, _sessio
 /** 属性表单页可取的最大行数（防一次响应过大）。 / Max rows retrievable per page in the attribute table (guards against oversized responses). */
 const ATTR_PAGE_MAX = 500
 
-export const handleLayerAttrs: RouteHandler = (_req, res, url, _pathname, _sessionId, state) => {
+export const handleLayerAttrs: RouteHandler = (req, res, url, _pathname, _sessionId, state) => {
   return void (async () => {
     try {
       // 属性抽屉分页取数：按 offset/limit 只返回一页属性行 + 全部列并集。 / Attribute drawer pagination: returns only one page of attribute rows plus the union of all columns, via offset/limit.
@@ -270,8 +275,8 @@ export const handleLayerAttrs: RouteHandler = (_req, res, url, _pathname, _sessi
       // 而表格其实每屏只看 ~200 行。数据在宿主内存里就是 features 数组，切片零成本。 / while the table actually only shows ~200 rows per screen. The data is already a features array in host memory, so slicing is free.
       const id = url.searchParams.get('id') ?? ''
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
-      if (layer.mode === 'tile') return void jsonError(res, 400, '瓦片图层不支持属性表')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
+      if (layer.mode === 'tile') return void fail(req, res, 400, 'LAYER_MODE_UNSUPPORTED', '瓦片图层不支持属性表', 'Attribute table is not supported for tile layers')
       const offsetRaw = Number(url.searchParams.get('offset'))
       const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0
       const limitRaw = Number(url.searchParams.get('limit'))
@@ -305,7 +310,7 @@ export const handleLayerAttrs: RouteHandler = (_req, res, url, _pathname, _sessi
           if (selectionIdParam) {
             const token = state.selectionTokens.get(selectionIdParam)
             if (!token || token.layerId !== layer.id) {
-              return void jsonError(res, 404, '选中集不存在或已失效，请重新选择要素')
+              return void fail(req, res, 404, 'SELECTION_EXPIRED', '选中集不存在或已失效，请重新选择要素', 'Selection no longer exists or has expired; select features again')
             }
             const rids = token.rids ?? []
             const pageRids = rids.slice(offset, offset + limit)
@@ -319,7 +324,7 @@ export const handleLayerAttrs: RouteHandler = (_req, res, url, _pathname, _sessi
             limit,
             keys: ctx.attrs,
             rows: page.rows,
-            ...(ctx.whereError ? { whereError: ctx.whereError } : {}),
+            ...(ctx.whereError ? { whereError: localizeWhereExprMessage(ctx.whereError, requestLocale(req)) } : {}),
           })
         }
       }
@@ -355,9 +360,10 @@ export const handleLayerAttrs: RouteHandler = (_req, res, url, _pathname, _sessi
         for (const k of Object.keys(p)) keys.add(k)
       }
       const rows = feats.slice(offset, offset + limit).map((f) => f.properties ?? {})
-      json(res, { total, offset, limit, keys: [...keys], rows, ...(whereError ? { whereError } : {}) })
+      json(res, { total, offset, limit, keys: [...keys], rows, ...(whereError ? { whereError: localizeWhereExprMessage(whereError, requestLocale(req)) } : {}) })
     } catch (err) {
-      jsonError(res, 500, `读取属性失败：${err instanceof Error ? err.message : String(err)}`)
+      const detail = localizedErrorText(err, requestLocale(req))
+      fail(req, res, 500, 'LAYER_ATTR_READ_FAILED', `读取属性失败：${detail}`, `Failed to read attributes: ${detail}`)
     }
   })()
 }
@@ -394,15 +400,15 @@ function buildRenderLightFC(id: string, fieldList: readonly string[], indexedFea
   }
 }
 
-export const handleLayerRender: RouteHandler = (_req, res, url, _pathname, _sessionId, state) => {
+export const handleLayerRender: RouteHandler = (req, res, url, _pathname, _sessionId, state) => {
   return void (async () => {
     try {
       // maplibre 显示的「渲染版」GeoJSON：只带几何 + 稳定行号 __i + 图层标记 __layer，**不带其余属性**； / "Render-version" GeoJSON shown by maplibre: geometry + stable row number __i + layer marker __layer only, **without other properties**;
       // 按需投影 1~N 个轻量字段：?labelField=<col>、?fields=a,b,c，以及当前图层已启用的分级色彩字段与图表符号字段。 / projects 1–N lightweight fields on demand: ?labelField=<col>, ?fields=a,b,c, plus the graduation-color and chart-symbol fields enabled on the current layer.
       const id = url.searchParams.get('id') ?? ''
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
-      if (layer.mode === 'tile') return void jsonError(res, 400, '瓦片图层不提供 GeoJSON 渲染数据接口')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
+      if (layer.mode === 'tile') return void fail(req, res, 400, 'LAYER_MODE_UNSUPPORTED', '瓦片图层不提供 GeoJSON 渲染数据接口', 'GeoJSON render data is not available for tile layers')
 
       const projFields = new Set<string>()
       const addField = (raw: string | undefined): void => {
@@ -473,12 +479,13 @@ export const handleLayerRender: RouteHandler = (_req, res, url, _pathname, _sess
       }
       json(res, buildRenderLightFC(id, fieldList, indexedFeats))
     } catch (err) {
-      jsonError(res, 500, `读取渲染数据失败：${err instanceof Error ? err.message : String(err)}`)
+      const detail = localizedErrorText(err, requestLocale(req))
+      fail(req, res, 500, 'LAYER_RENDER_READ_FAILED', `读取渲染数据失败：${detail}`, `Failed to read render data: ${detail}`)
     }
   })()
 }
 
-export const handleLayerRow: RouteHandler = (_req, res, url, _pathname, _sessionId, state) => {
+export const handleLayerRow: RouteHandler = (req, res, url, _pathname, _sessionId, state) => {
   return void (async () => {
     try {
       // 按行号取整行属性（与 arrow-rid 同思路，面向 maplibre 渲染轻量图层）。row = layer.geojson.features 下标； / Fetch a whole row's attributes by row number (same idea as arrow-rid, for maplibre render-light layers). row = index into layer.geojson.features;
@@ -486,26 +493,27 @@ export const handleLayerRow: RouteHandler = (_req, res, url, _pathname, _session
       const id = url.searchParams.get('id') ?? ''
       const rowRaw = Number(url.searchParams.get('row'))
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
       if (isDuckFullLayer(layer)) {
         const engine = getDuckDb()
         const ctx = await openDuckLayerData(layer, engine)
         if (ctx) {
           if (!Number.isInteger(rowRaw) || rowRaw < 0) {
-            return void jsonError(res, 400, '行号非法（row 应为非负整数 __rid）')
+            return void fail(req, res, 400, 'ROW_INVALID', '行号非法（row 应为非负整数 __rid）', 'Invalid row number (row must be a non-negative integer __rid)')
           }
           const attrs = await fetchDuckLayerRowByRid(ctx, rowRaw)
-          if (!attrs) return void jsonError(res, 400, `行号非法（__rid=${rowRaw} 不存在）`)
+          if (!attrs) return void fail(req, res, 400, 'ROW_INVALID', `行号非法（__rid=${rowRaw} 不存在）`, `Invalid row number (__rid=${rowRaw} does not exist)`)
           return void json(res, { ok: true, id, name: layer.name, attrs })
         }
       }
       const feats = (layer.geojson?.features ?? []) as Array<{ properties?: Record<string, unknown> }>
       if (!Number.isInteger(rowRaw) || rowRaw < 0 || rowRaw >= feats.length) {
-        return void jsonError(res, 400, `行号非法（0 ≤ row < ${feats.length}）`)
+        return void fail(req, res, 400, 'ROW_INVALID', `行号非法（0 ≤ row < ${feats.length}）`, `Invalid row number (0 ≤ row < ${feats.length})`)
       }
       json(res, { ok: true, id, name: layer.name, attrs: feats[rowRaw]?.properties ?? {} })
     } catch (err) {
-      jsonError(res, 500, `读取属性行失败：${err instanceof Error ? err.message : String(err)}`)
+      const detail = localizedErrorText(err, requestLocale(req))
+      fail(req, res, 500, 'ROW_ATTR_READ_FAILED', `读取属性行失败：${detail}`, `Failed to read attribute row: ${detail}`)
     }
   })()
 }
@@ -520,16 +528,16 @@ export const handleArrow: RouteHandler = (req, res, url, _pathname, sessionId, s
     try {
       const id = url.searchParams.get('id') ?? ''
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
-      if (!layer.duckTable) return void jsonError(res, 400, '该图层无 Arrow 数据，请走 /webgis/gis-result')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
+      if (!layer.duckTable) return void fail(req, res, 400, 'ARROW_DATA_MISSING', '该图层无 Arrow 数据，请走 /webgis/gis-result', 'This layer has no Arrow data; use /webgis/gis-result instead')
       const engine = getDuckDb()
       // 缩放分级密度：客户端按 zoom 传 max（目标条数），低缩放抽样显示、放大逐级加密度、高缩放全量； / Zoom-tiered density: the client sends max (target row count) by zoom; low zoom shows a sample, zooming in adds density tier by tier, high zoom shows all;
       // 点(duckCoords)/线/面(duckGeom) 共用。带 bbox 时 max 表示「视野内 cap」。 / shared by points (duckCoords) and lines/polygons (duckGeom). With bbox, max means "cap within view".
       const maxRaw = Number(url.searchParams.get('max'))
       const max = Number.isFinite(maxRaw) && maxRaw > 0 ? Math.floor(maxRaw) : 0
       // 视口裁剪参数：bbox=west,south,east,north。缺省 = 旧全量/抽样行为；非法给 400。 / Viewport-clipping parameter: bbox=west,south,east,north. Omitted = previous full/sample behavior; invalid = 400.
-      const bboxInfo = parseArrowBbox(url.searchParams.get('bbox'))
-      if (bboxInfo && 'error' in bboxInfo) return void jsonError(res, 400, bboxInfo.error)
+      const bboxInfo = parseArrowBbox(url.searchParams.get('bbox'), requestLocale(req))
+      if (bboxInfo && 'error' in bboxInfo) return void fail(req, res, 400, 'BBOX_INVALID', bboxInfo.error, bboxInfo.errorEn)
       const bbox = bboxInfo ? bboxInfo.bbox : null
       // 分档 IPC 缓存（0=全量）：会话+图层+档位维度——同档秒回、抽样稳定，且不同会话的同名图层不串数据。 / Tiered IPC cache (0 = full): keyed by session + layer + tier — same tier returns instantly with stable sampling, and same-named layers in different sessions never mix data.
       // ⚠️ 带 bbox 的请求视野键难缓存，一律不读也不写缓存；缓存只在无 bbox 分档路径使用。 / ⚠️ Requests with bbox have hard-to-cache view keys, so they never read from or write to the cache; caching is used only on the bbox-less tiered path.
@@ -600,7 +608,7 @@ export const handleArrow: RouteHandler = (req, res, url, _pathname, sessionId, s
           }
         } else if (layer.duckGeom) {
           if (!(await engine.ensureSpatial())) {
-            return void jsonError(res, 500, '几何列 Arrow 需要 DuckDB spatial 扩展（首次需联网 INSTALL，之后本地缓存）')
+            return void fail(req, res, 500, 'EXTENSION_UNAVAILABLE', '几何列 Arrow 需要 DuckDB spatial 扩展（首次需联网 INSTALL，之后本地缓存）', 'Geometry Arrow requires the DuckDB spatial extension (first use needs online INSTALL, then cached locally)')
           }
           const g = layer.duckGeom
           const where = bbox ? arrowViewportWhere({ geom: g }, bbox) : null
@@ -632,12 +640,12 @@ export const handleArrow: RouteHandler = (req, res, url, _pathname, sessionId, s
             // 视野内无几何要素（bbox 空窗）：返回合法空 arrow（0 行 geoarrow.point），不 500—— / No geometry features in view (empty bbox window): return a valid empty arrow (0 rows, geoarrow.point), not a 500 —
             // 客户端拿空表渲染空、下一轮视野变化再拉；无 bbox 的全空图层仍报错（与旧行为一致）。 / the client renders an empty table and refetches when the view changes; a fully empty layer without bbox still errors (matching old behavior).
             if (bbox) bytes = tableToIpc(pointsToGeoArrowTable([], 'lon', 'lat', []))
-            else return void jsonError(res, 500, '没有可编码的几何要素')
+            else return void fail(req, res, 500, 'NO_ENCODABLE_GEOMETRY', '没有可编码的几何要素', 'No geometry features to encode')
           } else {
             bytes = tableToIpc(table)
           }
         } else {
-          return void jsonError(res, 400, '该图层无 Arrow 数据，请走 /webgis/gis-result')
+          return void fail(req, res, 400, 'ARROW_DATA_MISSING', '该图层无 Arrow 数据，请走 /webgis/gis-result', 'This layer has no Arrow data; use /webgis/gis-result instead')
         }
         if (!bbox && !hasWhere) arrowCacheSet(sKey, id, max, bytes)
       }
@@ -647,7 +655,8 @@ export const handleArrow: RouteHandler = (req, res, url, _pathname, sessionId, s
       })
       res.end(bytes)
     } catch (err) {
-      jsonError(res, 500, `Arrow 编码失败: ${err instanceof Error ? err.message : String(err)}`)
+      const detail = localizedErrorText(err, requestLocale(req))
+      fail(req, res, 500, 'ARROW_ENCODE_FAILED', `Arrow 编码失败: ${detail}`, `Arrow encoding failed: ${detail}`)
     }
   })()
 }
@@ -661,20 +670,41 @@ export const handleArrow: RouteHandler = (req, res, url, _pathname, sessionId, s
  * - Omitted (null/empty string) → return null (caller uses the old bbox-less path);
  * - Invalid (not 4 finite numbers / west>east / south>north) → return { error } (caller responds 400).
  */
-function parseArrowBbox(raw: string | null): { bbox: ArrowBbox } | { error: string } | null {
+function parseArrowBbox(
+  raw: string | null,
+  locale: DuckMapLocale = 'zh',
+): { bbox: ArrowBbox } | { error: string; errorEn: string } | null {
   if (!raw) return null
   const parts = raw.split(',')
-  if (parts.length !== 4) return { error: 'bbox 参数需为 west,south,east,north 四个数值（逗号分隔）' }
+  if (parts.length !== 4) {
+    return {
+      error: pickLocalized(locale, 'bbox 参数需为 west,south,east,north 四个数值（逗号分隔）', 'bbox must be four comma-separated numbers: west,south,east,north'),
+      errorEn: 'bbox must be four comma-separated numbers: west,south,east,north',
+    }
+  }
   const nums = parts.map((x) => {
     const t = x.trim()
     return t === '' ? NaN : Number(t)
   })
   if (nums.some((v) => !Number.isFinite(v))) {
-    return { error: 'bbox 参数需为四个数值（west,south,east,north）' }
+    return {
+      error: pickLocalized(locale, 'bbox 参数需为四个数值（west,south,east,north）', 'bbox must be four numbers: west,south,east,north'),
+      errorEn: 'bbox must be four numbers: west,south,east,north',
+    }
   }
   const [west, south, east, north] = nums as [number, number, number, number]
-  if (west > east) return { error: 'bbox 参数非法：west 需 ≤ east' }
-  if (south > north) return { error: 'bbox 参数非法：south 需 ≤ north' }
+  if (west > east) {
+    return {
+      error: pickLocalized(locale, 'bbox 参数非法：west 需 ≤ east', 'Invalid bbox: west must be ≤ east'),
+      errorEn: 'Invalid bbox: west must be ≤ east',
+    }
+  }
+  if (south > north) {
+    return {
+      error: pickLocalized(locale, 'bbox 参数非法：south 需 ≤ north', 'Invalid bbox: south must be ≤ north'),
+      errorEn: 'Invalid bbox: south must be ≤ north',
+    }
+  }
   return { bbox: { west, south, east, north } }
 }
 
@@ -686,11 +716,11 @@ export const handleArrowAttr: RouteHandler = (req, res, url, _pathname, _session
       const lon = Number(url.searchParams.get('lon'))
       const lat = Number(url.searchParams.get('lat'))
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
       if (!layer.duckTable || !layer.duckCoords) {
-        return void jsonError(res, 400, '该图层无坐标属性查询数据（仅 duckTable 点图层支持）')
+        return void fail(req, res, 400, 'COORD_ATTR_UNSUPPORTED', '该图层无坐标属性查询数据（仅 duckTable 点图层支持）', 'This layer has no coordinate attribute lookup data (only duckTable point layers are supported)')
       }
-      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return void jsonError(res, 400, '坐标参数非法')
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return void fail(req, res, 400, 'COORD_INVALID', '坐标参数非法', 'Invalid coordinate parameters')
       const engine = getDuckDb()
       const qlon = quoteIdent(layer.duckCoords.lon)
       const qlat = quoteIdent(layer.duckCoords.lat)
@@ -712,7 +742,11 @@ export const handleArrowAttr: RouteHandler = (req, res, url, _pathname, _session
         const d = probe[0]?.d
         return void json(res, {
           ok: false,
-          message: `未命中该坐标的要素（点击坐标 ${lon},${lat}，全表最近距离 ${d != null ? `${d}°` : '未知'}）`,
+          message: pickLocalized(
+            requestLocale(req),
+            `未命中该坐标的要素（点击坐标 ${lon},${lat}，全表最近距离 ${d != null ? `${d}°` : '未知'}）`,
+            `No feature found at this coordinate (clicked ${lon},${lat}; nearest distance in table ${d != null ? `${d}°` : 'unknown'})`,
+          ),
         })
       }
       const attrs: Record<string, unknown> = {}
@@ -729,7 +763,8 @@ export const handleArrowAttr: RouteHandler = (req, res, url, _pathname, _session
         ...(Number.isInteger(ridNum) && ridNum >= 0 ? { rid: ridNum } : {}),
       })
     } catch (err) {
-      jsonError(res, 500, `坐标属性查询失败: ${err instanceof Error ? err.message : String(err)}`)
+      const detail = localizedErrorText(err, requestLocale(req))
+      fail(req, res, 500, 'COORD_ATTR_FAILED', `坐标属性查询失败: ${detail}`, `Coordinate attribute lookup failed: ${detail}`)
     }
   })()
 }
@@ -742,11 +777,11 @@ export const handleArrowRid: RouteHandler = (req, res, url, _pathname, _sessionI
       const id = url.searchParams.get('id') ?? ''
       const ridRaw = Number(url.searchParams.get('rid'))
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
       if (!layer.duckTable || !layer.duckGeom) {
-        return void jsonError(res, 400, '该图层无行号属性查询数据（仅 duckGeom 几何列图层支持）')
+        return void fail(req, res, 400, 'RID_ATTR_UNSUPPORTED', '该图层无行号属性查询数据（仅 duckGeom 几何列图层支持）', 'This layer has no row-number attribute lookup data (only duckGeom geometry-column layers are supported)')
       }
-      if (!Number.isInteger(ridRaw)) return void jsonError(res, 400, 'rid 参数非法')
+      if (!Number.isInteger(ridRaw)) return void fail(req, res, 400, 'RID_INVALID', 'rid 参数非法', 'Invalid rid parameter')
       const engine = getDuckDb()
       const g = layer.duckGeom
       // 同时取回该行几何（ST_AsGeoJSON，已归一到 4326）：客户端用它做「与 maplibre 图层一致」的点击高亮。 / Also fetch that row's geometry (ST_AsGeoJSON, already normalized to 4326): the client uses it for click highlighting consistent with the maplibre layer.
@@ -760,7 +795,7 @@ export const handleArrowRid: RouteHandler = (req, res, url, _pathname, _sessionI
         `SELECT ${geomSql}, * FROM ${layer.duckTable} WHERE ${DUCK_RID} = ${ridRaw} LIMIT 1`,
       )
       const row = rows[0]
-      if (!row) return void json(res, { ok: false, message: `未命中行号 ${ridRaw}（图层数据可能已变更）` })
+      if (!row) return void json(res, { ok: false, message: pickLocalized(requestLocale(req), `未命中行号 ${ridRaw}（图层数据可能已变更）`, `Row number ${ridRaw} not found (layer data may have changed)`) })
       const attrs: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(row)) {
         // 跳过几何列、保留行号列与内部取回的几何串（几何/内部列不进属性浮窗） / Skip the geometry column, keep the row-number column and the internally fetched geometry string (geometry/internal columns do not enter the attribute popup)
@@ -774,7 +809,8 @@ export const handleArrowRid: RouteHandler = (req, res, url, _pathname, _sessionI
       }
       json(res, { ok: true, id, name: layer.name, attrs, ...(geometry ? { geometry } : {}) })
     } catch (err) {
-      jsonError(res, 500, `行号属性查询失败: ${err instanceof Error ? err.message : String(err)}`)
+      const detail = localizedErrorText(err, requestLocale(req))
+      fail(req, res, 500, 'RID_ATTR_FAILED', `行号属性查询失败: ${detail}`, `Row-number attribute lookup failed: ${detail}`)
     }
   })()
 }
@@ -797,23 +833,23 @@ export const handleViewportSync: RouteHandler = (req, res, _url, _pathname, _ses
         surfaceMode?: unknown
       }
       if (!Array.isArray(body.center) || body.center.length !== 2) {
-        return void jsonError(res, 400, 'center 必须为 [lng, lat]')
+        return void fail(req, res, 400, 'VIEWPORT_INVALID', 'center 必须为 [lng, lat]', 'center must be [lng, lat]')
       }
       const cLng = Number(body.center[0])
       const cLat = Number(body.center[1])
       const zoom = Number(body.zoom)
       if (!Number.isFinite(cLng) || !Number.isFinite(cLat) || !Number.isFinite(zoom)) {
-        return void jsonError(res, 400, 'center/zoom 数值非法')
+        return void fail(req, res, 400, 'VIEWPORT_INVALID', 'center/zoom 数值非法', 'Invalid center/zoom values')
       }
       if (!Array.isArray(body.bbox) || body.bbox.length !== 4) {
-        return void jsonError(res, 400, 'bbox 必须为 [west, south, east, north]')
+        return void fail(req, res, 400, 'VIEWPORT_INVALID', 'bbox 必须为 [west, south, east, north]', 'bbox must be [west, south, east, north]')
       }
       const b0 = Number(body.bbox[0])
       const b1 = Number(body.bbox[1])
       const b2 = Number(body.bbox[2])
       const b3 = Number(body.bbox[3])
       if (![b0, b1, b2, b3].every(Number.isFinite)) {
-        return void jsonError(res, 400, 'bbox 数值非法')
+        return void fail(req, res, 400, 'VIEWPORT_INVALID', 'bbox 数值非法', 'Invalid bbox values')
       }
       const next: ClientViewportState = {
         center: [Number(cLng.toFixed(6)), Number(cLat.toFixed(6))],
@@ -834,7 +870,8 @@ export const handleViewportSync: RouteHandler = (req, res, _url, _pathname, _ses
       state.lastClientPollAt = next.updatedAt
       json(res, { ok: true, viewport: next })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }

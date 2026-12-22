@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import { useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
 import type { WebgisT } from './webgis-i18n.js'
@@ -40,7 +41,7 @@ export function VisionConfigSection({ t }: { t: WebgisT }) {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/webgis/vision-config', { cache: 'no-store' })
+    apiFetch('/webgis/vision-config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((cfg: VisionConfig) => {
         if (cancelled) return
@@ -66,7 +67,7 @@ export function VisionConfigSection({ t }: { t: WebgisT }) {
     setSaving(true)
     setError('')
     try {
-      const res = await fetch('/webgis/vision-config', {
+      const res = await apiFetch('/webgis/vision-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ provider, model }),

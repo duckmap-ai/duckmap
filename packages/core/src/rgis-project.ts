@@ -50,6 +50,9 @@ import {
 } from './duckdb.js'
 import { loadCsvTextAsync, loadDataset, parseShapefileBuffer } from './dataset-load.js'
 import { stripBom } from './text-utils.js'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeList } from './runtime-error-i18n.js'
 
 /** 当前写入的 RustGIS 工程格式版本。 / RustGIS project format version written on export. */
 export const RGIS_FORMAT = 2
@@ -1751,6 +1754,8 @@ export interface RgisExportOptions {
   baseTileUrl?: string
   /** 保存时间（测试可注入；缺省为当前时间）。 / Save timestamp (injectable for tests; defaults to current time). */
   now?: Date
+  /** 导出文件内生成文案的语言（跟随导出时的界面语言）。 / Language for generated text inside exported files (follows the UI language at export time). */
+  locale?: DuckMapLocale
 }
 
 /** 由工程元数据构造「引用原会话」预填提示；同会话或未知来源返回 null。 / Build a pre-filled "reference origin session" prompt from project metadata; returns null for same or unknown session. */
@@ -1758,13 +1763,16 @@ export function buildSessionReferencePrompt(
   origin: RgisDshMetadata | undefined,
   currentSessionId: string | undefined,
   seq: number,
+  locale: DuckMapLocale = 'zh',
 ): { seq: number; text: string; sessionId: string } | null {
   if (!origin?.sessionId || origin.sessionId === currentSessionId) return null
   const b64 = Buffer.from(origin.sessionId, 'utf8').toString('base64url')
   const label = (origin.sessionName?.trim() || origin.sessionId).replace(/[[\]]/g, ' ')
   return {
     seq,
-    text: `@[${label}](dsh-session:${b64}) 原会话参考背景和地图数据已加载，请继续吧`,
+    text: locale === 'en'
+      ? `@[${label}](dsh-session:${b64}) Reference context and map data from the original session have been loaded; please continue.`
+      : `@[${label}](dsh-session:${b64}) 原会话参考背景和地图数据已加载，请继续吧`,
     sessionId: origin.sessionId,
   }
 }
@@ -2054,6 +2062,7 @@ export async function serializeRgisProject(
 ): Promise<SerializedRgisProject> {
   const projectName = (opts.projectName ?? '').trim() || 'DuckMap Project'
   const mapName = (opts.mapName ?? '').trim() || 'Map'
+  const locale: DuckMapLocale = opts.locale ?? 'zh'
   const requestedFormat = opts.format ?? 'auto'
   const effectiveFormat: 'rgis' | 'rgispkg' | 'zip' | 'workspace' = requestedFormat === 'auto'
     ? (shouldExportAsRgisPkg(state.layers) ? 'rgispkg' : 'rgis')
@@ -2234,9 +2243,9 @@ export async function serializeRgisProject(
 
     const activeFamilies = (['Point', 'Polyline', 'Polygon'] as const).filter((k) => byFamily[k].length > 0)
     const familySuffix: Record<'Point' | 'Polyline' | 'Polygon', string> = {
-      Point: '点',
-      Polyline: '线',
-      Polygon: '面',
+      Point: pickLocalized(locale, '点', 'Point'),
+      Polyline: pickLocalized(locale, '线', 'Line'),
+      Polygon: pickLocalized(locale, '面', 'Polygon'),
     }
 
     if (activeFamilies.length > 1) {
@@ -2244,7 +2253,9 @@ export async function serializeRgisProject(
     }
 
     for (const fam of activeFamilies) {
-      const subName = activeFamilies.length > 1 ? `${layer.name}（${familySuffix[fam]}）` : layer.name
+      const subName = activeFamilies.length > 1
+        ? pickLocalized(locale, `${layer.name}（${familySuffix[fam]}）`, `${layer.name} (${familySuffix[fam]})`)
+        : layer.name
       const subFeatures = byFamily[fam]
       const dataset = buildRgisDataset(subName, fam, subFeatures)
       // 便携式 .zip / 工作目录保存模式（方案 A）：所有图层标准化导出为 <dataPrefix>/<name>.geojson，
@@ -2281,7 +2292,7 @@ export async function serializeRgisProject(
     if (noGeom.length > 0) {
       tables.push({
         id: nextTableId++,
-        ...buildRgisDataset(activeFamilies.length > 0 ? `${layer.name}（属性表）` : layer.name, 'None', noGeom),
+        ...buildRgisDataset(activeFamilies.length > 0 ? pickLocalized(locale, `${layer.name}（属性表）`, `${layer.name} (attribute table)`) : layer.name, 'None', noGeom),
       })
     }
   }
@@ -2475,7 +2486,7 @@ export async function saveRgisProjectToWorkspace(
   workDir: string,
   opts: Omit<RgisExportOptions, 'format' | 'dataDirName' | 'workDir'> = {},
 ): Promise<SavedWorkspaceRgisProject> {
-  const rawName = (opts.projectName ?? '').trim() || 'DuckMap项目'
+  const rawName = (opts.projectName ?? '').trim() || 'DuckMap Project'
   const safeProject = sanitizeFileSegment(rawName, 'DuckMap_Project')
   const projectDirName = `${safeProject}_duckmap`
   const projectDir = join(workDir, projectDirName)
@@ -2639,6 +2650,8 @@ export interface ApplyRgisDeps {
   ingestBig?: RgisIngestBigFn
   /** 工程文件名（可带目录）。打开后地图按它命名（去掉目录和后缀）；缺省且为替换模式时恢复为未保存。 / Project file path/name used to derive mapName (reset to null on replace when omitted). */
   fileName?: string
+  /** 界面语言，用于本地化引用会话提示等用户可见文本。 / UI locale used to localize user-visible texts such as the reference-session prompt. */
+  locale?: DuckMapLocale
 }
 
 /** 工程文件名 → 地图名称：去掉目录和工程后缀（.dmap / .dmapkg / .rgis / .rgisx / .rgispkg / 工程 .zip）。 / Derive map name from project filename by stripping directory and project extension. */
@@ -2754,12 +2767,16 @@ export async function applyRgisProjectToState(
   deps.bumpActivateGis?.(sessionId)
 
   const totalFeatures = newLayers.reduce((sum, l) => sum + (l.totalCount ?? l.featureCount), 0)
-  const modeLabel = mode === 'replace' ? '清空并重新打开' : '追加到当前地图'
+  const locale: DuckMapLocale = deps.locale ?? 'zh'
+  const modeLabel = pickLocalized(locale, mode === 'replace' ? '清空并重新打开' : '追加到当前地图', mode === 'replace' ? 'clear and reopen' : 'merge into current map')
   const extraParts: string[] = []
-  if (overlayAdded > 0) extraParts.push(`叠加瓦片 ${overlayAdded} 个`)
-  if (parsed.notices.length > 0) extraParts.push(parsed.notices.join('；'))
-  const suffix = extraParts.length > 0 ? `（${extraParts.join('；')}）` : ''
-  const message = `已${modeLabel}工程「${parsed.projectName}」：${newLayers.length} 个图层，共 ${totalFeatures} 个要素${suffix}`
+  if (overlayAdded > 0) extraParts.push(pickLocalized(locale, `叠加瓦片 ${overlayAdded} 个`, `${overlayAdded} overlay tile layer(s)`))
+  const localizedNotices = localizeRuntimeList(parsed.notices, locale) ?? parsed.notices
+  if (localizedNotices.length > 0) extraParts.push(localizedNotices.join(locale === 'en' ? '; ' : '；'))
+  const suffix = extraParts.length > 0 ? `（${extraParts.join(locale === 'en' ? '; ' : '；')}）` : ''
+  const message = locale === 'en'
+    ? `Project "${parsed.projectName}" ${modeLabel}: ${newLayers.length} layer(s), ${totalFeatures} feature(s)${suffix ? ` (${extraParts.join('; ')})` : ''}`
+    : `已${modeLabel}工程「${parsed.projectName}」：${newLayers.length} 个图层，共 ${totalFeatures} 个要素${suffix}`
 
   return {
     projectName: parsed.projectName,

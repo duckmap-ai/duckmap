@@ -17,7 +17,7 @@ import { copyFile, mkdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { extname, dirname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { assignSublayerColors, colorForSublayerId } from '@duckmap/shared/tile-style'
-import { TileArchiveError, errMessage } from './errors.js'
+import { TileArchiveError, errMessage, errMessageEn } from './errors.js'
 import { openMbtiles, type MbtilesHandle } from './mbtiles.js'
 import { contentTypeForFormat } from './meta.js'
 import { findVectorTileFeatures, TileCorruptError, type TileFeatureHit } from './mvt.js'
@@ -267,7 +267,7 @@ function tileUrlTemplate(token: string, format: TileFormat): string {
 export async function registerTileArchive(opts: RegisterTileArchiveOptions): Promise<RegisteredTileArchive> {
   const provider = opts.provider
   if (provider !== 'mbtiles' && provider !== 'pmtiles') {
-    throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的瓦片归档类型：${String(provider)}`)
+    throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `不支持的瓦片归档类型：${String(provider)}`, `Unsupported tile archive type: ${String(provider)}`)
   }
   const rawSource = opts.sourcePath
   let st: Awaited<ReturnType<typeof stat>> | null = null
@@ -276,15 +276,15 @@ export async function registerTileArchive(opts: RegisterTileArchiveOptions): Pro
   } catch {
     st = null
   }
-  if (!st) throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', `找不到瓦片归档文件：${rawSource}`)
-  if (!st.isFile()) throw new TileArchiveError('TILE_ARCHIVE_INVALID', `瓦片归档路径不是文件：${rawSource}`)
+  if (!st) throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', `找不到瓦片归档文件：${rawSource}`, `Tile archive file not found: ${rawSource}`)
+  if (!st.isFile()) throw new TileArchiveError('TILE_ARCHIVE_INVALID', `瓦片归档路径不是文件：${rawSource}`, `Tile archive path is not a file: ${rawSource}`)
   let real = rawSource
   try { real = await realpath(rawSource) } catch { real = resolve(rawSource) }
   if (opts.workspaceRoot) {
     let rootReal = resolve(opts.workspaceRoot)
     try { rootReal = await realpath(opts.workspaceRoot) } catch { /* keep resolved */ }
     if (!isInside(rootReal, real)) {
-      throw new TileArchiveError('PATH_OUTSIDE_WORKSPACE', '仅允许加载当前工作区内的文件')
+      throw new TileArchiveError('PATH_OUTSIDE_WORKSPACE', '仅允许加载当前工作区内的文件', 'Only files inside the current workspace can be loaded')
     }
   }
 
@@ -361,7 +361,7 @@ export async function registerTileArchive(opts: RegisterTileArchiveOptions): Pro
       void rm(ownedTempFile, { force: true }).then(() => rmdir(dirname(ownedTempFile!))).catch(() => {})
     }
     if (err instanceof TileArchiveError) throw err
-    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `打开瓦片归档失败：${errMessage(err)}`)
+    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `打开瓦片归档失败：${errMessage(err)}`, `Failed to open tile archive: ${errMessageEn(err)}`)
   }
 }
 
@@ -441,7 +441,7 @@ export function hasTileArchiveToken(token: string): boolean {
  */
 export async function getTileBytesByToken(token: string, z: number, x: number, y: number): Promise<Uint8Array | null> {
   const rec = archivesByToken.get(token)
-  if (!rec) throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', '瓦片令牌无效或已失效')
+  if (!rec) throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', '瓦片令牌无效或已失效', 'Tile token is invalid or expired')
   const key = lruKey(rec, z, x, y)
   const cached = lruGet(key)
   if (cached) {
@@ -465,7 +465,7 @@ export async function getTileBytesByToken(token: string, z: number, x: number, y
       }
       if (err instanceof TileCorruptError) throw err
       if (err instanceof TileArchiveError) throw err
-      throw new TileCorruptError(`瓦片读取失败：${errMessage(err)}`)
+      throw new TileCorruptError(`瓦片读取失败：${errMessage(err)}`, `Failed to read tile: ${errMessageEn(err)}`)
     }
     if (!data || data.byteLength === 0) {
       negativeAdd(rec, `${z}/${x}/${y}`)
@@ -527,9 +527,9 @@ export async function findTileFeaturesByToken(
   opts: { sourceLayer?: string; featureId?: number | string; properties?: string[] } = {},
 ): Promise<TileFeatureHit[]> {
   const rec = archivesByToken.get(token)
-  if (!rec) throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', '瓦片令牌无效或已失效')
+  if (!rec) throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', '瓦片令牌无效或已失效', 'Tile token is invalid or expired')
   if (rec.metadata.tileKind !== 'vector') {
-    throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', '仅矢量瓦片归档支持要素检索')
+    throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', '仅矢量瓦片归档支持要素检索', 'Feature lookup is only supported for vector tile archives')
   }
   const data = await getTileBytesByToken(token, z, x, y)
   if (!data) return []

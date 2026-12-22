@@ -33,6 +33,7 @@ import { triggerDownload } from '../sql-studio/download.js'
 import { DashCardsView, type DashCardRuntimeView } from './DashCardsView.js'
 import { readDashFile, statDashFile, isFileMissingError, queryDashCard } from './dash-api.js'
 import { dashboardExportFileName, renderDashboardHtml } from './dashboard-html.js'
+import { uiLocale, uiText } from '../ui-locale.js'
 import styles from './dash.module.css'
 
 export interface DashPaneInfo {
@@ -315,7 +316,7 @@ export function DashPane({ pane, sessionId, t, width, height, active, reloadSeq 
       try {
         const res = await readDashFile(sessionId, path)
         if (seq !== loadSeqRef.current) return
-        const parsed = parseDashboardText(res.content)
+        const parsed = parseDashboardText(res.content, { locale: uiLocale() })
         if (!parsed.ok) {
           setDoc(null)
           setInvalidErrors(parsed.errors)
@@ -494,10 +495,10 @@ export function DashPane({ pane, sessionId, t, width, height, active, reloadSeq 
       try {
         parsed = JSON.parse(sourceText)
       } catch (err) {
-        setValidationErrors([{ path: '$', code: 'JSON_PARSE', message: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}` }])
+        setValidationErrors([{ path: '$', code: 'JSON_PARSE', message: uiText(`JSON 解析失败：${err instanceof Error ? err.message : String(err)}`, `JSON parse failed: ${err instanceof Error ? err.message : String(err)}`) }])
         return
       }
-      const res = validateDashboardDoc(parsed)
+      const res = validateDashboardDoc(parsed, { locale: uiLocale() })
       if (res.ok) {
         docRef.current = res.doc
         setDoc(res.doc)

@@ -22,7 +22,9 @@ import {
   type SessionMessagesResponse,
   type SessionMessagesSummaryResponse,
 } from '@duckmap/shared/messages'
-import { json, jsonError, readBody } from '../http-utils.js'
+import { json, readBody } from '../http-utils.js'
+import { fail, requestLocale, say } from '../i18n.js'
+import { localizedErrorTextOr } from '../runtime-error-i18n.js'
 import type { RouteHandler } from '../route-shared.js'
 import { DUCKMAP_CORE_VERSION } from '../version.js'
 import { parseClientAnalysisReport } from './actions.js'
@@ -76,15 +78,16 @@ export const handleMessagesAck: RouteHandler = (req, res, _url, _pathname, sessi
     try {
       raw = await readBody(req, MAX_CLIENT_REPORT_BODY)
     } catch (err) {
-      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      return void fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
     let data: { seq?: unknown; seqs?: unknown }
     try {
       const parsed = JSON.parse(raw || '{}') as unknown
-      if (typeof parsed !== 'object' || parsed === null) return void jsonError(res, 400, '请求体无效')
+      if (typeof parsed !== 'object' || parsed === null) return void fail(req, res, 400, 'BAD_REQUEST', '请求体无效', 'Invalid request body')
       data = parsed as { seq?: unknown; seqs?: unknown }
     } catch {
-      return void jsonError(res, 400, '请求体不是有效 JSON')
+      return void fail(req, res, 400, 'BAD_REQUEST', '请求体不是有效 JSON', 'Request body is not valid JSON')
     }
     const seqs: number[] = []
     if (Array.isArray(data.seqs)) {
@@ -93,7 +96,7 @@ export const handleMessagesAck: RouteHandler = (req, res, _url, _pathname, sessi
       }
     }
     if (typeof data.seq === 'number' && Number.isFinite(data.seq)) seqs.push(Math.floor(data.seq))
-    if (seqs.length === 0) return void jsonError(res, 400, '缺少消息序号 seq')
+    if (seqs.length === 0) return void fail(req, res, 400, 'BAD_REQUEST', '缺少消息序号 seq', 'Missing message seq')
     const view = api.messages.acknowledge(sessionId, seqs)
     json(res, { ok: true, ...view })
   })()
@@ -105,24 +108,26 @@ export const handleMessagesClient: RouteHandler = (req, res, _url, _pathname, se
     try {
       raw = await readBody(req, MAX_CLIENT_REPORT_BODY)
     } catch (err) {
-      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      return void fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
     let data: Partial<ClientMessageReport>
     try {
       const parsed = JSON.parse(raw || '{}') as unknown
-      if (typeof parsed !== 'object' || parsed === null) return void jsonError(res, 400, '请求体无效')
+      if (typeof parsed !== 'object' || parsed === null) return void fail(req, res, 400, 'BAD_REQUEST', '请求体无效', 'Invalid request body')
       data = parsed as Partial<ClientMessageReport>
     } catch {
-      return void jsonError(res, 400, '请求体不是有效 JSON')
+      return void fail(req, res, 400, 'BAD_REQUEST', '请求体不是有效 JSON', 'Request body is not valid JSON')
     }
     const title = typeof data.title === 'string' ? data.title.trim() : ''
     const hasAnalysis = data.analysis !== undefined
-    if (!title && !hasAnalysis) return void jsonError(res, 400, '缺少消息标题 title')
+    if (!title && !hasAnalysis) return void fail(req, res, 400, 'BAD_REQUEST', '缺少消息标题 title', 'Missing message title')
     let parsedAnalysis: ReturnType<typeof parseClientAnalysisReport> | null = null
     if (hasAnalysis) {
-      parsedAnalysis = parseClientAnalysisReport(data.analysis)
+      const locale = requestLocale(req)
+      parsedAnalysis = parseClientAnalysisReport(data.analysis, Date.now(), locale)
       if (!parsedAnalysis.info) {
-        return void jsonError(res, 400, parsedAnalysis.error ?? 'analysis 载荷无效')
+        return void fail(req, res, 400, 'BAD_REQUEST', parsedAnalysis.error ?? 'analysis 载荷无效', parsedAnalysis.error ?? 'Invalid analysis payload')
       }
     }
     if (!api.messages.allowClientReport(sessionId)) {
@@ -135,8 +140,9 @@ export const handleMessagesClient: RouteHandler = (req, res, _url, _pathname, se
         ...(typeof data.detail === 'string' && data.detail ? { detail: data.detail } : {}),
         ...(isMessageCategory(data.category) ? { category: data.category } : {}),
         ...(typeof data.code === 'string' && data.code.trim() ? { code: data.code.trim() } : {}),
+        locale: requestLocale(req),
       })
-      if (!entry) return void jsonError(res, 400, '分析动作记录失败')
+      if (!entry) return void fail(req, res, 400, 'ACTION_RECORD_FAILED', '分析动作记录失败', 'Failed to record analysis action')
       return void json(res, { ok: true, id: entry.id, seq: entry.seq })
     }
     const category = isMessageCategory(data.category) ? data.category : 'error'
@@ -149,6 +155,7 @@ export const handleMessagesClient: RouteHandler = (req, res, _url, _pathname, se
       ...(typeof data.code === 'string' && data.code.trim() ? { code: data.code.trim() } : {}),
       ...(typeof data.durationMs === 'number' && Number.isFinite(data.durationMs) ? { durationMs: data.durationMs } : {}),
       ...(typeof data.request === 'string' && data.request.trim() ? { request: data.request.trim() } : {}),
+      locale: requestLocale(req),
     })
     json(res, { ok: true, id: entry.id, seq: entry.seq })
   })()

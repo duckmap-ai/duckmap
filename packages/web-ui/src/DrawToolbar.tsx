@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import type { Map as MapLibreMap, GeoJSONSource } from 'maplibre-gl'
@@ -303,7 +304,7 @@ export function DrawToolbar({ mapRef, sessionId, t, onActiveChange, onDone }: {
     let binary = ''
     for (const b of bytes) binary += String.fromCharCode(b)
     try {
-      const res = await fetch(sessionUrl(sessionId, '/webgis/import'), {
+      const res = await apiFetch(sessionUrl(sessionId, '/webgis/import'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: t('draw.defaultLayerName'), data: btoa(binary) }),

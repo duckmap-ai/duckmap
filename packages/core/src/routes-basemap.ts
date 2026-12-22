@@ -17,7 +17,9 @@
  * Extraction runs in the browser (MapLibre already decoded tiles into lng/lat GeoJSON with zero extra network requests);
  * host simply receives the result and materializes layers.
  */
-import { json, jsonError, MAX_PICK_BODY, readBody } from './http-utils.js'
+import { json, MAX_PICK_BODY, readBody } from './http-utils.js'
+import { fail, requestLocale, say } from './i18n.js'
+import { localizedErrorTextOr } from './runtime-error-i18n.js'
 import type { BasemapExportGroup } from './session-state.js'
 import type { RouteApi, RouteHandler } from './route-shared.js'
 
@@ -31,13 +33,13 @@ export const handleBasemapExtract: RouteHandler = (req, res, _url, _pathname, _s
         dedupedCount?: unknown; usedLayers?: unknown; missingLayers?: unknown; names?: unknown; classes?: unknown
       }
       const seq = Number(data.seq)
-      if (!Number.isInteger(seq) || seq <= 0) return void jsonError(res, 400, 'seq 参数非法')
+      if (!Number.isInteger(seq) || seq <= 0) return void fail(req, res, 400, 'BASEMAP_EXTRACT_INVALID', 'seq 参数非法', 'Invalid seq parameter')
 
       // 客户端报告失败（栅格底图 / 视野内无该图层 / 筛选后为空）→ 立刻解除等待，不必干等超时。 / Client reported failure (raster basemap / layer absent in viewport / empty after filter) -> unblock waiter immediately instead of timing out.
       if (data.ok === false) {
         state.basemapError = typeof data.message === 'string' && data.message
           ? data.message.slice(0, 400)
-          : '底图要素提取失败'
+          : say(req, '底图要素提取失败', 'Basemap feature extraction failed')
         state.basemapRequest = null
         return void json(res, { ok: true })
       }
@@ -58,7 +60,7 @@ export const handleBasemapExtract: RouteHandler = (req, res, _url, _pathname, _s
             : [],
         })
       }
-      if (groups.length === 0) return void jsonError(res, 400, 'groups 需至少含一组有效要素集')
+      if (groups.length === 0) return void fail(req, res, 400, 'BASEMAP_EXTRACT_INVALID', 'groups 需至少含一组有效要素集', 'groups must contain at least one valid feature set')
       state.basemapResult = {
         id: seq,
         groups,
@@ -73,7 +75,8 @@ export const handleBasemapExtract: RouteHandler = (req, res, _url, _pathname, _s
       }
       json(res, { ok: true, id: seq, groups: groups.length })
     } catch (err) {
-      return void jsonError(res, 400, err instanceof Error ? err.message : '底图要素回传失败')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '底图要素回传失败', 'Failed to submit basemap features')
+      fail(req, res, 400, 'BASEMAP_EXTRACT_FAILED', msg, msg)
     }
   })()
 }

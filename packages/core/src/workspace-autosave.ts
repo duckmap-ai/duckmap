@@ -22,13 +22,13 @@
  * 5. `.dmapkg` / `.rgispkg` 永远只读打开：导入后不绑定原压缩包路径，工作态修改自动保存为工作区 `.dmap`。
  */
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import type { WorkspaceMapSummary } from '@duckmap/shared/dmap-project'
 import { isDmapFileName } from '@duckmap/shared/dmap-project'
 import { writeDmapProjectFile, type SavedDmapProject } from './dmap-project.js'
 import { writeFileAtomic } from './fs-atomic.js'
-import { messagesSidecarPath, saveMessagesSidecar, type SessionMessageStore } from './messages/index.js'
+import { legacySiblingMessagesSidecarPath, messagesSidecarPath, saveMessagesSidecar, type SessionMessageStore } from './messages/index.js'
 import type { WebgisState } from './session-state.js'
 
 export const WORKSPACE_MAPS_SUBDIR = 'maps'
@@ -461,4 +461,64 @@ export async function renameWorkspaceMap(
     projectPath: newPath,
     relativePath,
   }
+}
+
+
+export interface DeleteWorkspaceMapFilesResult {
+  /** 是否实际删除了主 `.dmap` 文件（文件原本已不存在时为 false）。 */
+  deleted: boolean
+}
+
+/**
+ * 删除工作区地图主文件及其自有隐藏附属产物：
+ * - `<stem>.dmap`
+ * - `.logs/<stem>.messages.json`
+ * - 旧版同级 `<stem>.dmap.logs/`
+ * - `.data/<stem>/`（策略 A 无源大图层物化目录）
+ *
+ * 调用方必须先完成工作区 maps/ 边界校验；本函数绝不触碰任何外部数据源或外部原始地图文件。
+ */
+export async function deleteWorkspaceMapFiles(dmapPath: string): Promise<DeleteWorkspaceMapFilesResult> {
+  const absPath = resolvePath(dmapPath)
+  const parentDir = dirname(absPath)
+  const stem = basename(absPath).replace(/\.dmap$/i, '') || 'map'
+  let deleted = false
+
+  try {
+    const info = await lstat(absPath)
+    if (info.isDirectory()) throw new Error('地图路径不是文件')
+    await rm(absPath, { force: true })
+    deleted = true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+
+  const hiddenSidecar = messagesSidecarPath(absPath)
+  if (hiddenSidecar) {
+    await rm(hiddenSidecar, { force: true }).catch((err) => {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    })
+  }
+
+  const legacySidecar = legacySiblingMessagesSidecarPath(absPath)
+  if (legacySidecar) {
+    await rm(dirname(legacySidecar), { recursive: true, force: true }).catch(() => {})
+  }
+
+  const dataDir = join(parentDir, WORKSPACE_HIDDEN_DATA_DIR, stem)
+  await rm(dataDir, { recursive: true, force: true }).catch(() => {})
+
+  // 清理空的隐藏目录，保持 1 张地图 = 1 个可见 .dmap 文件
+  for (const hiddenDir of [
+    join(parentDir, WORKSPACE_HIDDEN_LOGS_DIR),
+    join(parentDir, WORKSPACE_HIDDEN_DATA_DIR),
+  ]) {
+    try {
+      if ((await readdir(hiddenDir)).length === 0) await rmdir(hiddenDir)
+    } catch {
+      // 目录不存在或仍有其他地图的附属文件：忽略
+    }
+  }
+
+  return { deleted }
 }

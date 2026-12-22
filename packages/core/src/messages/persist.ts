@@ -33,6 +33,7 @@ import {
   type SessionMessagePersistedRef,
   type MessageSourceKind,
 } from '@duckmap/shared/messages'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 import { formatInterruptedAction } from './actions.js'
 import type { RecordMessageInput, SessionMessageStore } from './store.js'
 
@@ -72,6 +73,7 @@ function normalizePersistedEntry(raw: unknown): RecordMessageInput | null {
   const durationMs = asFiniteNumber(o.durationMs)
   const redactions = asFiniteNumber(o.redactions)
   const analysis = normalizeAnalysisActionInfo(o.analysis)
+  const locale = o.locale === 'en' ? 'en' : o.locale === 'zh' ? 'zh' : undefined
   return {
     category: o.category,
     title: o.title,
@@ -88,6 +90,7 @@ function normalizePersistedEntry(raw: unknown): RecordMessageInput | null {
     ...(redactions !== undefined ? { redactions: Math.max(0, Math.floor(redactions)) } : {}),
     ...(o.acknowledged === true ? { acknowledged: true } : {}),
     ...(analysis ? { analysis } : {}),
+    ...(locale ? { locale } : {}),
     dedupe: false,
   }
 }
@@ -154,9 +157,9 @@ export type SidecarReadResult =
   | { status: 'invalid'; path: string; reason: string }
   | { status: 'ok'; path: string; bytes: number; parsed: ParsedSidecar }
 
-export async function readMessagesSidecar(projectPath: string): Promise<SidecarReadResult> {
+export async function readMessagesSidecar(projectPath: string, locale: DuckMapLocale = 'zh'): Promise<SidecarReadResult> {
   const primaryPath = messagesSidecarPath(projectPath)
-  if (!primaryPath) return { status: 'invalid', path: projectPath, reason: '仅支持 .dmap 工程（.dmapkg 消息日志内嵌在包内）' }
+  if (!primaryPath) return { status: 'invalid', path: projectPath, reason: pickLocalized(locale, '仅支持 .dmap 工程（.dmapkg 消息日志内嵌在包内）', 'Only .dmap projects are supported here (.dmapkg embeds its message log in the package)') }
   let path = primaryPath
   if (!existsSync(primaryPath)) {
     const legacyPath = legacySiblingMessagesSidecarPath(projectPath)
@@ -164,22 +167,22 @@ export async function readMessagesSidecar(projectPath: string): Promise<SidecarR
   }
   try {
     const info = await stat(path)
-    if (!info.isFile()) return { status: 'invalid', path, reason: '消息日志路径不是文件' }
+    if (!info.isFile()) return { status: 'invalid', path, reason: pickLocalized(locale, '消息日志路径不是文件', 'Message log path is not a file') }
     if (info.size > SESSION_MESSAGE_SIDECAR_MAX_BYTES) {
-      return { status: 'invalid', path, reason: `消息日志文件过大（${info.size} 字节）` }
+      return { status: 'invalid', path, reason: pickLocalized(locale, `消息日志文件过大（${info.size} 字节）`, `Message log file is too large (${info.size} bytes)`) }
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { status: 'missing', path }
-    return { status: 'invalid', path, reason: err instanceof Error ? err.message : '无法读取消息日志' }
+    return { status: 'invalid', path, reason: err instanceof Error ? err.message : pickLocalized(locale, '无法读取消息日志', 'Unable to read message log') }
   }
   let text: string
   try {
     text = await readFile(path, 'utf8')
   } catch (err) {
-    return { status: 'invalid', path, reason: err instanceof Error ? err.message : '无法读取消息日志' }
+    return { status: 'invalid', path, reason: err instanceof Error ? err.message : pickLocalized(locale, '无法读取消息日志', 'Unable to read message log') }
   }
   const parsed = parsePersistedMessages(text)
-  if (!parsed) return { status: 'invalid', path, reason: '消息日志格式无效或版本不兼容' }
+  if (!parsed) return { status: 'invalid', path, reason: pickLocalized(locale, '消息日志格式无效或版本不兼容', 'Message log format is invalid or incompatible with this version') }
   return { status: 'ok', path, bytes: Buffer.byteLength(text, 'utf8'), parsed }
 }
 
@@ -206,10 +209,10 @@ export async function saveMessagesSidecar(
   store: SessionMessageStore,
   sessionId: string | undefined,
   projectPath: string,
-  opts: { projectName?: string } = {},
+  opts: { projectName?: string; locale?: DuckMapLocale } = {},
 ): Promise<MessagesSidecarSaveResult> {
   const path = messagesSidecarPath(projectPath)
-  if (!path) throw new Error('仅支持为 .dmap 文件持久化消息日志（.dmapkg 消息日志内嵌在包内）')
+  if (!path) throw new Error(pickLocalized(opts.locale ?? 'zh', '仅支持为 .dmap 文件持久化消息日志（.dmapkg 消息日志内嵌在包内）', 'Message logs can only be persisted for .dmap files (.dmapkg embeds its message log in the package)'))
   const snap = store.snapshot(sessionId)
   const savedAt = Date.now()
   const text = buildMessagesSidecarText(store, sessionId, opts)
@@ -247,8 +250,9 @@ export async function restoreMessagesFromSidecar(
   store: SessionMessageStore,
   sessionId: string | undefined,
   projectPath: string,
+  locale: DuckMapLocale = 'zh',
 ): Promise<SidecarRestoreResult> {
-  const read = await readMessagesSidecar(projectPath)
+  const read = await readMessagesSidecar(projectPath, locale)
   if (read.status === 'missing') return { status: 'missing', path: read.path, entries: 0 }
   if (read.status === 'invalid') return { status: 'invalid', path: read.path, entries: 0, reason: read.reason }
   const ref: SessionMessagePersistedRef = {
@@ -271,13 +275,14 @@ export function restoreMessagesFromText(
   sessionId: string | undefined,
   rawText: string,
   refPath: string,
-  opts: { projectName?: string } = {},
+  opts: { projectName?: string; locale?: DuckMapLocale } = {},
 ): SidecarRestoreResult {
+  const locale = opts.locale ?? 'zh'
   if (Buffer.byteLength(rawText, 'utf8') > SESSION_MESSAGE_SIDECAR_MAX_BYTES) {
-    return { status: 'invalid', path: refPath, entries: 0, reason: '内嵌消息日志超过 2 MiB 上限' }
+    return { status: 'invalid', path: refPath, entries: 0, reason: pickLocalized(locale, '内嵌消息日志超过 2 MiB 上限', 'Embedded message log exceeds the 2 MiB limit') }
   }
   const parsed = parsePersistedMessages(rawText)
-  if (!parsed) return { status: 'invalid', path: refPath, entries: 0, reason: '内嵌消息日志格式无效或版本不兼容' }
+  if (!parsed) return { status: 'invalid', path: refPath, entries: 0, reason: pickLocalized(locale, '内嵌消息日志格式无效或版本不兼容', 'Embedded message log format is invalid or incompatible with this version') }
   const ref: SessionMessagePersistedRef = {
     path: refPath,
     savedAt: parsed.savedAt,

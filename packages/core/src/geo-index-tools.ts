@@ -28,6 +28,8 @@
  */
 import type { CoreToolHost as Context } from './runtime/core-tool.js'
 import { defineCoreTool as defineTool } from './runtime/core-tool.js'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from './runtime-error-i18n.js'
 import type { JsonValue } from './runtime/tool-def.js'
 import type { GisLayer } from './geo-processing.js'
 import { fieldLine, inspectFields } from './geo-stats-tools.js'
@@ -54,8 +56,8 @@ const MISSING_POLICY_LABEL: Record<string, string> = {
 }
 
 /** 图层 → 判定用的数据形态（只读摘要 + 字段体检，不重拉数据、不计算）。 / Extract read-only layer shape and field diagnostics for feasibility judgment without fetching or computing stats. */
-function shapeOf(layer: GisLayer): LayerShape {
-  const { recommended, excluded } = inspectFields(layer.geojson)
+function shapeOf(layer: GisLayer, locale: 'zh' | 'en' = 'zh'): LayerShape {
+  const { recommended, excluded } = inspectFields(layer.geojson, locale)
   // BBox 可能是 6 元（带高程），判定只需要前 4 元 / BBox may be 6-element (with elevation); judgment only needs the first 4 elements
   const b = layer.bbox
   const bbox: [number, number, number, number] | null = b && b.length >= 4 ? [b[0]!, b[1]!, b[2]!, b[3]!] : null
@@ -98,6 +100,9 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { layers, resolve } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
+      const specName = (sp: { name: string; nameEn?: string }): string => pickLocalized(locale, sp.name, sp.nameEn ?? sp.name)
       const targets = typeof args.layer === 'string' && args.layer
         ? (() => { const l = resolve(args.layer); return typeof l === 'string' ? l : [l] })()
         : layers()
@@ -107,20 +112,26 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
           ok: false,
           stat: 'stat_inspect',
           value: { layers: [] },
-          message: '当前会话还没有任何图层：请先加载数据（webgis_load_dataset / 数据库查询上图）再做统计。',
+          message: tr(
+            '当前会话还没有任何图层：请先加载数据（webgis_load_dataset / 数据库查询上图）再做统计。',
+            'No layers in this session yet: load data first (webgis_load_dataset or a database query) before statistics.',
+          ),
         })
       }
 
       const query = typeof args.index === 'string' ? args.index.trim() : ''
-      const catalogLine = `已知指数：${INDEX_SPECS.map((s) => s.name).join('、')}。`
+      const catalogLine = tr(
+        `已知指数：${INDEX_SPECS.map((s) => s.name).join('、')}。`,
+        `Known indices: ${INDEX_SPECS.map((s) => specName(s)).join(', ')}.`,
+      )
 
       // ---- 不传指数：扫全部图层 × 全部指数，列出各自能算什么 ---- / No index specified: scan all layers x all indices and list what each layer can compute ----
       if (!query) {
         const report: Array<Record<string, unknown>> = []
         const lines: string[] = []
         for (const layer of targets) {
-          const shape = shapeOf(layer)
-          const verdicts = INDEX_SPECS.map((spec) => ({ spec, v: judgeIndex(spec, shape) }))
+          const shape = shapeOf(layer, locale)
+          const verdicts = INDEX_SPECS.map((spec) => ({ spec, v: judgeIndex(spec, shape, locale) }))
           const ok = verdicts.filter((x) => x.v.feasible)
           const fam = geometryFamily(shape.geometryTypes)
           report.push({
@@ -129,21 +140,28 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
             featureCount: shape.featureCount,
             geometryFamily: fam,
             materialized: shape.materialized,
-            available: ok.map((x) => ({ index: x.spec.id, name: x.spec.name, tool: x.spec.tool })),
+            available: ok.map((x) => ({ index: x.spec.id, name: specName(x.spec), tool: x.spec.tool })),
             blocked: verdicts.filter((x) => !x.v.feasible).map((x) => ({ index: x.spec.id, reasons: x.v.reasons })),
           })
+          const famLabel = pickLocalized(locale, FAMILY_LABEL[fam] ?? fam, ({ point: 'point', polygon: 'polygon', line: 'line', mixed: 'mixed', none: 'none' } as Record<string, string>)[fam] ?? fam)
           lines.push(ok.length
-            ? `图层「${layer.name}」(${layer.id})：${shape.featureCount} 个要素（${FAMILY_LABEL[fam]}）→ 可算：${ok.map((x) => x.spec.name).join('、')}。`
-            : `图层「${layer.name}」(${layer.id})：${shape.featureCount} 个要素（${FAMILY_LABEL[fam]}）→ 暂无可算指数（多是缺数值字段或几何不匹配，可传 index 看具体原因）。`)
+            ? tr(
+              `图层「${layer.name}」(${layer.id})：${shape.featureCount} 个要素（${famLabel}）→ 可算：${ok.map((x) => specName(x.spec)).join('、')}。`,
+              `Layer "${layer.name}" (${layer.id}): ${shape.featureCount} features (${famLabel}) → available: ${ok.map((x) => specName(x.spec)).join(', ')}.`,
+            )
+            : tr(
+              `图层「${layer.name}」(${layer.id})：${shape.featureCount} 个要素（${famLabel}）→ 暂无可算指数（多是缺数值字段或几何不匹配，可传 index 看具体原因）。`,
+              `Layer "${layer.name}" (${layer.id}): ${shape.featureCount} features (${famLabel}) → no available indices (usually missing numeric fields or geometry mismatch; pass index to see details).`,
+            ))
         }
         return Promise.resolve({
           ok: true,
           stat: 'stat_inspect',
-          value: { mode: 'scan', layers: report as unknown as JsonValue, catalog: INDEX_SPECS.map((s) => ({ id: s.id, name: s.name })) },
-          message: `【统计体检】已扫描 ${targets.length} 个图层，可用指数如下（请把结论展示给用户，等确认后再计算）：\n`
-            + `${lines.join('\n')}\n${catalogLine}`
-            + '目录外的指数：可让 AI 按公式用 webgis_sql_layer 计算（公式未经框架校验，结果仅供参考）。'
-            + '确认后调用对应计算工具。',
+          value: { mode: 'scan', layers: report as unknown as JsonValue, catalog: INDEX_SPECS.map((s) => ({ id: s.id, name: specName(s) })) },
+          message: tr(
+            `【统计体检】已扫描 ${targets.length} 个图层，可用指数如下（请把结论展示给用户，等确认后再计算）：\n${lines.join('\n')}\n${catalogLine}目录外的指数：可让 AI 按公式用 webgis_sql_layer 计算（公式未经框架校验，结果仅供参考）。确认后调用对应计算工具。`,
+            `[Data check] Scanned ${targets.length} layer(s); available indices are listed below (present these findings to the user and wait for confirmation before computing):\n${lines.join('\n')}\n${catalogLine}Indices outside the catalog: the AI may compute them by formula with webgis_sql_layer (formulas are not framework-validated; results are reference only). Call the corresponding tool after confirmation.`,
+          ),
         })
       }
 
@@ -154,7 +172,7 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
         const lines: string[] = []
         const report: Array<Record<string, unknown>> = []
         for (const layer of targets) {
-          const shape = shapeOf(layer)
+          const shape = shapeOf(layer, locale)
           const fam = geometryFamily(shape.geometryTypes)
           report.push({
             layerId: layer.id,
@@ -166,29 +184,41 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
             numericFields: shape.recommendedFields.map((f) => ({ field: f.field, valid: f.valid, missing: f.missing, min: f.min, max: f.max, mean: f.mean, unique: f.unique })),
             excludedFields: shape.excludedFields.map((f) => ({ field: f.field, reason: f.excluded })),
           })
-          lines.push(`图层「${layer.name}」(${layer.id})：${shape.featureCount} 个要素（${FAMILY_LABEL[fam]}${shape.materialized ? '' : `，抽样显示 ${shape.featureCount}/${shape.totalCount ?? '?'} 行`}）；`
-            + `可用数值列：${shape.recommendedFields.slice(0, 8).map((f) => f.field).join('、') || '（无）'}；`
-            + `被排除：${shape.excludedFields.slice(0, 6).map((f) => `${f.field}（${f.excluded}）`).join('、') || '（无）'}。`)
+          const famLabel = pickLocalized(locale, FAMILY_LABEL[fam] ?? fam, ({ point: 'point', polygon: 'polygon', line: 'line', mixed: 'mixed', none: 'none' } as Record<string, string>)[fam] ?? fam)
+          const fields = shape.recommendedFields.slice(0, 8).map((f) => f.field).join(locale === 'en' ? ', ' : '、') || tr('（无）', '(none)')
+          const excluded = shape.excludedFields.slice(0, 6).map((f) => `${f.field}${locale === 'en' ? ` (${localizeRuntimeText(f.excluded ?? '', locale)})` : `（${f.excluded}）`}`).join(locale === 'en' ? ', ' : '、') || tr('（无）', '(none)')
+          lines.push(tr(
+            `图层「${layer.name}」(${layer.id})：${shape.featureCount} 个要素（${famLabel}${shape.materialized ? '' : `，抽样显示 ${shape.featureCount}/${shape.totalCount ?? '?'} 行`}）；可用数值列：${fields}；被排除：${excluded}。`,
+            `Layer "${layer.name}" (${layer.id}): ${shape.featureCount} features (${famLabel}${shape.materialized ? '' : `, sampled ${shape.featureCount}/${shape.totalCount ?? '?'} rows`}); numeric columns: ${fields}; excluded: ${excluded}.`,
+          ))
         }
-        const near = candidates.length ? `目录里最接近的是：${candidates.map((c) => c.name).join(' / ')}——请先与用户确认是不是这几个。` : ''
+        const near = candidates.length
+          ? tr(
+            `目录里最接近的是：${candidates.map((c) => specName(c)).join(' / ')}——请先与用户确认是不是这几个。`,
+            `Closest catalog entries: ${candidates.map((c) => specName(c)).join(' / ')} — confirm with the user whether one of these is intended.`,
+          )
+          : ''
         return Promise.resolve({
           ok: true,
           stat: 'stat_inspect',
-          value: { mode: 'fallback', query, layers: report as unknown as JsonValue, catalog: INDEX_SPECS.map((s) => ({ id: s.id, name: s.name })) },
-          message: `【统计体检】「${query}」不在已知指数目录里。${near}\n`
-            + `${lines.join('\n')}\n${catalogLine}`
-            + `如果用户要的就是这个目录外指数：按公式用 webgis_sql_layer 计算，并向用户说明「公式由模型生成、未经框架校验，结果仅供参考」。`
-            + `若数据里没有可用的数值列，请如实告诉用户不能算，不要编造结果。`,
+          value: { mode: 'fallback', query, layers: report as unknown as JsonValue, catalog: INDEX_SPECS.map((s) => ({ id: s.id, name: specName(s) })) },
+          message: tr(
+            `【统计体检】「${query}」不在已知指数目录里。${near}\n${lines.join('\n')}\n${catalogLine}如果用户要的就是这个目录外指数：按公式用 webgis_sql_layer 计算，并向用户说明「公式由模型生成、未经框架校验，结果仅供参考」。若数据里没有可用的数值列，请如实告诉用户不能算，不要编造结果。`,
+            `[Data check] "${query}" is not in the known index catalog. ${near}\n${lines.join('\n')}\n${catalogLine}If the user wants this unlisted index: compute it by formula with webgis_sql_layer and tell the user "the formula is generated by the model and not framework-validated; results are reference only." If the data has no usable numeric columns, tell the user it cannot be computed; do not fabricate results.`,
+          ),
         })
       }
 
       // ---- 命中目录：逐图层判定 ---- / Catalog match: evaluate feasibility per layer ----
-      const verdicts = targets.map((layer) => ({ layer, v: judgeIndex(spec, shapeOf(layer)) }))
-      const lines = verdicts.map(({ v }) => formatVerdict(spec, v))
+      const verdicts = targets.map((layer) => ({ layer, v: judgeIndex(spec, shapeOf(layer, locale), locale) }))
+      const lines = verdicts.map(({ v }) => formatVerdict(spec, v, locale))
       const anyOk = verdicts.some(({ v }) => v.feasible)
       const tail = anyOk
-        ? `确认后调用 ${spec.tool}；可用字段与建议参数见上（用户可改。${spec.emitsLayer ? '该指数会生成可上图的新图层' : '该指数只返回统计值，不生成图层'}）。`
-        : '修正数据后请重新体检。'
+        ? tr(
+          `确认后调用 ${spec.tool}；可用字段与建议参数见上（用户可改。${spec.emitsLayer ? '该指数会生成可上图的新图层' : '该指数只返回统计值，不生成图层'}）。`,
+          `After confirmation call ${spec.tool}; candidate fields and suggested parameters are above (the user may change them${spec.emitsLayer ? '; this index produces a new mappable layer' : '; this index returns statistics only and creates no layer'}).`,
+        )
+        : tr('修正数据后请重新体检。', 'Fix the data and run the data check again.')
       return Promise.resolve({
         ok: true,
         stat: 'stat_inspect',
@@ -196,16 +226,16 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
           mode: 'index',
           query,
           index: spec.id,
-          name: spec.name,
+          name: specName(spec),
           family: spec.family,
           tool: spec.tool,
           emitsLayer: spec.emitsLayer,
-          caveats: spec.caveats as unknown as JsonValue,
+          caveats: (locale === 'en' ? (spec.caveatsEn ?? spec.caveats) : spec.caveats) as unknown as JsonValue,
           anyFeasible: anyOk,
           layers: verdicts.map(({ v }) => v as unknown as JsonValue),
-          candidates: candidates.map((c) => ({ id: c.id, name: c.name })),
+          candidates: candidates.map((c) => ({ id: c.id, name: specName(c) })),
         },
-        message: `【统计体检】${spec.summary}\n${lines.join('\n')}\n${tail}`,
+        message: tr(`【统计体检】${spec.summary}\n${lines.join('\n')}\n${tail}`, `[Data check] ${spec.summaryEn ?? spec.summary}\n${lines.join('\n')}\n${tail}`),
       })
     },
   }))
@@ -233,12 +263,17 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
       const { resolve } = sess(exec)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
-      const res = opGini(layer.geojson, args.field, { missing: asMissingPolicy(args.missing) })
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
+      const res = opGini(layer.geojson, args.field, { missing: asMissingPolicy(args.missing), locale })
       // 需要用户先定「缺失值怎么办」—— 不是失败，是把选择交回对话，别当错误重试。 / User must choose missing-value handling first — return choices to conversation rather than treating as a retryable error.
       if (isMissingDecision(res)) return Promise.resolve({ ok: false, message: res.message, needsUserChoice: true })
       if (!res.ok) return Promise.resolve({ ok: false, message: res.message })
       const sampleNote = layer.materialized === false
-        ? `（⚠ 基于抽样 ${res.n}/${layer.totalCount ?? '?'} 行计算，基尼系数会失真，建议先筛出全量图层重算）`
+        ? tr(
+          `（⚠ 基于抽样 ${res.n}/${layer.totalCount ?? '?'} 行计算，基尼系数会失真，建议先筛出全量图层重算）`,
+          ` (⚠ computed on a sample of ${res.n}/${layer.totalCount ?? '?'} rows; Gini is distorted — materialize the full layer and recompute)`,
+        )
         : ''
       return Promise.resolve({
         ok: true,
@@ -254,10 +289,14 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
           min: res.min,
           max: res.max,
         },
-        message: `基尼系数 G=${res.gini}（0=完全平均，越接近 1 越不平均），字段「${args.field}」，基于 ${res.n} 个要素`
-          + `${res.missing ? `（按用户选定的 ${MISSING_POLICY_LABEL[res.missingPolicy] ?? res.missingPolicy} 处理了 ${res.missing} 个空值/非数值）` : ''}`
-          + `；合计 ${res.sum}、均值 ${res.mean}、范围 ${res.min}~${res.max}。`
-          + `${sampleNote}${REMINDER}`,
+        message: tr(
+          `基尼系数 G=${res.gini}（0=完全平均，越接近 1 越不平均），字段「${args.field}」，基于 ${res.n} 个要素`
+            + `${res.missing ? `（按用户选定的 ${MISSING_POLICY_LABEL[res.missingPolicy] ?? res.missingPolicy} 处理了 ${res.missing} 个空值/非数值）` : ''}`
+            + `；合计 ${res.sum}、均值 ${res.mean}、范围 ${res.min}~${res.max}。${sampleNote}${REMINDER}`,
+          `Gini G=${res.gini} (0=perfectly equal, closer to 1=less equal), field "${args.field}", based on ${res.n} features`
+            + `${res.missing ? ` (${res.missing} null/non-numeric value(s) handled as ${({ drop: 'drop', zero: 'zero', asCategory: 'a separate category' } as Record<string, string>)[res.missingPolicy] ?? res.missingPolicy})` : ''}`
+            + `; sum ${res.sum}, mean ${res.mean}, range ${res.min}~${res.max}.${sampleNote}${tr('请提醒用户：该图层还有其他展示方式（原始点 / 平面热力图 / 蜂窝热力图 / 弧线图 / 轨迹图 / 围墙图 / 辐射图），可随时要求我切换（如"切成轨迹图"）。', ' Remind the user that other display modes are available (points / plane heatmap / hex heatmap / arc / trips / wall / radial) and can be requested anytime (e.g. "switch to trips").')}`,
+        ),
       })
     },
   }))
@@ -287,13 +326,15 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
       const { resolve } = sess(exec)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const mode = args.mode === 'category' || args.mode === 'value' ? args.mode : 'auto'
-      const res = opShannon(layer.geojson, args.field, mode, { missing: asMissingPolicy(args.missing) })
+      const res = opShannon(layer.geojson, args.field, mode, { missing: asMissingPolicy(args.missing), locale })
       if (isMissingDecision(res)) return Promise.resolve({ ok: false, message: res.message, needsUserChoice: true })
       if (!res.ok) return Promise.resolve({ ok: false, message: res.message })
-      const modeLabel = res.mode === 'value' ? '按数值（丰度）' : '按类别'
-      const top = res.top.map((t) => `${t.key} ${(t.share * 100).toFixed(1)}%`).join('、')
-      const sampleNote = layer.materialized === false ? `（⚠ 基于抽样 ${res.n}/${layer.totalCount ?? '?'} 行计算）` : ''
+      const modeLabel = res.mode === 'value' ? tr('按数值（丰度）', 'numeric abundance') : tr('按类别', 'category')
+      const top = res.top.map((t) => `${t.key} ${(t.share * 100).toFixed(1)}%`).join(locale === 'en' ? ', ' : '、')
+      const sampleNote = layer.materialized === false ? tr(`（⚠ 基于抽样 ${res.n}/${layer.totalCount ?? '?'} 行计算）`, ` (⚠ computed on a sample of ${res.n}/${layer.totalCount ?? '?'} rows)`) : ''
       return Promise.resolve({
         ok: true,
         stat: 'shannon',
@@ -309,14 +350,14 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
           missingPolicy: res.missingPolicy,
           top: res.top as unknown as JsonValue,
         },
-        message: `香农熵 H=${res.h}（上限 ${res.hMax}），均匀度 E=${res.evenness}（1=完全均匀，越小越集中），`
-          + `字段「${args.field}」${modeLabel}统计，共 ${res.categories} 类 / ${res.n} 个要素。占比前几：${top}。`
-          + (res.missing
-            ? `缺失 ${res.missing} 个，按${MISSING_POLICY_LABEL[res.missingPolicy] ?? res.missingPolicy}处理`
-              + (res.missingPolicy === 'asCategory' ? `（在「占比前几」里可能显示为「${'(空值/缺失)'}」这一类）` : '')
-              + '。'
-            : '')
-          + `${sampleNote}${REMINDER}`,
+        message: tr(
+          `香农熵 H=${res.h}（上限 ${res.hMax}），均匀度 E=${res.evenness}（1=完全均匀，越小越集中），字段「${args.field}」${modeLabel}统计，共 ${res.categories} 类 / ${res.n} 个要素。占比前几：${top}。`
+            + (res.missing ? `缺失 ${res.missing} 个，按${MISSING_POLICY_LABEL[res.missingPolicy] ?? res.missingPolicy}处理` + (res.missingPolicy === 'asCategory' ? `（在「占比前几」里可能显示为「${'(空值/缺失)'}」这一类）` : '') + '。' : '')
+            + `${sampleNote}${REMINDER}`,
+          `Shannon entropy H=${res.h} (max ${res.hMax}), evenness E=${res.evenness} (1=perfectly even, lower=more concentrated), field "${args.field}" (${modeLabel}), ${res.categories} categories / ${res.n} features. Top shares: ${top}.`
+            + (res.missing ? ` ${res.missing} missing value(s) handled as ${({ drop: 'drop', asCategory: 'a separate category', zero: 'zero' } as Record<string, string>)[res.missingPolicy] ?? res.missingPolicy}` + (res.missingPolicy === 'asCategory' ? ' (may appear as "(null/missing)" in top shares)' : '') + '.' : '')
+            + `${sampleNote}${tr('请提醒用户：该图层还有其他展示方式（原始点 / 平面热力图 / 蜂窝热力图 / 弧线图 / 轨迹图 / 围墙图 / 辐射图），可随时要求我切换（如"切成轨迹图"）。', ' Remind the user that other display modes are available (points / plane heatmap / hex heatmap / arc / trips / wall / radial) and can be requested anytime (e.g. "switch to trips").')}`,
+        ),
       })
     },
   }))
@@ -345,9 +386,12 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve, pushResult } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
       const options = {
+        locale,
         ...(args.weight === 'queen' || args.weight === 'rook' || args.weight === 'distance' || args.weight === 'knn' ? { type: args.weight } : {}),
         ...(typeof args.distanceMeters === 'number' ? { distanceMeters: args.distanceMeters } : {}),
         ...(typeof args.k === 'number' ? { k: args.k } : {}),
@@ -363,16 +407,17 @@ export function registerIndexTools(ctx: Context, rt: GeoToolRuntime): void {
       if (!r.ok) return r
       const res = r.value
       if (!res.ok) return Promise.resolve({ ok: false, message: res.message })
-      const out = pushResult(`Gi*热点 - ${args.field}`, res.geojson, layer.name)
+      const out = pushResult(tr(`Gi*热点 - ${args.field}`, `Gi* Hotspot - ${args.field}`), res.geojson, layer.name)
       const c = res.counts
       const sampleNote = layer.materialized === false
-        ? '（⚠ 基于上图抽样子集计算，抽样会破坏空间邻接关系，结论不可靠）'
+        ? tr('（⚠ 基于上图抽样子集计算，抽样会破坏空间邻接关系，结论不可靠）', ' (⚠ computed on the mapped sample subset; sampling breaks spatial adjacency, so results are unreliable)')
         : ''
       return Promise.resolve({
         ...out,
-        message: `${out.message}。字段「${args.field}」共 ${res.n} 个要素：热点 ${c.hot} 个、冷点 ${c.cold} 个（合计 ${res.hotPercent}%），`
-          + `其余 ${c.nonsig} 个不显著；权重 ${res.weightType}，α=${res.alpha}，已做 FDR 校正（对多重比较敏感的场景请以 gi_q 为准）。`
-          + `新增字段 gi_z/gi_p/gi_q/gi_class。${sampleNote}${REMINDER}`,
+        message: tr(
+          `${out.message}。字段「${args.field}」共 ${res.n} 个要素：热点 ${c.hot} 个、冷点 ${c.cold} 个（合计 ${res.hotPercent}%），其余 ${c.nonsig} 个不显著；权重 ${res.weightType}，α=${res.alpha}，已做 FDR 校正（对多重比较敏感的场景请以 gi_q 为准）。新增字段 gi_z/gi_p/gi_q/gi_class。${sampleNote}${REMINDER}`,
+          `Created layer ${out.layerId} (${out.featureCount} features). Field "${args.field}", ${res.n} features: ${c.hot} hot spot(s), ${c.cold} cold spot(s) (${res.hotPercent}% total), ${c.nonsig} not significant; weights ${res.weightType}, α=${res.alpha}, FDR-corrected (use gi_q for multiple-comparison-sensitive decisions). Added fields gi_z/gi_p/gi_q/gi_class.${sampleNote}${tr('请提醒用户：该图层还有其他展示方式（原始点 / 平面热力图 / 蜂窝热力图 / 弧线图 / 轨迹图 / 围墙图 / 辐射图），可随时要求我切换（如"切成轨迹图"）。', ' Remind the user that other display modes are available (points / plane heatmap / hex heatmap / arc / trips / wall / radial) and can be requested anytime (e.g. "switch to trips").')}`,
+        ),
       })
     },
   }))

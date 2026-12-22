@@ -16,9 +16,12 @@
  * Tokenized routes for local offline tiles. Missing tiles in a valid archive return 204 No Content.
  */
 import type { RouteHandler } from './route-shared.js'
-import { jsonError, readBody, safeJsonStringify } from './http-utils.js'
+import { readBody, safeJsonStringify } from './http-utils.js'
+import { fail, requestLocale } from './i18n.js'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
+import { pickLocalized } from '@duckmap/shared/locale'
 import { MAX_INSPECT_BODY_BYTES } from '@duckmap/shared/upload-limits'
-import { TileArchiveError } from './tiles/errors.js'
+import { TileArchiveError, localizedTileErrorMessage } from './tiles/errors.js'
 import {
   buildTileJsonByToken, findTileFeaturesByToken, getTileArchiveInfo, getTileBytesByToken,
 } from './tiles/archive-manager.js'
@@ -78,16 +81,31 @@ export function validateTileCoord(
   zs: string | number,
   xs: string | number,
   ys: string | number,
+  locale: DuckMapLocale = 'zh',
 ): { ok: true; z: number; x: number; y: number } | { ok: false; message: string } {
   const z = parseCoord(zs)
   const x = parseCoord(xs)
   const y = parseCoord(ys)
   if (!Number.isSafeInteger(z) || z < 0 || z > 30) {
-    return { ok: false, message: '无效的瓦片缩放级别 z（应为 0–30 的整数）' }
+    return {
+      ok: false,
+      message: pickLocalized(
+        locale,
+        '无效的瓦片缩放级别 z（应为 0–30 的整数）',
+        'Invalid tile zoom level z (must be an integer from 0 to 30)',
+      ),
+    }
   }
   const max = 2 ** z
   if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || x >= max || y >= max) {
-    return { ok: false, message: `无效的瓦片坐标 x/y（z=${z} 时应为 0–${max - 1}）` }
+    return {
+      ok: false,
+      message: pickLocalized(
+        locale,
+        `无效的瓦片坐标 x/y（z=${z} 时应为 0–${max - 1}）`,
+        `Invalid tile coordinates x/y (must be 0–${max - 1} when z=${z})`,
+      ),
+    }
   }
   return { ok: true, z, x, y }
 }
@@ -98,7 +116,7 @@ export const handleTileAsset: RouteHandler = async (req, res, url, pathname) => 
   const jsonM = TILE_JSON_PATH_RE.exec(pathname)
   const featM = TILE_FEATURE_PATH_RE.exec(pathname)
   if (!tileM && !jsonM && !featM) {
-    return void jsonError(res, 404, '无效的瓦片路由', 'TILE_PATH_INVALID')
+    return void fail(req, res, 404, 'TILE_PATH_INVALID', '无效的瓦片路由', 'Invalid tile route')
   }
 
   // ---- CORS preflight ----
@@ -111,33 +129,35 @@ export const handleTileAsset: RouteHandler = async (req, res, url, pathname) => 
   if (tileM) {
     if (method !== 'GET' && method !== 'HEAD') {
       res.setHeader('allow', 'GET, HEAD, OPTIONS')
-      return void jsonError(res, 405, 'method not allowed', 'METHOD_NOT_ALLOWED')
+      return void fail(req, res, 405, 'METHOD_NOT_ALLOWED', 'method not allowed', 'Method not allowed')
     }
     const token = tileM[1] as string
     const ext = tileM[5] as string
-    const coord = validateTileCoord(tileM[2] as string, tileM[3] as string, tileM[4] as string)
+    const coord = validateTileCoord(tileM[2] as string, tileM[3] as string, tileM[4] as string, requestLocale(req))
     if (!coord.ok) {
-      return void jsonError(res, 400, coord.message, 'TILE_COORD_INVALID')
+      return void fail(req, res, 400, 'TILE_COORD_INVALID', coord.message, coord.message)
     }
     const fmt = formatFromExt(ext)
     const info = getTileArchiveInfo(token)
     if (!info) {
-      return void jsonError(res, 404, '瓦片令牌无效或已失效', 'TILE_TOKEN_UNKNOWN')
+      return void fail(req, res, 404, 'TILE_TOKEN_UNKNOWN', '瓦片令牌无效或已失效', 'Tile token is invalid or expired')
     }
     if (!fmt || fmt !== info.format) {
-      return void jsonError(res, 404, `瓦片格式不匹配（请求 .${ext}，归档格式为 ${info.format}）`, 'TILE_FORMAT_MISMATCH')
+      return void fail(req, res, 404, 'TILE_FORMAT_MISMATCH', `瓦片格式不匹配（请求 .${ext}，归档格式为 ${info.format}）`, `Tile format mismatch (requested .${ext}, archive format is ${info.format})`)
     }
     let data: Uint8Array | null
     try {
       data = await getTileBytesByToken(token, coord.z, coord.x, coord.y)
     } catch (err) {
       if (err instanceof TileCorruptError) {
-        return void jsonError(res, 404, err.message, 'TILE_CORRUPT')
+        const msg = localizedTileErrorMessage(err, requestLocale(req))
+        return void fail(req, res, 404, 'TILE_CORRUPT', msg, msg)
       }
       if (err instanceof TileArchiveError) {
-        return void jsonError(res, 404, err.message, err.code)
+        const msg = localizedTileErrorMessage(err, requestLocale(req))
+        return void fail(req, res, 404, err.code, msg, msg)
       }
-      return void jsonError(res, 500, '读取瓦片失败')
+      return void fail(req, res, 500, 'TILE_READ_FAILED', '读取瓦片失败', 'Failed to read tile')
     }
     if (!data) {
       // 合法请求但归档中无该瓦片：204 No Content（MapLibre 原生兼容，避免 404 刷屏） / Valid request, tile absent: 204 No Content
@@ -165,12 +185,12 @@ export const handleTileAsset: RouteHandler = async (req, res, url, pathname) => 
   if (jsonM) {
     if (method !== 'GET' && method !== 'HEAD') {
       res.setHeader('allow', 'GET, HEAD, OPTIONS')
-      return void jsonError(res, 405, 'method not allowed', 'METHOD_NOT_ALLOWED')
+      return void fail(req, res, 405, 'METHOD_NOT_ALLOWED', 'method not allowed', 'Method not allowed')
     }
     const token = jsonM[1] as string
     const doc = buildTileJsonByToken(token, '')
     if (!doc) {
-      return void jsonError(res, 404, '瓦片令牌无效或已失效', 'TILE_TOKEN_UNKNOWN')
+      return void fail(req, res, 404, 'TILE_TOKEN_UNKNOWN', '瓦片令牌无效或已失效', 'Tile token is invalid or expired')
     }
     const headers = {
       'cache-control': TILE_CACHE_CONTROL,
@@ -193,27 +213,27 @@ export const handleTileAsset: RouteHandler = async (req, res, url, pathname) => 
   if (featM) {
     if (method !== 'POST') {
       res.setHeader('allow', 'POST, OPTIONS')
-      return void jsonError(res, 405, 'method not allowed', 'METHOD_NOT_ALLOWED')
+      return void fail(req, res, 405, 'METHOD_NOT_ALLOWED', 'method not allowed', 'Method not allowed')
     }
     const token = featM[1] as string
     const info = getTileArchiveInfo(token)
     if (!info) {
-      return void jsonError(res, 404, '瓦片令牌无效或已失效', 'TILE_TOKEN_UNKNOWN')
+      return void fail(req, res, 404, 'TILE_TOKEN_UNKNOWN', '瓦片令牌无效或已失效', 'Tile token is invalid or expired')
     }
     if (info.tileKind !== 'vector') {
-      return void jsonError(res, 400, '仅矢量瓦片归档支持要素检索', 'TILE_NOT_VECTOR')
+      return void fail(req, res, 400, 'TILE_NOT_VECTOR', '仅矢量瓦片归档支持要素检索', 'Feature lookup is only supported for vector tile archives')
     }
     let raw: string
     try {
       raw = await readBody(req, MAX_INSPECT_BODY_BYTES)
     } catch {
-      return void jsonError(res, 413, '请求体过大', 'BODY_TOO_LARGE')
+      return void fail(req, res, 413, 'BODY_TOO_LARGE', '请求体过大', 'Request body is too large')
     }
     let parsed: unknown
     try {
       parsed = raw.trim() === '' ? {} : JSON.parse(raw)
     } catch {
-      return void jsonError(res, 400, '无效的 JSON 请求体', 'BAD_JSON')
+      return void fail(req, res, 400, 'BAD_JSON', '无效的 JSON 请求体', 'Invalid JSON request body')
     }
     const body = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>
     const zRaw = body.z ?? url.searchParams.get('z')
@@ -223,9 +243,10 @@ export const handleTileAsset: RouteHandler = async (req, res, url, pathname) => 
       typeof zRaw === 'number' ? zRaw : String(zRaw ?? ''),
       typeof xRaw === 'number' ? xRaw : String(xRaw ?? ''),
       typeof yRaw === 'number' ? yRaw : String(yRaw ?? ''),
+      requestLocale(req),
     )
     if (!coord.ok) {
-      return void jsonError(res, 400, coord.message, 'TILE_COORD_INVALID')
+      return void fail(req, res, 400, 'TILE_COORD_INVALID', coord.message, coord.message)
     }
     const sourceLayer = typeof body.sourceLayer === 'string' && body.sourceLayer ? body.sourceLayer : undefined
     const featureId = typeof body.featureId === 'string' || typeof body.featureId === 'number' ? body.featureId : undefined
@@ -251,9 +272,15 @@ export const handleTileAsset: RouteHandler = async (req, res, url, pathname) => 
         'x-content-type-options': 'nosniff',
       })
     } catch (err) {
-      if (err instanceof TileCorruptError) return void jsonError(res, 404, err.message, 'TILE_CORRUPT')
-      if (err instanceof TileArchiveError) return void jsonError(res, 404, err.message, err.code)
-      return void jsonError(res, 500, '要素检索失败')
+      if (err instanceof TileCorruptError) {
+        const msg = localizedTileErrorMessage(err, requestLocale(req))
+        return void fail(req, res, 404, 'TILE_CORRUPT', msg, msg)
+      }
+      if (err instanceof TileArchiveError) {
+        const msg = localizedTileErrorMessage(err, requestLocale(req))
+        return void fail(req, res, 404, err.code, msg, msg)
+      }
+      return void fail(req, res, 500, 'TILE_FEATURE_FAILED', '要素检索失败', 'Feature lookup failed')
     }
   }
 }

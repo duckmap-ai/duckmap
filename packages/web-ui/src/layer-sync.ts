@@ -13,6 +13,8 @@
  *
  * 组件级绑定全部经 {@link LayerSyncHost} 注入（ref 对象原样传入，语义与拆分前一致）。 / All component bindings are injected via {@link LayerSyncHost} (refs passed as-is, semantics unchanged from before the split).
  */
+import { apiFetch } from './api-client.js'
+import { uiText } from './ui-locale.js'
 import { useEffect, useRef, useState, type ComponentType } from 'react'
 import maplibregl from 'maplibre-gl'
 import type { MutableRefObject } from 'react'
@@ -437,7 +439,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                   if (s.chartSymbol?.enabled && s.chartSymbol.fields.length > 0) {
                     let dfc = dataCache.current['dataset']
                     if (!dfc) {
-                      const dres = await fetch(sessionUrl(sessionRef.current, '/webgis/dataset'), { cache: 'no-store' })
+                      const dres = await apiFetch(sessionUrl(sessionRef.current, '/webgis/dataset'), { cache: 'no-store' })
                       if (dres.ok) {
                         dfc = await dres.json() as FeatureCollection
                         dataCache.current['dataset'] = dfc
@@ -578,7 +580,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                   const qs = fieldList.length > 0
                     ? `/webgis/layer-render?id=${encodeURIComponent(s.id)}&fields=${encodeURIComponent(fieldList.join(','))}`
                     : `/webgis/layer-render?id=${encodeURIComponent(s.id)}`
-                  const res = await fetch(sessionUrl(sessionRef.current, qs), { cache: 'no-store' })
+                  const res = await apiFetch(sessionUrl(sessionRef.current, qs), { cache: 'no-store' })
                   if (!res.ok) throw new Error(`HTTP ${res.status}`)
                   geojson = await res.json() as FeatureCollection
                   renderCache.current[s.id] = geojson
@@ -593,7 +595,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                     // mode 变了但还没缓存过数据（理论上不会发生）→ 等下一轮再拉 / Mode changed but data has never been cached (should not happen) -> wait for the next round
                     continue
                   }
-                  const res = await fetch(sessionUrl(sessionRef.current, `/webgis/gis-result?id=${encodeURIComponent(s.id)}`), { cache: 'no-store' })
+                  const res = await apiFetch(sessionUrl(sessionRef.current, `/webgis/gis-result?id=${encodeURIComponent(s.id)}`), { cache: 'no-store' })
                   if (!res.ok) throw new Error(`HTTP ${res.status}`)
                   geojson = await res.json()
                   dataCache.current[s.id] = geojson as FeatureCollection
@@ -721,7 +723,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
                   } else {
                     showFileEntryToast(
                       'fail',
-                      `图层「${s.name}」坐标超出经纬度范围（疑似投影坐标），请在数据源中指定正确源 SRID`,
+                      uiText(`图层「${s.name}」坐标超出经纬度范围（疑似投影坐标），请在数据源中指定正确源 SRID`, `Layer "${s.name}" coordinates are outside the longitude/latitude range (likely projected coordinates). Specify the correct source SRID in the data source.`),
                       7500,
                     )
                   }
@@ -808,7 +810,7 @@ export function createLayerSync(host: LayerSyncHost): LayerSync {
               if (failedNotifyRev.get(s.id) !== s.rev) {
                 failedNotifyRev.set(s.id, s.rev)
                 const msg = err instanceof Error ? err.message : String(err)
-                showFileEntryToast('fail', `图层「${s.name}」渲染失败：${msg}`, 6500)
+                showFileEntryToast('fail', uiText(`图层「${s.name}」渲染失败：${msg}`, `Layer "${s.name}" failed to render: ${msg}`), 6500)
               }
             }
           }

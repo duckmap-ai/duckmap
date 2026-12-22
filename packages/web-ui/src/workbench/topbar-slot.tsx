@@ -20,13 +20,20 @@ export interface WorkbenchTopbarSlotValue {
   /** Portal target element in the workbench header; null when no header is rendered (fallback mode). */
   readonly slot: HTMLElement | null
   readonly setSlot: (node: HTMLElement | null) => void
+  /** Portal target for right-side topbar actions (quick-start tutor trigger). */
+  readonly tutorSlot: HTMLElement | null
+  readonly setTutorSlot: (node: HTMLElement | null) => void
 }
 
 const WorkbenchTopbarSlotContext = createContext<WorkbenchTopbarSlotValue | null>(null)
 
 export function WorkbenchTopbarSlotProvider({ children }: { children: ReactNode }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
-  const value = useMemo<WorkbenchTopbarSlotValue>(() => ({ slot, setSlot }), [slot])
+  const [tutorSlot, setTutorSlot] = useState<HTMLElement | null>(null)
+  const value = useMemo<WorkbenchTopbarSlotValue>(
+    () => ({ slot, setSlot, tutorSlot, setTutorSlot }),
+    [slot, tutorSlot],
+  )
   return (
     <WorkbenchTopbarSlotContext.Provider value={value}>
       {children}
@@ -36,6 +43,10 @@ export function WorkbenchTopbarSlotProvider({ children }: { children: ReactNode 
 
 export function useWorkbenchTopbarSlot(): HTMLElement | null {
   return useContext(WorkbenchTopbarSlotContext)?.slot ?? null
+}
+
+export function useWorkbenchTutorSlot(): HTMLElement | null {
+  return useContext(WorkbenchTopbarSlotContext)?.tutorSlot ?? null
 }
 
 /** Header-side portal target element; registers itself as the map-menu slot. */
@@ -48,4 +59,16 @@ export function WorkbenchTopbarSlotTarget({
 }) {
   const ctx = useContext(WorkbenchTopbarSlotContext)
   return <div ref={ctx?.setSlot} className={className} {...rest} />
+}
+
+/** Header-side portal target element for the quick-start tutor trigger. */
+export function WorkbenchTutorSlotTarget({
+  className,
+  ...rest
+}: {
+  className?: string
+  [key: `data-${string}`]: string | undefined
+}) {
+  const ctx = useContext(WorkbenchTopbarSlotContext)
+  return <div ref={ctx?.setTutorSlot} className={className} {...rest} />
 }

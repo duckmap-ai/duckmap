@@ -15,6 +15,8 @@
  */
 import type { HostRuntime } from './host-runtime.js'
 import type { JsonValue } from './tool-def.js'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from '../runtime-error-i18n.js'
 
 export interface CoreToolParamSchema {
   type: 'string' | 'number' | 'integer' | 'boolean' | 'array' | 'object' | 'json'
@@ -27,6 +29,8 @@ export interface CoreToolParamSchema {
 }
 
 export interface CoreToolExecContext {
+  /** 调用方界面语言（可选；用于工具返回的用户可见消息与错误本地化）。 */
+  locale?: DuckMapLocale
   agent?: {
     id?: string
     options?: {
@@ -128,6 +132,43 @@ export interface CoreToolExecutionObserver {
 
 export interface InMemoryCoreToolRegistrarOptions {
   observer?: CoreToolExecutionObserver
+  /** 宿主未显式传入 exec.locale 时使用的默认界面语言。 */
+  defaultLocale?: DuckMapLocale
+}
+
+const TOOL_MESSAGE_KEYS = new Set([
+  'message', 'summary', 'title', 'detail', 'note', 'notes', 'notice', 'notices', 'warning',
+  'warnings', 'truncatedReason', 'skipped', 'missingLayers', 'error', 'errors',
+])
+
+/** 仅本地化工具结果中的用户可见消息字段，避免误改业务数据。 */
+function localizeToolResultValue(value: unknown, locale: DuckMapLocale, depth = 0): unknown {
+  if (depth > 4 || value === null || value === undefined) return value
+  if (typeof value === 'string') return localizeRuntimeText(value, locale)
+  if (Array.isArray(value)) return value.map((v) => localizeToolResultValue(v, locale, depth + 1))
+  if (typeof value !== 'object') return value
+  const obj = value as Record<string, unknown>
+  let changed = false
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === 'message' && locale === 'en' && typeof obj.messageEn === 'string' && obj.messageEn) {
+      if (v !== obj.messageEn) changed = true
+      out[k] = obj.messageEn
+    } else if (TOOL_MESSAGE_KEYS.has(k)) {
+      const next = typeof v === 'string' || Array.isArray(v) || (v && typeof v === 'object')
+        ? localizeToolResultValue(v, locale, depth + 1)
+        : v
+      if (next !== v) changed = true
+      out[k] = next
+    } else if (depth < 2 && v && typeof v === 'object' && !Array.isArray(v) && !/^(geojson|features|rows|data|html|screenshot|image|style|values|bbox|crs)$/i.test(k)) {
+      const next = localizeToolResultValue(v, locale, depth + 1)
+      if (next !== v) changed = true
+      out[k] = next
+    } else {
+      out[k] = v
+    }
+  }
+  return changed ? out : value
 }
 
 function wrapToolWithObserver(
@@ -162,15 +203,41 @@ function wrapToolWithObserver(
 export class InMemoryCoreToolRegistrar implements CoreToolRegistrar {
   private readonly map = new Map<string, CoreToolSpec<any, any>>()
   private readonly observer?: CoreToolExecutionObserver
+  private readonly defaultLocale?: DuckMapLocale
 
   constructor(opts: InMemoryCoreToolRegistrarOptions = {}) {
     this.observer = opts.observer
+    this.defaultLocale = opts.defaultLocale
   }
 
   register(tool: CoreToolSpec<any, any>): void {
     // 在注册时包装 execute：DSH 适配层直接调用 tool.execute，MCP 也直接调用 coreTool.execute，
     // 只有包装注册后的规格才能覆盖全部宿主（而非仅 tools.invoke）。
-    this.map.set(tool.name, this.observer ? wrapToolWithObserver(tool, this.observer) : tool)
+    const defaultLocale = this.defaultLocale
+    const base: CoreToolSpec<any, any> = {
+      ...tool,
+      async execute(args, exec) {
+        const locale = exec.locale ?? defaultLocale
+        const effectiveExec = locale && locale !== exec.locale ? { ...exec, locale } : exec
+        try {
+          const result = await tool.execute(args, effectiveExec)
+          return locale === 'en' ? localizeToolResultValue(result, locale) : result
+        } catch (err) {
+          if (locale === 'en' && err instanceof Error) {
+            const en = (err as { messageEn?: unknown }).messageEn
+            const localized = typeof en === 'string' && en ? en : localizeRuntimeText(err.message, locale)
+            if (localized !== err.message) {
+              const wrapped = new Error(localized) as Error & { code?: unknown; messageEn?: string }
+              if (typeof (err as { code?: unknown }).code === 'string') wrapped.code = (err as { code?: string }).code
+              wrapped.messageEn = localized
+              throw wrapped
+            }
+          }
+          throw err
+        }
+      },
+    }
+    this.map.set(tool.name, this.observer ? wrapToolWithObserver(base, this.observer) : base)
   }
 
   get(name: string): CoreToolSpec<any, any> | undefined {

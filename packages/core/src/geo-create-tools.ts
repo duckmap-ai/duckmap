@@ -14,6 +14,8 @@ import { featureCollection, lineString, point, polygon } from '@turf/helpers'
 import type { Feature, Geometry } from 'geojson'
 import { MAX_POINT_BATCH } from './geo-limits.js'
 import type { GeoToolRuntime } from './geo-tools-runtime.js'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from './runtime-error-i18n.js'
 
 type LngLat = [number, number]
 const MAX_RING_VERTICES = 1000
@@ -118,26 +120,36 @@ export function registerCreateTools(ctx: Context, rt: GeoToolRuntime): void {
       output: { schema: rt.LAYER_RESULT_SCHEMA, render: (_args, value) => rt.text(JSON.stringify(value)) },
       isConcurrencySafe: () => false,
       async execute(args, exec) {
+        const locale = exec.locale ?? 'zh'
         if (kind === 'point' && args.points !== undefined) {
           if (args.coordinates !== undefined || args.properties !== undefined) {
-            return { ok: false, message: '批量创建请只传 points，并将属性放到对应点内。' }
+            return { ok: false, message: pickLocalized(locale, '批量创建请只传 points，并将属性放到对应点内。', 'For batch creation, pass only points and put properties inside each point.') }
           }
           if (!Array.isArray(args.points) || args.points.length === 0 || args.points.length > MAX_POINT_BATCH) {
-            return { ok: false, message: `points 必须包含 1 到 ${MAX_POINT_BATCH} 个点。` }
+            return { ok: false, message: pickLocalized(locale, `points 必须包含 1 到 ${MAX_POINT_BATCH} 个点。`, `points must contain 1 to ${MAX_POINT_BATCH} points.`) }
           }
           const features: Feature<Geometry>[] = []
           for (const [i, entry] of args.points.entries()) {
             if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-              return { ok: false, message: `第 ${i + 1} 个点必须是含 coordinates 的对象。` }
+              return { ok: false, message: pickLocalized(locale, `第 ${i + 1} 个点必须是含 coordinates 的对象。`, `Point ${i + 1} must be an object containing coordinates.`) }
             }
-            const feature = namedFeature(buildPoint, entry.coordinates, entry.name, entry.properties, `点要素 ${i + 1}`)
-            if (typeof feature === 'string') return { ok: false, message: `第 ${i + 1} 个点：${feature}` }
+            const feature = namedFeature(
+              buildPoint,
+              entry.coordinates,
+              entry.name,
+              entry.properties,
+              pickLocalized(locale, `点要素 ${i + 1}`, `Point feature ${i + 1}`),
+            )
+            if (typeof feature === 'string') {
+              return { ok: false, message: pickLocalized(locale, `第 ${i + 1} 个点：${feature}`, `Point ${i + 1}: ${localizeRuntimeText(feature, 'en')}`) }
+            }
             features.push(feature)
           }
-          return rt.sess(exec).pushResult('创建点', featureCollection(features), args.name?.trim() || '点要素')
+          return rt.sess(exec).pushResult('创建点', featureCollection(features), args.name?.trim() || pickLocalized(locale, '点要素', 'Point features'))
         }
-        const feature = namedFeature(build, args.coordinates, args.name, args.properties, `${label}要素`)
-        if (typeof feature === 'string') return { ok: false, message: feature }
+        const fallbackName = pickLocalized(locale, `${label}要素`, `${kind} feature`)
+        const feature = namedFeature(build, args.coordinates, args.name, args.properties, fallbackName)
+        if (typeof feature === 'string') return { ok: false, message: localizeRuntimeText(feature, locale) }
         return rt.sess(exec).pushResult(`创建${label}`, featureCollection([feature]), feature.properties.name)
       },
     }))

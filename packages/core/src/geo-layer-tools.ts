@@ -28,6 +28,9 @@ import {
 import { RAMPS, buildThematic, formatLegend } from './thematic.js'
 import { moveLayerBy } from './layer-order.js'
 import type { GeoToolRuntime } from './geo-tools-runtime.js'
+import { MODE_LABEL_EN, REMINDER_EN, modeLabelOf } from './geo-tools-runtime.js'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from './runtime-error-i18n.js'
 
 export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
   const {
@@ -254,6 +257,7 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
       const { resolve } = sess(exec)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
+      const locale = exec.locale ?? 'zh'
       const method = args.method === 'jenks' || args.method === 'quantile' || args.method === 'equal'
         || args.method === 'category' || args.method === 'manual'
         ? args.method
@@ -272,28 +276,45 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
         ...(colors && colors.length ? { colors } : {}),
         ...(breaks && breaks.length ? { breaks } : {}),
         ...(args.allCategories === true ? { allCategories: true } : {}),
+        locale,
       })
-      if (!res.ok) return Promise.resolve({ ok: false, message: res.message })
+      if (!res.ok) return Promise.resolve({ ok: false, message: pickLocalized(locale, res.message, res.messageEn ?? res.message) })
       // 纯展示变更：原地写、不 bump rev（客户端按 thematic 字段重渲染，不重拉数据）。
       const err = applyStyle(layer, { thematic: res.spec })
       if (err) return Promise.resolve({ ok: false, message: err })
       // 大图层（materialized=false）的 layer.geojson 只是上图抽样：分箱断点与级内计数都基于抽样，
       // 不能沿用「级内计数仍按全量」那句话——那是物化图层才成立的（Jenks 2000 封顶抽样但 fc 是全量）。
       const sampled = layer.materialized === false
-        ? `（⚠ 本层共 ${layer.totalCount ?? '?'} 行，地图上只显示 ${layer.featureCount} 行；分箱断点与级内计数都基于这 ${layer.featureCount} 行抽样，不是全量）`
+        ? pickLocalized(
+            locale,
+            `（⚠ 本层共 ${layer.totalCount ?? '?'} 行，地图上只显示 ${layer.featureCount} 行；分箱断点与级内计数都基于这 ${layer.featureCount} 行抽样，不是全量）`,
+            ` (⚠ This layer has ${layer.totalCount ?? '?'} rows in total and only ${layer.featureCount} rows are displayed; bin breaks and per-class counts are based on this ${layer.featureCount}-row sample, not the full dataset)`,
+          )
         : res.spec.sampledFrom
-          ? `（⚠ 断点基于 ${res.spec.sampledFrom} 个有效值的抽样计算，级内计数仍按全量）`
+          ? pickLocalized(
+              locale,
+              `（⚠ 断点基于 ${res.spec.sampledFrom} 个有效值的抽样计算，级内计数仍按全量）`,
+              ` (⚠ Breaks are computed from a sample of ${res.spec.sampledFrom} valid values; per-class counts still use the full dataset)`,
+            )
           : ''
       const noData = res.spec.missing > 0
-        ? `\n⚠ 有 ${res.spec.missing} 个要素在该字段上没有值，已单独用中性灰显示（没有混进任何一级）。`
+        ? pickLocalized(
+            locale,
+            `\n⚠ 有 ${res.spec.missing} 个要素在该字段上没有值，已单独用中性灰显示（没有混进任何一级）。`,
+            `\n⚠ ${res.spec.missing} feature(s) have no value for this field and are shown in neutral gray (not included in any class).`,
+          )
         : ''
       return Promise.resolve({
         ok: true,
         layerId: layer.id,
         thematic: res.spec as unknown as JsonValue,
         legend: res.labels,
-        message: `${formatLegend(res.spec, res.labels)}${sampled}${noData}`
-          + `\n请把这份图例转述给用户（颜色与区间要对应上）。改回单色用 webgis_set_layer_style 的 color 参数。`,
+        message: `${formatLegend(res.spec, res.labels, locale)}${sampled}${noData}`
+          + pickLocalized(
+              locale,
+              '\n请把这份图例转述给用户（颜色与区间要对应上）。改回单色用 webgis_set_layer_style 的 color 参数。',
+              '\nPlease relay this legend to the user (colors and intervals must match). Use the color parameter of webgis_set_layer_style to switch back to a single color.',
+            ),
       })
     },
   }))
@@ -345,11 +366,16 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
         ...(typeof args.fillColor === 'string' ? { fillColor: args.fillColor } : {}),
       })
       if (err) return Promise.resolve({ ok: false, message: err })
+      const locale = exec.locale ?? 'zh'
       const bits = [`color=${layer.color}`]
-      if (layer.pointRadius !== undefined) bits.push(`点位=${layer.pointRadius}px`)
-      if (layer.pointStrokeWidth !== undefined) bits.push(`描边=${layer.pointStrokeWidth}px`)
-      if (layer.fillColor) bits.push(`填充=${layer.fillColor}`)
-      return Promise.resolve({ ok: true, layerId: layer.id, message: `图层 ${layer.id} 样式已更新（${bits.join(', ')}）` })
+      if (layer.pointRadius !== undefined) bits.push(pickLocalized(locale, `点位=${layer.pointRadius}px`, `pointRadius=${layer.pointRadius}px`))
+      if (layer.pointStrokeWidth !== undefined) bits.push(pickLocalized(locale, `描边=${layer.pointStrokeWidth}px`, `strokeWidth=${layer.pointStrokeWidth}px`))
+      if (layer.fillColor) bits.push(pickLocalized(locale, `填充=${layer.fillColor}`, `fillColor=${layer.fillColor}`))
+      return Promise.resolve({
+        ok: true,
+        layerId: layer.id,
+        message: pickLocalized(locale, `图层 ${layer.id} 样式已更新（${bits.join(', ')}）`, `Layer ${layer.id} style updated (${bits.join(', ')})`),
+      })
     },
   }))
 
@@ -451,10 +477,16 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
         return Promise.resolve({ ok: false, message: '没有生成任何 OD 对：点太少，或 topN/maxPairs 上限过小（当前每起点最多连 topN 个终点）' })
       }
       const r = pushResult('OD 矩阵', out, `${origin.name} → ${destination.name}`, 'arc', { greatCircle: 1, flow: 1 })
+      const locale = exec.locale ?? 'zh'
       const dense = out.features.length > warnOver
-      const msg = `${r.message}。共 ${out.features.length} 对 OD 流向，每起点最多连 ${topN} 个终点（maxPairs=${maxPairs} 为总对数资源硬上限），可用 topN/warnOver 调节密度。`
-        + (dense ? ` ⚠️ 警告：已生成 ${out.features.length} 条 OD 线，超过阈值 ${warnOver}，视觉过密、渲染与交互会变卡，建议降低 topN 或缩小 origin/destination 图层；接受密度可调高 warnOver 参数。` : '')
-      return Promise.resolve({ ...r, message: msg + REMINDER })
+      const msg = pickLocalized(
+        locale,
+        `${localizeRuntimeText(r.message, locale)}。共 ${out.features.length} 对 OD 流向，每起点最多连 ${topN} 个终点（maxPairs=${maxPairs} 为总对数资源硬上限），可用 topN/warnOver 调节密度。`
+          + (dense ? ` ⚠️ 警告：已生成 ${out.features.length} 条 OD 线，超过阈值 ${warnOver}，视觉过密、渲染与交互会变卡，建议降低 topN 或缩小 origin/destination 图层；接受密度可调高 warnOver 参数。` : ''),
+        `${localizeRuntimeText(r.message, locale)}. ${out.features.length} OD flow pair(s); each origin connects to at most ${topN} destination(s) (maxPairs=${maxPairs} is the hard cap on total pairs). Adjust density with topN/warnOver.`
+          + (dense ? ` ⚠️ Warning: generated ${out.features.length} OD lines, exceeding the ${warnOver} threshold; the visualization may be too dense and slow to render/interact with. Reduce topN or narrow the origin/destination layers; raise warnOver to accept the density.` : ''),
+      )
+      return Promise.resolve({ ...r, message: msg + pickLocalized(locale, REMINDER, REMINDER_EN) })
     },
   }))
 
@@ -507,13 +539,17 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
       if (typeof args.basePath === 'number') params.basePath = args.basePath
       if (typeof args.greatCircle === 'number') params.greatCircle = args.greatCircle
       if (typeof args.flow === 'number') params.flow = args.flow
-      const err = applyMode(layer, mode, params)
+      const err = applyMode(layer, mode, params, exec.locale)
       if (err) return Promise.resolve({ ok: false, message: err })
       return Promise.resolve({
         ok: true,
         layerId: layer.id,
         mode,
-        message: `图层 ${layer.id} 展示方式已切换为「${MODE_LABEL[mode as keyof typeof MODE_LABEL]}」。${REMINDER}`,
+        message: pickLocalized(
+          exec.locale ?? 'zh',
+          `图层 ${layer.id} 展示方式已切换为「${MODE_LABEL[mode as keyof typeof MODE_LABEL]}」。${REMINDER}`,
+          `Layer ${layer.id} display mode switched to "${MODE_LABEL_EN[mode as keyof typeof MODE_LABEL_EN] ?? modeLabelOf(mode, 'en')}". ${REMINDER_EN}`,
+        ),
       })
     },
   }))
@@ -551,13 +587,17 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
       if (mode !== 'points' && mode !== 'plane' && mode !== 'hex') {
         return Promise.resolve({ ok: false, message: 'mode 必须是 points / plane / hex 之一' })
       }
-      const err = applyMode(layer, mode)
+      const err = applyMode(layer, mode, undefined, exec.locale)
       if (err) return Promise.resolve({ ok: false, message: err })
       return Promise.resolve({
         ok: true,
         layerId: layer.id,
         mode,
-        message: `图层 ${layer.id} 展示方式已切换为「${MODE_LABEL[mode as keyof typeof MODE_LABEL]}」。${REMINDER}`,
+        message: pickLocalized(
+          exec.locale ?? 'zh',
+          `图层 ${layer.id} 展示方式已切换为「${MODE_LABEL[mode as keyof typeof MODE_LABEL]}」。${REMINDER}`,
+          `Layer ${layer.id} display mode switched to "${MODE_LABEL_EN[mode as keyof typeof MODE_LABEL_EN] ?? modeLabelOf(mode, 'en')}". ${REMINDER_EN}`,
+        ),
       })
     },
   }))

@@ -26,6 +26,7 @@
  * 不再直接碰这些重型模块；maplibre 仅以 type import（编译期擦除，不复制运行时）。
  * Boundary: value-imports heavy deck/Arrow dependencies for `deck.js`; MapLibre is type-imported only.
  */
+import { apiFetch } from '../api-client.js'
 import { MapboxOverlay } from '@deck.gl/mapbox'
 import type { Layer as DeckLayer } from '@deck.gl/core'
 import {
@@ -444,7 +445,7 @@ export class DeckController {
     if (next == null || rt?.prefetch[next]) return
     void (async () => {
       try {
-        const res = await fetch(sessionUrl(this.host.getSessionId(), `/webgis/arrow?id=${encodeURIComponent(id)}&max=${next}`), { cache: 'no-store' })
+        const res = await apiFetch(sessionUrl(this.host.getSessionId(), `/webgis/arrow?id=${encodeURIComponent(id)}&max=${next}`), { cache: 'no-store' })
         if (res.ok) {
           const t = tableFromIPC(new Uint8Array(await res.arrayBuffer()))
           const r = this.rawGet(id)
@@ -491,7 +492,7 @@ export class DeckController {
     let failed = false
     try {
       const q = bbox ? `&bbox=${bbox}` : ''
-      const res = await fetch(sessionUrl(this.host.getSessionId(), `/webgis/arrow?id=${encodeURIComponent(id)}&max=${tier}${q}`), { cache: 'no-store' })
+      const res = await apiFetch(sessionUrl(this.host.getSessionId(), `/webgis/arrow?id=${encodeURIComponent(id)}&max=${tier}${q}`), { cache: 'no-store' })
       if (!res.ok) throw new Error(`status ${res.status}`)
       const table = tableFromIPC(new Uint8Array(await res.arrayBuffer()))
       if (rt.fetching !== key) return false // 已被清理/取代，丢弃陈旧结果 / Cleared or superseded; discard stale response
@@ -565,7 +566,7 @@ export class DeckController {
         // Arrow 失败兜底：补拉抽样 geojson（进 MapView dataCache，颜色/可见性 rebuild 也能复用） / Fallback: fetch sampled GeoJSON and cache in MapView
         if (!fc) {
           try {
-            const gres = await fetch(sessionUrl(this.host.getSessionId(), `/webgis/gis-result?id=${encodeURIComponent(s.id)}`), { cache: 'no-store' })
+            const gres = await apiFetch(sessionUrl(this.host.getSessionId(), `/webgis/gis-result?id=${encodeURIComponent(s.id)}`), { cache: 'no-store' })
             if (gres.ok) {
               fc = (await gres.json()) as FeatureCollection
               this.host.onArrowFallbackGeojson?.(s.id, fc)

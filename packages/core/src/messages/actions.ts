@@ -12,6 +12,7 @@
  * Analysis-action recorder: begin/finish lifecycle, summary whitelists, error classification.
  */
 import { randomUUID } from 'node:crypto'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
 import {
   cloneAnalysisActionInfo,
   domainOfAnalysisAction,
@@ -57,11 +58,35 @@ const ACTION_LABELS: Record<AnalysisActionKey, string> = {
   'doc.export_dashboard': 'Dashboard 导出',
 }
 
-export function analysisActionLabel(action: AnalysisActionKey): string {
-  return ACTION_LABELS[action] ?? action
+const ACTION_LABELS_EN: Record<AnalysisActionKey, string> = {
+  'sql.query': 'SQL Query',
+  'sql.cancel': 'SQL Cancel',
+  'sql.profile': 'SQL Profile',
+  'sql.mount_result': 'SQL Result Mount',
+  'sql.sync_layer': 'Layer Sync',
+  'sql.mount_add': 'Mount Data',
+  'sql.mount_refresh': 'Refresh Mount',
+  'sql.service_probe': 'Probe Online Service',
+  'sql.service_add': 'Add Online Service',
+  'sql.service_load': 'Load Online Service',
+  'sql.wms_query': 'WMS Query',
+  'sql.items_geometry': 'Catalog Geometry Preview',
+  'bigdata.parquet_inspect': 'GeoParquet Inspect',
+  'bigdata.parquet_attach': 'GeoParquet Attach',
+  'bigdata.h3_aggregate': 'H3 Aggregate',
+  'bigdata.export_parquet': 'GeoParquet Export',
+  'sql.export_csv': 'CSV Export',
+  'sql.export_geojson': 'GeoJSON Export',
+  'doc.export_notebook': 'Notebook Export',
+  'doc.export_dashboard': 'Dashboard Export',
 }
 
-export function analysisDomainLabel(domain: AnalysisDomain): string {
+export function analysisActionLabel(action: AnalysisActionKey, locale: DuckMapLocale = 'zh'): string {
+  return (locale === 'en' ? ACTION_LABELS_EN : ACTION_LABELS)[action] ?? action
+}
+
+export function analysisDomainLabel(domain: AnalysisDomain, locale: DuckMapLocale = 'zh'): string {
+  if (locale === 'en') return domain === 'spatial-bigdata' ? 'Spatial Big Data' : 'SQL Console'
   return domain === 'spatial-bigdata' ? '空间大数据' : 'SQL Console'
 }
 
@@ -161,41 +186,49 @@ function str(summary: AnalysisActionSummary, key: string): string | undefined {
   return typeof v === 'string' && v ? v : undefined
 }
 
-function primarySummaryText(action: AnalysisActionKey, summary: AnalysisActionSummary): string {
+function primarySummaryText(action: AnalysisActionKey, summary: AnalysisActionSummary, locale: DuckMapLocale = 'zh'): string {
+  const en = locale === 'en'
   const duration = num(summary, 'elapsedMs')
   const durPart = duration !== undefined ? ` · ${formatAnalysisDuration(duration)}` : ''
+  const rowsText = (n: number) => (en ? `${formatCount(n)} rows` : `${formatCount(n)} 行`)
+  const colsText = (n: number) => (en ? `${formatCount(n)} columns` : `${formatCount(n)} 列`)
+  const featuresText = (n: number) => (en ? `${formatCount(n)} features` : `${formatCount(n)} 个要素`)
+  const layersText = (n: number) => (en ? `${formatCount(n)} layers` : `${formatCount(n)} 个图层`)
+  const filesText = (n: number) => (en ? `${formatCount(n)} files` : `${formatCount(n)} 个文件`)
+  const truncated = en ? 'truncated' : '已截断'
   switch (action) {
     case 'sql.query': {
       const parts: string[] = []
       const rows = num(summary, 'rowCount')
-      if (rows !== undefined) parts.push(`${formatCount(rows)} 行`)
+      if (rows !== undefined) parts.push(rowsText(rows))
       const cols = num(summary, 'columnCount')
-      if (cols !== undefined) parts.push(`${formatCount(cols)} 列`)
-      if (summary.truncated === true) parts.push('已截断')
+      if (cols !== undefined) parts.push(colsText(cols))
+      if (summary.truncated === true) parts.push(truncated)
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'sql.cancel':
-      return summary.cancelled === false ? '未找到运行中的查询' : '已取消运行中的查询'
+      if (summary.cancelled === false) return en ? 'No running query found' : '未找到运行中的查询'
+      return en ? 'Cancelled the running query' : '已取消运行中的查询'
     case 'sql.profile': {
       const cols = num(summary, 'columnCount')
       const target = str(summary, 'targetName')
       const parts: string[] = []
       if (target) parts.push(target)
-      if (cols !== undefined) parts.push(`${formatCount(cols)} 列`)
+      if (cols !== undefined) parts.push(colsText(cols))
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'sql.mount_result': {
       const features = num(summary, 'featureCount')
       const parts: string[] = []
-      if (features !== undefined) parts.push(`${formatCount(features)} 个要素`)
-      if (summary.truncated === true) parts.push('已截断')
+      if (features !== undefined) parts.push(featuresText(features))
+      if (summary.truncated === true) parts.push(truncated)
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'sql.sync_layer': {
       const rows = num(summary, 'rowCount')
       const parts: string[] = []
-      if (rows !== undefined) parts.push(`${formatCount(rows)} 行`)
-      if (summary.truncated === true) parts.push('已截断')
+      if (rows !== undefined) parts.push(rowsText(rows))
+      if (summary.truncated === true) parts.push(truncated)
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'sql.mount_add': {
@@ -203,19 +236,19 @@ function primarySummaryText(action: AnalysisActionKey, summary: AnalysisActionSu
       const rows = num(summary, 'rowCount')
       const parts: string[] = []
       if (file) parts.push(file)
-      if (rows !== undefined) parts.push(`${formatCount(rows)} 行`)
+      if (rows !== undefined) parts.push(rowsText(rows))
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'sql.mount_refresh': {
       const after = num(summary, 'rowCountAfter') ?? num(summary, 'rowCountBefore')
-      return after !== undefined ? `${formatCount(after)} 行${durPart}` : ''
+      return after !== undefined ? `${rowsText(after)}${durPart}` : ''
     }
     case 'sql.service_probe': {
       const kind = str(summary, 'kind')
       const layers = num(summary, 'layerCount')
       const parts: string[] = []
       if (kind) parts.push(kind)
-      if (layers !== undefined) parts.push(`${formatCount(layers)} 个图层`)
+      if (layers !== undefined) parts.push(layersText(layers))
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'sql.service_add': {
@@ -225,32 +258,32 @@ function primarySummaryText(action: AnalysisActionKey, summary: AnalysisActionSu
     case 'sql.service_load': {
       const rows = num(summary, 'cacheRowCount')
       const parts: string[] = []
-      if (rows !== undefined) parts.push(`${formatCount(rows)} 行`)
-      if (summary.truncated === true) parts.push('已截断')
+      if (rows !== undefined) parts.push(rowsText(rows))
+      if (summary.truncated === true) parts.push(truncated)
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'sql.wms_query': {
       const features = num(summary, 'featureCount')
       const kind = str(summary, 'kind')
       const parts: string[] = []
-      if (features !== undefined) parts.push(`${formatCount(features)} 个要素`)
-      else if (kind) parts.push(kind === 'text' ? '文本结果' : kind)
-      if (summary.truncated === true) parts.push('已截断')
+      if (features !== undefined) parts.push(featuresText(features))
+      else if (kind) parts.push(kind === 'text' ? (en ? 'Text result' : '文本结果') : kind)
+      if (summary.truncated === true) parts.push(truncated)
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'sql.items_geometry': {
       const features = num(summary, 'featureCount')
       const parts: string[] = []
-      if (features !== undefined) parts.push(`${formatCount(features)} 个要素`)
-      if (summary.truncated === true) parts.push('已截断')
+      if (features !== undefined) parts.push(featuresText(features))
+      if (summary.truncated === true) parts.push(truncated)
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'bigdata.parquet_inspect': {
       const rows = num(summary, 'totalRows')
       const files = num(summary, 'fileCount')
       const parts: string[] = []
-      if (rows !== undefined) parts.push(`${formatCount(rows)} 行`)
-      if (files !== undefined && files > 1) parts.push(`${formatCount(files)} 个文件`)
+      if (rows !== undefined) parts.push(rowsText(rows))
+      if (files !== undefined && files > 1) parts.push(filesText(files))
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'bigdata.parquet_attach': {
@@ -258,22 +291,22 @@ function primarySummaryText(action: AnalysisActionKey, summary: AnalysisActionSu
       const rows = num(summary, 'totalRows')
       const parts: string[] = []
       if (layer) parts.push(layer)
-      if (rows !== undefined) parts.push(`${formatCount(rows)} 行`)
-      if (summary.previewOnly === true) parts.push('仅预览')
+      if (rows !== undefined) parts.push(rowsText(rows))
+      if (summary.previewOnly === true) parts.push(en ? 'preview only' : '仅预览')
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'bigdata.h3_aggregate': {
       const cells = num(summary, 'cellCount')
       const parts: string[] = []
-      if (cells !== undefined) parts.push(`${formatCount(cells)} 个 H3 网格`)
-      if (summary.truncated === true) parts.push('已截断')
+      if (cells !== undefined) parts.push(en ? `${formatCount(cells)} H3 cells` : `${formatCount(cells)} 个 H3 网格`)
+      if (summary.truncated === true) parts.push(truncated)
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
     case 'bigdata.export_parquet': {
       const rows = num(summary, 'rows')
       const bytes = num(summary, 'bytes')
       const parts: string[] = []
-      if (rows !== undefined) parts.push(`${formatCount(rows)} 行`)
+      if (rows !== undefined) parts.push(rowsText(rows))
       if (bytes !== undefined) parts.push(formatBytes(bytes))
       return parts.join(' · ') + (parts.length ? durPart : '')
     }
@@ -282,7 +315,7 @@ function primarySummaryText(action: AnalysisActionKey, summary: AnalysisActionSu
       const rows = num(summary, 'rowCount')
       const parts: string[] = []
       if (file) parts.push(file)
-      if (rows !== undefined) parts.push(`${formatCount(rows)} 行`)
+      if (rows !== undefined) parts.push(rowsText(rows))
       return parts.join(' · ')
     }
     case 'sql.export_geojson': {
@@ -290,7 +323,7 @@ function primarySummaryText(action: AnalysisActionKey, summary: AnalysisActionSu
       const features = num(summary, 'featureCount')
       const parts: string[] = []
       if (file) parts.push(file)
-      if (features !== undefined) parts.push(`${formatCount(features)} 个要素`)
+      if (features !== undefined) parts.push(featuresText(features))
       return parts.join(' · ')
     }
     case 'doc.export_notebook': {
@@ -303,7 +336,7 @@ function primarySummaryText(action: AnalysisActionKey, summary: AnalysisActionSu
       const cards = num(summary, 'cardCount')
       const parts: string[] = []
       if (file) parts.push(file)
-      if (cards !== undefined) parts.push(`${formatCount(cards)} 张卡片`)
+      if (cards !== undefined) parts.push(en ? `${formatCount(cards)} cards` : `${formatCount(cards)} 张卡片`)
       return parts.join(' · ')
     }
     default:
@@ -353,17 +386,19 @@ export function buildAnalysisDetail(input: {
   request?: string
   errorMessage?: string
   durationMs?: number
+  locale?: DuckMapLocale
 }): string {
+  const en = input.locale === 'en'
   const lines: string[] = []
-  lines.push(`动作：${input.action}（${analysisActionLabel(input.action)}）`)
-  lines.push(`状态：${input.status}`)
-  if (input.durationMs !== undefined) lines.push(`耗时：${formatAnalysisDuration(input.durationMs)}`)
-  if (input.origin) lines.push(`来源：${input.origin}`)
-  if (input.request) lines.push(`请求：${input.request}`)
-  if (input.errorMessage) lines.push(`错误：${input.errorMessage}`)
+  lines.push(en ? `Action: ${input.action} (${analysisActionLabel(input.action, 'en')})` : `动作：${input.action}（${analysisActionLabel(input.action, input.locale)}）`)
+  lines.push(en ? `Status: ${input.status}` : `状态：${input.status}`)
+  if (input.durationMs !== undefined) lines.push(en ? `Duration: ${formatAnalysisDuration(input.durationMs)}` : `耗时：${formatAnalysisDuration(input.durationMs)}`)
+  if (input.origin) lines.push(en ? `Origin: ${input.origin}` : `来源：${input.origin}`)
+  if (input.request) lines.push(en ? `Request: ${input.request}` : `请求：${input.request}`)
+  if (input.errorMessage) lines.push(en ? `Error: ${input.errorMessage}` : `错误：${input.errorMessage}`)
   const entries = Object.entries(input.summary)
   if (entries.length > 0) {
-    lines.push('摘要：')
+    lines.push(en ? 'Summary:' : '摘要：')
     for (const [k, v] of entries) {
       const text = summaryValueText(v)
       if (text) lines.push(`- ${k}: ${text}`)
@@ -372,7 +407,7 @@ export function buildAnalysisDetail(input: {
   if (input.linked) {
     const linkedEntries = Object.entries(input.linked).filter(([, v]) => typeof v === 'string' && v)
     if (linkedEntries.length > 0) {
-      lines.push('关联：')
+      lines.push(en ? 'Linked:' : '关联：')
       for (const [k, v] of linkedEntries) lines.push(`- ${k}: ${String(v)}`)
     }
   }
@@ -397,7 +432,7 @@ interface ErrorFields {
   name?: string
 }
 
-function errorFields(error: unknown): ErrorFields {
+function errorFields(error: unknown, locale: DuckMapLocale = 'zh'): ErrorFields {
   if (error && typeof error === 'object') {
     const e = error as { message?: unknown; code?: unknown; status?: unknown; statusCode?: unknown; name?: unknown }
     const message = typeof e.message === 'string' && e.message ? e.message : String(error)
@@ -412,11 +447,11 @@ function errorFields(error: unknown): ErrorFields {
       ...(name ? { name } : {}),
     }
   }
-  return { message: error === undefined || error === null ? '未知错误' : String(error) }
+  return { message: error === undefined || error === null ? (locale === 'en' ? 'Unknown error' : '未知错误') : String(error) }
 }
 
-export function classifyAnalysisError(error: unknown): AnalysisFailure {
-  const f = errorFields(error)
+export function classifyAnalysisError(error: unknown, locale: DuckMapLocale = 'zh'): AnalysisFailure {
+  const f = errorFields(error, locale)
   const probe = `${f.name ?? ''} ${f.code ?? ''} ${f.message}`
   if (
     f.code === 'QUERY_CANCELLED'
@@ -462,6 +497,8 @@ export interface AnalysisBeginInput {
   actionId?: string
   title?: string
   detail?: string
+  /** 本动作记录写入时使用的语言；后续结构化展示按当前 UI 语言渲染。 */
+  locale?: DuckMapLocale
 }
 
 export interface AnalysisOutcomeInput {
@@ -473,6 +510,8 @@ export interface AnalysisOutcomeInput {
   category?: MessageCategory
   code?: string
   durationMs?: number
+  /** 输出语言（取消等非 handle 终态路径使用）。 */
+  locale?: DuckMapLocale
 }
 
 export interface AnalysisActionHandle {
@@ -493,6 +532,7 @@ export interface ClientAnalysisReportInput {
   detail?: string
   category?: MessageCategory
   code?: string
+  locale?: DuckMapLocale
 }
 
 function filterLinked(raw: AnalysisActionLinked | undefined): AnalysisActionLinked | undefined {
@@ -523,26 +563,27 @@ function mergeSummary(base: AnalysisActionSummary, extra: AnalysisActionSummary 
   return out
 }
 
-function buildSuccessTitle(action: AnalysisActionKey, summary: AnalysisActionSummary, durationMs: number, warning: boolean): string {
-  const label = analysisActionLabel(action)
+function buildSuccessTitle(action: AnalysisActionKey, summary: AnalysisActionSummary, durationMs: number, warning: boolean, locale: DuckMapLocale = 'zh'): string {
+  const en = locale === 'en'
+  const label = analysisActionLabel(action, locale)
   if (action === 'sql.cancel') {
-    if (summary.cancelled === false) return `${label}未命中 · 未找到运行中的查询`
-    return `SQL 查询已取消 · ${formatAnalysisDuration(durationMs)}`
+    if (summary.cancelled === false) return en ? `${label} missed · No running query found` : `${label}未命中 · 未找到运行中的查询`
+    return en ? `SQL query cancelled · ${formatAnalysisDuration(durationMs)}` : `SQL 查询已取消 · ${formatAnalysisDuration(durationMs)}`
   }
-  const primary = primarySummaryText(action, summary)
-  const verb = warning ? '完成' : '成功'
-  const head = `${label}${verb}`
-  // primary 已包含耗时（若可用）；没有其他摘要时补耗时
+  const primary = primarySummaryText(action, summary, locale)
+  const verb = en ? (warning ? ' completed' : ' succeeded') : (warning ? '完成' : '成功')
+  const head = en ? `${label}${verb}` : `${label}${verb}`
   return primary.length > 0 ? `${head} · ${primary}` : `${head} · ${formatAnalysisDuration(durationMs)}`
 }
 
-function failureTitle(failure: AnalysisFailure, action: AnalysisActionKey, durationMs: number): string {
-  const label = analysisActionLabel(action)
+function failureTitle(failure: AnalysisFailure, action: AnalysisActionKey, durationMs: number, locale: DuckMapLocale = 'zh'): string {
+  const en = locale === 'en'
+  const label = analysisActionLabel(action, locale)
   const dur = formatAnalysisDuration(durationMs)
-  if (failure.status === 'cancelled') return `${label}已取消 · ${dur}`
-  if (failure.status === 'timeout') return `${label}超时 · ${dur}`
+  if (failure.status === 'cancelled') return en ? `${label} cancelled · ${dur}` : `${label}已取消 · ${dur}`
+  if (failure.status === 'timeout') return en ? `${label} timed out · ${dur}` : `${label}超时 · ${dur}`
   const msg = sanitizeSingleLine(failure.message, 80).text
-  return msg ? `${label}失败 · ${msg}` : `${label}失败`
+  return en ? (msg ? `${label} failed · ${msg}` : `${label} failed`) : (msg ? `${label}失败 · ${msg}` : `${label}失败`)
 }
 
 function statusCategoryForReport(status: AnalysisActionStatus, summary: AnalysisActionSummary): MessageCategory {
@@ -586,6 +627,8 @@ export class AnalysisActionRecorder {
 
   begin(sessionId: string | undefined, input: AnalysisBeginInput): AnalysisActionHandle {
     const action = input.action
+    const locale: DuckMapLocale = input.locale === 'en' ? 'en' : 'zh'
+    const en = locale === 'en'
     const actionId = (input.actionId && /^[A-Za-z0-9_.:-]{1,64}$/.test(input.actionId))
       ? input.actionId
       : randomUUID()
@@ -595,8 +638,8 @@ export class AnalysisActionRecorder {
     const linked = filterLinked(input.linked)
     const origin = input.origin?.trim() || undefined
     const source = input.source?.trim() || action
-    const label = analysisActionLabel(action)
-    const runningTitle = input.title ?? `${label}运行中…`
+    const label = analysisActionLabel(action, locale)
+    const runningTitle = input.title ?? (en ? `${label} running…` : `${label}运行中…`)
     const runningDetail = input.detail ?? buildAnalysisDetail({
       action,
       status: 'running',
@@ -604,6 +647,7 @@ export class AnalysisActionRecorder {
       ...(linked ? { linked } : {}),
       ...(origin ? { origin } : {}),
       ...(input.request ? { request: input.request } : {}),
+      locale,
     })
     const info: AnalysisActionInfo = {
       actionId,
@@ -625,6 +669,7 @@ export class AnalysisActionRecorder {
         sourceKind: input.sourceKind,
         ...(input.request ? { request: input.request } : {}),
         ts: startedAt,
+        locale,
         analysis: info,
       })
     } catch {
@@ -666,15 +711,15 @@ export class AnalysisActionRecorder {
         if (failure.status === 'cancelled') {
           category = inputOutcome?.category ?? 'info'
           code = inputOutcome?.code ?? failure.code
-          title = inputOutcome?.title ?? failureTitle(failure, action, durationMs)
+          title = inputOutcome?.title ?? failureTitle(failure, action, durationMs, locale)
         } else if (failure.status === 'timeout') {
           category = inputOutcome?.category ?? 'network'
           code = inputOutcome?.code ?? failure.code
-          title = inputOutcome?.title ?? failureTitle(failure, action, durationMs)
+          title = inputOutcome?.title ?? failureTitle(failure, action, durationMs, locale)
         } else {
           category = inputOutcome?.category ?? failure.category
           code = inputOutcome?.code ?? failure.code
-          title = inputOutcome?.title ?? failureTitle(failure, action, durationMs)
+          title = inputOutcome?.title ?? failureTitle(failure, action, durationMs, locale)
         }
         detail = inputOutcome?.detail ?? buildAnalysisDetail({
           action,
@@ -685,12 +730,13 @@ export class AnalysisActionRecorder {
           ...(input.request ? { request: input.request } : {}),
           ...(errorMessage ? { errorMessage } : {}),
           durationMs,
+          locale,
         })
       } else if (status === 'ok') {
         const warning = inputOutcome?.category === 'warning' || warnings.length > 0 || truncated || cancelMiss
         category = inputOutcome?.category ?? (warning ? 'warning' : 'info')
         code = inputOutcome?.code ?? (cancelMiss ? 'ACTION_CANCEL_MISS' : truncated ? 'RESULT_TRUNCATED' : warnings.length > 0 ? 'ACTION_WARNING' : undefined)
-        title = inputOutcome?.title ?? buildSuccessTitle(action, outcome, durationMs, warning)
+        title = inputOutcome?.title ?? buildSuccessTitle(action, outcome, durationMs, warning, locale)
         detail = inputOutcome?.detail ?? buildAnalysisDetail({
           action,
           status: 'ok',
@@ -699,14 +745,15 @@ export class AnalysisActionRecorder {
           ...(origin ? { origin } : {}),
           ...(input.request ? { request: input.request } : {}),
           durationMs,
+          locale,
         })
       } else {
         category = inputOutcome?.category ?? (status === 'cancelled' ? 'info' : status === 'timeout' ? 'network' : 'warning')
         code = inputOutcome?.code ?? statusCodeForReport(status, outcome)
-        const label = analysisActionLabel(action)
-        if (status === 'cancelled') title = inputOutcome?.title ?? `${label}已取消 · ${formatAnalysisDuration(durationMs)}`
-        else if (status === 'timeout') title = inputOutcome?.title ?? `${label}超时 · ${formatAnalysisDuration(durationMs)}`
-        else title = inputOutcome?.title ?? `会话关闭时未完成的${label}（会话已结束）`
+        const label = analysisActionLabel(action, locale)
+        if (status === 'cancelled') title = inputOutcome?.title ?? (en ? `${label} cancelled · ${formatAnalysisDuration(durationMs)}` : `${label}已取消 · ${formatAnalysisDuration(durationMs)}`)
+        else if (status === 'timeout') title = inputOutcome?.title ?? (en ? `${label} timed out · ${formatAnalysisDuration(durationMs)}` : `${label}超时 · ${formatAnalysisDuration(durationMs)}`)
+        else title = inputOutcome?.title ?? (en ? `${label} unfinished when the session closed (session ended)` : `会话关闭时未完成的${label}（会话已结束）`)
         detail = inputOutcome?.detail ?? buildAnalysisDetail({
           action,
           status,
@@ -715,6 +762,7 @@ export class AnalysisActionRecorder {
           ...(origin ? { origin } : {}),
           ...(input.request ? { request: input.request } : {}),
           durationMs,
+          locale,
         })
       }
 
@@ -748,7 +796,7 @@ export class AnalysisActionRecorder {
       },
       succeed: (out) => finish('ok', out),
       fail: (error, out) => {
-        const failure = classifyAnalysisError(error)
+        const failure = classifyAnalysisError(error, locale)
         return finish(failure.status, out, failure)
       },
       cancel: (out) => finish('cancelled', out),
@@ -795,8 +843,9 @@ export class AnalysisActionRecorder {
       const summary = mergeSummary(info.summary, input?.summary ? filterActionSummary(info.action, input.summary) : undefined)
       if (summary.elapsedMs === undefined) summary.elapsedMs = durationMs
       const linked = mergeLinked(info.linked, input?.linked)
-      const label = analysisActionLabel(info.action)
-      const title = input?.title ?? `${label}已取消 · ${formatAnalysisDuration(durationMs)}`
+      const locale: DuckMapLocale = input?.locale === 'en' ? 'en' : 'zh'
+      const label = analysisActionLabel(info.action, locale)
+      const title = input?.title ?? (locale === 'en' ? `${label} cancelled · ${formatAnalysisDuration(durationMs)}` : `${label}已取消 · ${formatAnalysisDuration(durationMs)}`)
       const detail = input?.detail ?? buildAnalysisDetail({
         action: info.action,
         status: 'cancelled',
@@ -804,6 +853,7 @@ export class AnalysisActionRecorder {
         ...(linked ? { linked } : {}),
         ...(info.origin ? { origin: info.origin } : {}),
         durationMs,
+        locale,
       })
       return this.store.finishAnalysis(sessionId, info.actionId, {
         status: 'cancelled',
@@ -824,6 +874,8 @@ export class AnalysisActionRecorder {
   /** 记录客户端瞬时完成动作（导出 CSV/GeoJSON/Notebook/Dashboard），无需 running 阶段。 */
   reportClient(sessionId: string | undefined, input: ClientAnalysisReportInput): SessionMessageEntry | null {
     const info = input.info
+    const locale: DuckMapLocale = input.locale === 'en' ? 'en' : 'zh'
+    const en = locale === 'en'
     const summary = filterActionSummary(info.action, info.summary)
     const finishedAt = info.finishedAt ?? this.now()
     const startedAt = info.startedAt || finishedAt
@@ -832,16 +884,16 @@ export class AnalysisActionRecorder {
     const status: Exclude<AnalysisActionStatus, 'running'> = info.status === 'running' ? 'ok' : info.status
     const category = input.category ?? statusCategoryForReport(status, summary)
     const code = input.code ?? statusCodeForReport(status, summary)
-    const label = analysisActionLabel(info.action)
+    const label = analysisActionLabel(info.action, locale)
     let title = input.title
     if (!title) {
       if (status === 'ok') {
         const warning = category === 'warning'
-        title = buildSuccessTitle(info.action, summary, durationMs, warning)
-      } else if (status === 'cancelled') title = `${label}已取消 · ${formatAnalysisDuration(durationMs)}`
-      else if (status === 'timeout') title = `${label}超时 · ${formatAnalysisDuration(durationMs)}`
-      else if (status === 'interrupted') title = `会话关闭时未完成的${label}（会话已结束）`
-      else title = `${label}失败`
+        title = buildSuccessTitle(info.action, summary, durationMs, warning, locale)
+      } else if (status === 'cancelled') title = en ? `${label} cancelled · ${formatAnalysisDuration(durationMs)}` : `${label}已取消 · ${formatAnalysisDuration(durationMs)}`
+      else if (status === 'timeout') title = en ? `${label} timed out · ${formatAnalysisDuration(durationMs)}` : `${label}超时 · ${formatAnalysisDuration(durationMs)}`
+      else if (status === 'interrupted') title = en ? `${label} unfinished when the session closed (session ended)` : `会话关闭时未完成的${label}（会话已结束）`
+      else title = en ? `${label} failed` : `${label}失败`
     }
     const detail = input.detail ?? buildAnalysisDetail({
       action: info.action,
@@ -850,6 +902,7 @@ export class AnalysisActionRecorder {
       ...(info.linked ? { linked: info.linked } : {}),
       ...(info.origin ? { origin: info.origin } : {}),
       durationMs,
+      locale,
     })
     const normalized: AnalysisActionInfo = {
       ...cloneAnalysisActionInfo(info),
@@ -870,6 +923,7 @@ export class AnalysisActionRecorder {
         ...(code ? { code } : {}),
         durationMs,
         ts: finishedAt,
+        locale,
         analysis: normalized,
       })
     } catch {
@@ -879,14 +933,15 @@ export class AnalysisActionRecorder {
 }
 
 /** 校验并归一化客户端上报的 analysis 载荷（仅客户端白名单动作）。 */
-export function parseClientAnalysisReport(raw: unknown, now = Date.now()): { info: AnalysisActionInfo | null; error?: string } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { info: null, error: 'analysis 必须是对象' }
+export function parseClientAnalysisReport(raw: unknown, now = Date.now(), locale: DuckMapLocale = 'zh'): { info: AnalysisActionInfo | null; error?: string } {
+  const en = locale === 'en'
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { info: null, error: en ? 'analysis must be an object' : 'analysis 必须是对象' }
   const o = raw as Record<string, unknown>
-  if (!isClientAnalysisActionKey(o.action)) return { info: null, error: 'analysis.action 不在客户端动作白名单内' }
-  if (o.surface !== undefined && o.surface !== 'client') return { info: null, error: 'analysis.surface 必须为 client' }
+  if (!isClientAnalysisActionKey(o.action)) return { info: null, error: en ? 'analysis.action is not in the client action allowlist' : 'analysis.action 不在客户端动作白名单内' }
+  if (o.surface !== undefined && o.surface !== 'client') return { info: null, error: en ? 'analysis.surface must be client' : 'analysis.surface 必须为 client' }
   const status = o.status ?? 'ok'
-  if (!isAnalysisActionStatus(status)) return { info: null, error: 'analysis.status 非法' }
-  if (status === 'running') return { info: null, error: '客户端动作不能上报 running 状态' }
+  if (!isAnalysisActionStatus(status)) return { info: null, error: en ? 'analysis.status is invalid' : 'analysis.status 非法' }
+  if (status === 'running') return { info: null, error: en ? 'Client actions cannot report running status' : '客户端动作不能上报 running 状态' }
   const actionId = typeof o.actionId === 'string' && o.actionId.trim() ? o.actionId : `client-${randomUUID()}`
   const startedAt = typeof o.startedAt === 'number' && Number.isFinite(o.startedAt) && o.startedAt > 0 ? Math.floor(o.startedAt) : now
   const finishedAt = typeof o.finishedAt === 'number' && Number.isFinite(o.finishedAt) && o.finishedAt > 0 ? Math.floor(o.finishedAt) : startedAt
@@ -901,23 +956,23 @@ export function parseClientAnalysisReport(raw: unknown, now = Date.now()): { inf
     ...(o.summary !== undefined ? { summary: o.summary } : {}),
     ...(o.linked !== undefined ? { linked: o.linked } : {}),
   })
-  if (!normalized) return { info: null, error: 'analysis 载荷无效' }
+  if (!normalized) return { info: null, error: en ? 'analysis payload is invalid' : 'analysis 载荷无效' }
   const summary = filterActionSummary(normalized.action, normalized.summary)
   return { info: { ...normalized, summary } }
 }
 
 /** 恢复遗留 running 动作时使用的标题/摘要生成（供 persist 恢复链复用）。 */
-export function formatInterruptedAction(info: AnalysisActionInfo): { title: string; detail: string } {
-  const label = analysisActionLabel(info.action)
-  const summary = filterActionSummary(info.action, info.summary)
+export function formatInterruptedAction(info: AnalysisActionInfo, locale: DuckMapLocale = 'zh'): { title: string; detail: string } {
+  const label = analysisActionLabel(info.action, locale)
   return {
-    title: `会话关闭时未完成的${label}（会话已结束）`,
+    title: locale === 'en' ? `${label} unfinished when the session closed (session ended)` : `会话关闭时未完成的${label}（会话已结束）`,
     detail: buildAnalysisDetail({
       action: info.action,
       status: 'interrupted',
-      summary,
+      summary: filterActionSummary(info.action, info.summary),
       ...(info.linked ? { linked: info.linked } : {}),
       ...(info.origin ? { origin: info.origin } : {}),
+      locale,
     }),
   }
 }

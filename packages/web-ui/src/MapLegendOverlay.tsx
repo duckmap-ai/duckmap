@@ -63,7 +63,7 @@ function readCorner(): LegendCorner {
       if (raw && (LEGEND_CORNERS as readonly string[]).includes(raw)) return raw as LegendCorner
     }
   } catch { /* ignore storage failures */ }
-  return 'top-right'
+  return 'bottom-left'
 }
 
 function readCollapsed(): boolean {

@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
@@ -43,7 +44,7 @@ export function TiandituConfigSection({ t }: { t: WebgisT }): JSX.Element {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/webgis/tianditu-config', { cache: 'no-store' })
+    apiFetch('/webgis/tianditu-config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((cfg: TiandituView) => {
         if (cancelled) return
@@ -74,7 +75,7 @@ export function TiandituConfigSection({ t }: { t: WebgisT }): JSX.Element {
     setSaving(true)
     setError('')
     try {
-      const res = await fetch('/webgis/tianditu-config', {
+      const res = await apiFetch('/webgis/tianditu-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(form),

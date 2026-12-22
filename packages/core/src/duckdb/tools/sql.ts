@@ -40,6 +40,8 @@ import { effectiveCluster, resolveClusterMode, validateSql, type ClusterParam } 
 import { detectCoordColumns, detectGeomColumn, detectGeomFormat } from '../geometry.js'
 import type { DuckGeomSource } from '../types.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 
 export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
   const { engine, sess } = deps
@@ -84,10 +86,12 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve, pushResult } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return { ok: false, message: layer }
       const table = layer.duckTable
-      if (!table) return { ok: false, message: `图层 ${layer.id} 不是 DuckDB 大文件图层（无内存表）` }
+      if (!table) return { ok: false, message: tr(`图层 ${layer.id} 不是 DuckDB 大文件图层（无内存表）`, `Layer ${layer.id} is not a DuckDB large-file layer (no in-memory table)`) }
       const sql = typeof args.sql === 'string' ? args.sql : ''
       let clean: string
       try {
@@ -104,7 +108,10 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
         if (count > cap) {
           return {
             ok: true, status: 'too_many', count, rowCount: 0,
-            message: `查询结果 ${count} 行，超过上限 ${cap}，未执行。建议：加 WHERE 缩小范围 / 加 LIMIT / 先 GROUP BY 统计。`,
+            message: tr(
+              `查询结果 ${count} 行，超过上限 ${cap}，未执行。建议：加 WHERE 缩小范围 / 加 LIMIT / 先 GROUP BY 统计。`,
+              `Query would return ${count} rows, exceeding the limit of ${cap}; not executed. Suggestions: add WHERE to narrow the scope / add LIMIT / run a GROUP BY summary first.`,
+            ),
           }
         }
         // 结果列类型（几何列识别优先级 > 经纬度列）。 / Result column types (geometry column detection takes priority over lng/lat columns).
@@ -117,8 +124,10 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
           if (!(await engine.ensureSpatial())) {
             return {
               ok: false,
-              message: 'SQL 结果含几何列，上图需要 DuckDB spatial 扩展（首次需联网 INSTALL spatial，之后本地缓存）；'
-                + '当前无法加载，可去掉几何列或改用 webgis_load_dataset 导入。',
+              message: tr(
+                'SQL 结果含几何列，上图需要 DuckDB spatial 扩展（首次需联网 INSTALL spatial，之后本地缓存）；当前无法加载，可去掉几何列或改用 webgis_load_dataset 导入。',
+                'SQL results contain a geometry column; mapping requires the DuckDB spatial extension (run INSTALL spatial online once, then cached locally). Cannot load now — drop the geometry column or import with webgis_load_dataset instead.',
+              ),
             }
           }
           const sourceCrs = sourceCrsArg ?? null
@@ -127,7 +136,9 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
           const geomRows = await engine.run(`SELECT ${selList} FROM (${withTable}) __q LIMIT ${cap}`)
           const fc = geometryRowsToGeoJSON(geomRows, attrs)
           const push = await pushResult(`SQL - ${layer.name}`, fc, { cluster: false })
-          const crsNote = sourceCrs && sourceCrs !== 'EPSG:4326' ? `（几何列 ${geomName} 已从 ${sourceCrs} 转 4326）` : ''
+          const crsNote = sourceCrs && sourceCrs !== 'EPSG:4326'
+            ? tr(`（几何列 ${geomName} 已从 ${sourceCrs} 转 4326）`, ` (geometry column ${geomName} transformed from ${sourceCrs} to 4326)`)
+            : ''
           return {
             ...push,
             status: 'ok',
@@ -135,7 +146,10 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
             rowCount: geomRows.length,
             columns: columns as unknown as JsonValue,
             rows: [] as unknown as JsonValue,
-            message: `${push.message}（SQL ${geomRows.length} 行；含几何列 ${geomName}${crsNote}；结果已物化，不再可链式筛选）`,
+            message: tr(
+              `${push.message}（SQL ${geomRows.length} 行；含几何列 ${geomName}${crsNote}；结果已物化，不再可链式筛选）`,
+              `Created layer ${push.layerId} (${push.featureCount} features). SQL returned ${geomRows.length} rows; geometry column ${geomName}${crsNote}; result is materialized and cannot be chained further.`,
+            ),
           }
         }
         const rows = await engine.run(`SELECT * FROM (${withTable}) __q LIMIT ${cap}`)
@@ -145,7 +159,10 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
           return {
             ok: true, status: 'no_geometry', count, rowCount: rows.length,
             columns: columns as unknown as JsonValue, rows: preview as unknown as JsonValue,
-            message: `查询 ${rows.length} 行，结果无经纬度列，未建图层。返回前 ${Math.min(rows.length, 10)} 行预览。`,
+            message: tr(
+              `查询 ${rows.length} 行，结果无经纬度列，未建图层。返回前 ${Math.min(rows.length, 10)} 行预览。`,
+              `Query returned ${rows.length} rows; no longitude/latitude columns, so no layer was created. Returning preview of first ${Math.min(rows.length, 10)} row(s).`,
+            ),
           }
         }
         const fc = rowsToGeoJSON(rows, lon, lat)
@@ -157,10 +174,13 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
           rowCount: rows.length,
           columns: columns as unknown as JsonValue,
           rows: preview as unknown as JsonValue,
-          message: `${push.message}（SQL ${rows.length} 行；结果已物化，不再可链式筛选）；返回前 ${Math.min(rows.length, 10)} 行预览。`,
+          message: tr(
+            `${push.message}（SQL ${rows.length} 行；结果已物化，不再可链式筛选）；返回前 ${Math.min(rows.length, 10)} 行预览。`,
+            `Created layer ${push.layerId} (${push.featureCount} features). SQL returned ${rows.length} rows; result is materialized and cannot be chained further. Returning preview of first ${Math.min(rows.length, 10)} row(s).`,
+          ),
         }
       } catch (err) {
-        return { ok: false, message: `SQL 执行失败: ${friendlyDuckError(err)}` }
+        return { ok: false, message: tr(`SQL 执行失败: ${friendlyDuckError(err)}`, `SQL execution failed: ${localizeRuntimeText(friendlyDuckError(err), 'en')}`) }
       }
     },
   }))

@@ -83,21 +83,21 @@
   --dm-sel-pill-border: rgba(255, 255, 255, 0.12);
   --dm-sel-pill-text: #f1f5f9;
   --dm-sel-export-checked-bg: rgba(10, 132, 255, 0.14);
-  /* SQL Console 风格面板按钮变量 / SQL Console-style panel button tokens */
-  --dm-sel-panel-bg: #15171c;
-  --dm-sel-panel-surface: #1b1e25;
-  --dm-sel-panel-border: #2c313d;
-  --dm-sel-panel-border-strong: #3d4454;
-  --dm-sel-panel-border-subtle: #232732;
-  --dm-sel-panel-hover: #252a35;
-  --dm-sel-panel-text: #e8eaed;
-  --dm-sel-panel-text-muted: #9aa0a6;
-  --dm-sel-panel-accent: #2ed3c6;
-  --dm-sel-panel-accent-hover: #4be0d4;
-  --dm-sel-panel-accent-soft: rgba(46, 211, 198, 0.14);
-  --dm-sel-panel-accent-border: rgba(46, 211, 198, 0.42);
-  --dm-sel-panel-on-accent: #0b1220;
-  --dm-sel-panel-focus: 0 0 0 2px rgba(46, 211, 198, 0.25);
+  /* 底部属性表沿用同一套地图蓝交互体系 / Bottom attribute table aliases the shared map-blue interaction tokens */
+  --dm-sel-panel-bg: var(--dm-sel-surface-solid);
+  --dm-sel-panel-surface: var(--dm-sel-th-bg);
+  --dm-sel-panel-border: var(--dm-sel-border-strong);
+  --dm-sel-panel-border-strong: rgba(255, 255, 255, 0.24);
+  --dm-sel-panel-border-subtle: var(--dm-sel-border-subtle);
+  --dm-sel-panel-hover: var(--dm-sel-hover-bg);
+  --dm-sel-panel-text: var(--dm-sel-text);
+  --dm-sel-panel-text-muted: var(--dm-sel-text-muted);
+  --dm-sel-panel-accent: var(--dm-sel-accent);
+  --dm-sel-panel-accent-hover: var(--dm-sel-accent-hover);
+  --dm-sel-panel-accent-soft: var(--dm-sel-active-bg);
+  --dm-sel-panel-accent-border: var(--dm-sel-active-border);
+  --dm-sel-panel-on-accent: #ffffff;
+  --dm-sel-panel-focus: var(--dm-sel-focus-ring);
 }
 
 :global(html[data-duckmap-theme="light"]) {
@@ -170,20 +170,20 @@
   --dm-sel-pill-border: rgba(255, 255, 255, 0.14);
   --dm-sel-pill-text: #f8fafc;
   --dm-sel-export-checked-bg: rgba(0, 122, 255, 0.06);
-  --dm-sel-panel-bg: #ffffff;
-  --dm-sel-panel-surface: #f8f9fa;
-  --dm-sel-panel-border: #dadce0;
-  --dm-sel-panel-border-strong: #bdc1c6;
-  --dm-sel-panel-border-subtle: #e8eaed;
-  --dm-sel-panel-hover: #f1f3f4;
-  --dm-sel-panel-text: #202124;
-  --dm-sel-panel-text-muted: #5f6368;
-  --dm-sel-panel-accent: #0e9e96;
-  --dm-sel-panel-accent-hover: #0b8780;
-  --dm-sel-panel-accent-soft: rgba(14, 158, 150, 0.12);
-  --dm-sel-panel-accent-border: rgba(14, 158, 150, 0.42);
+  --dm-sel-panel-bg: var(--dm-sel-surface-solid);
+  --dm-sel-panel-surface: var(--dm-sel-th-bg);
+  --dm-sel-panel-border: var(--dm-sel-border-strong);
+  --dm-sel-panel-border-strong: rgba(15, 23, 42, 0.22);
+  --dm-sel-panel-border-subtle: var(--dm-sel-border-subtle);
+  --dm-sel-panel-hover: var(--dm-sel-hover-bg);
+  --dm-sel-panel-text: var(--dm-sel-text);
+  --dm-sel-panel-text-muted: var(--dm-sel-text-muted);
+  --dm-sel-panel-accent: var(--dm-sel-accent);
+  --dm-sel-panel-accent-hover: var(--dm-sel-accent-hover);
+  --dm-sel-panel-accent-soft: var(--dm-sel-active-bg);
+  --dm-sel-panel-accent-border: var(--dm-sel-active-border);
   --dm-sel-panel-on-accent: #ffffff;
-  --dm-sel-panel-focus: 0 0 0 2px rgba(14, 158, 150, 0.22);
+  --dm-sel-panel-focus: var(--dm-sel-focus-ring);
 }
 
 /* ---- 1. 左侧常驻地图工具栏（严格 36px 宽 / 10px 圆角，与上方 NavigationControl 1:1 像素对齐） / ---- 1. Persistent left map toolbar (strict 36px width / 10px radius, 1:1 pixel-aligned with the NavigationControl above) ---- */
@@ -395,8 +395,8 @@
   height: 15px;
   padding: 0 3.5px;
   border-radius: 999px;
-  background: var(--dm-sel-brand-cyan);
-  color: var(--dm-sel-brand-cyan-ink);
+  background: var(--dm-sel-accent);
+  color: #ffffff;
   font-size: 9.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1528,4 +1528,28 @@
   color: var(--dm-sel-accent-note-text);
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* 键盘焦点统一使用地图蓝 / Unified map-blue keyboard focus */
+.ctrlBtn:focus-visible,
+.spatialFlyoutItem:focus-visible,
+.gestureHintIconBtn:focus-visible,
+.modalClose:focus-visible,
+.btnSecondary:focus-visible,
+.btnPrimary:focus-visible,
+.chipBtn:focus-visible,
+.bottomHeaderBtn:focus-visible,
+.bottomTab:focus-visible,
+.bottomToolBtn:focus-visible,
+.bottomHeaderPrimaryBtn:focus-visible,
+.bottomPagerBtn:focus-visible,
+.bottomCloseBtn:focus-visible,
+.exportCheckAll input:focus-visible,
+.bottomOnlySelected input:focus-visible {
+  outline: 2px solid var(--dm-sel-accent);
+  outline-offset: 2px;
+}
+
+.bottomTab:focus-visible {
+  outline-offset: -2px;
 }

@@ -36,6 +36,7 @@ import {
   type SessionMessagesSummary,
   type SessionMessagesView,
 } from '@duckmap/shared/messages'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
 import { sanitizeAnalysisActionInfo, sanitizeCode, sanitizeDetail, sanitizeRequest, sanitizeSource, sanitizeTitle } from './sanitize.js'
 
 export interface RecordMessageInput {
@@ -58,6 +59,8 @@ export interface RecordMessageInput {
   dedupe?: boolean
   /** 结构化分析动作信息；存在时绕过 2 秒合并并进入 action 索引。 */
   analysis?: AnalysisActionInfo
+  /** 条目写入时的界面语言。 */
+  locale?: DuckMapLocale
 }
 
 /** 终态更新补丁（由 AnalysisActionRecorder 计算并生成标题/详情/分类）。 */
@@ -84,13 +87,14 @@ export interface RunningAnalysisMatch {
 
 export interface RestoreOptions {
   /** 恢复时将遗留 running 动作转 interrupted 时生成标题/详情。 */
-  onInterrupted?: (info: AnalysisActionInfo) => { title?: string; detail?: string; summary?: AnalysisActionSummary }
+  onInterrupted?: (info: AnalysisActionInfo, locale?: DuckMapLocale) => { title?: string; detail?: string; summary?: AnalysisActionSummary }
 }
 
 interface AnalysisMeta {
   source: string
   sourceKind: MessageSourceKind
   request?: string
+  locale?: DuckMapLocale
   startedAt: number
   info: AnalysisActionInfo
   entry: SessionMessageEntry | null
@@ -289,6 +293,7 @@ export class SessionMessageStore {
       ...(input.lastTs && Number.isFinite(input.lastTs) ? { lastTs: Math.floor(input.lastTs) } : {}),
       ...(redactions > 0 ? { redactions } : {}),
       ...(input.acknowledged ? { acknowledged: true } : {}),
+      ...(input.locale ? { locale: input.locale } : {}),
       ...(analysis ? { analysis } : {}),
     }
     b.entries.push(entry)
@@ -299,6 +304,7 @@ export class SessionMessageStore {
         source: finalSource,
         sourceKind: input.sourceKind,
         ...(finalRequest ? { request: finalRequest } : {}),
+        ...(input.locale ? { locale: input.locale } : {}),
         startedAt: analysis.startedAt,
         info: cloneAnalysisActionInfo(analysis),
         entry: stored,
@@ -434,6 +440,7 @@ export class SessionMessageStore {
         ...(meta.request ? { request: meta.request } : {}),
         count: 1,
         ...(redactions > 0 ? { redactions } : {}),
+        ...(meta.locale ? { locale: meta.locale } : {}),
         analysis: cloneAnalysisActionInfo(info),
       }
       b.entries.push(recreated)
@@ -623,7 +630,7 @@ export class SessionMessageStore {
       if (!meta) continue
       const entry = meta.entry
       const endTs = entry?.lastTs ?? entry?.ts ?? meta.startedAt ?? this.now()
-      const resolved = opts?.onInterrupted?.(cloneAnalysisActionInfo(meta.info))
+      const resolved = opts?.onInterrupted?.(cloneAnalysisActionInfo(meta.info), meta.locale)
       const title = resolved?.title ?? `Action interrupted: ${meta.info.action}`
       const detail = resolved?.detail ?? ''
       const summary = resolved?.summary

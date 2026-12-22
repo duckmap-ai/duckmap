@@ -11,6 +11,8 @@
  * Upload / direct-read size limit constants shared by host and client (pure constants, no Node imports).
  */
 
+import type { DuckMapLocale } from './locale.js'
+
 /** 浏览器上传（base64 进 /webgis/import）单文件大小上限：32MB。 / Max single-file size for browser uploads (base64 -> /webgis/import): 32MB. */
 export const MAX_BROWSER_UPLOAD_BYTES = 32 * 1024 * 1024
 /** /webgis/import 请求体上限（base64 膨胀 4/3 余量）：48MB。 / Max request body for /webgis/import (base64 expansion headroom): 48MB. */
@@ -37,12 +39,19 @@ export function formatMb(bytes: number): string {
  * 浏览器上传超限时的统一引导文案（含可操作步骤）。
  * Unified guidance text when a browser upload exceeds the limit.
  */
-export function uploadLimitGuide(fileName: string, sizeBytes?: number): string {
+export function uploadLimitGuide(fileName: string, sizeBytes?: number, locale: DuckMapLocale = 'zh'): string {
+  if (locale === 'en') {
+    const sizeText = sizeBytes && sizeBytes > 0 ? `File ${formatMb(sizeBytes)} ` : ''
+    return `${sizeText}exceeds the 32MB browser upload limit. Use File → "Load map from local" to open a map project, or Data → "Load data from local" for data files. You can also place "${fileName}" in the current workspace and drag it in from the file tree, or ask AI in chat to load it by local path (supports large .dmapkg / .rgis / .rgispkg / MBTiles / PMTiles / GeoParquet files).`
+  }
   const sizeText = sizeBytes && sizeBytes > 0 ? `文件 ${formatMb(sizeBytes)} ` : ''
   return `${sizeText}超过浏览器上传上限 32MB。请使用 File 菜单的「Load map from local」打开地图工程，或用 Data 菜单的「Load data from local」加载数据文件；也可以把「${fileName}」放入当前工作区后从左侧文件树拖入地图，或在对话中让 AI 用本地路径加载（支持百 MB 级 .dmapkg / .rgis / .rgispkg / MBTiles / PMTiles / GeoParquet）。`
 }
 
 /** `.gdb` 目录上传拒绝时的引导文案。 / Guidance when a .gdb directory is dropped/uploaded from the browser. */
-export function gdbUploadGuide(fileName: string): string {
+export function gdbUploadGuide(fileName: string, locale: DuckMapLocale = 'zh'): string {
+  if (locale === 'en') {
+    return `"${fileName}" is a File Geodatabase folder; browsers cannot upload directories directly. Place the .gdb folder in the current workspace and drag it in from the file tree, or ask AI in chat to load it by local path.`
+  }
   return `「${fileName}」是 File Geodatabase 文件夹，浏览器无法直接上传目录。请把该 .gdb 文件夹放入当前工作区后从左侧文件树拖入地图，或在对话中让 AI 用本地路径加载。`
 }

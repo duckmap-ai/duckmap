@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 /**
  * 地图底部多图层属性表浮窗：
@@ -300,7 +301,7 @@ export function SelectionBottomDrawer(props: SelectionBottomDrawerProps): JSX.El
     setRemoteLoading(true)
     const q = `id=${encodeURIComponent(layerId)}&offset=${requestPage * PAGE_SIZE}&limit=${PAGE_SIZE}`
       + (selId ? `&selectionId=${encodeURIComponent(selId)}` : '')
-    fetch(sessionUrl(sessionId, `/webgis/layer-attrs?${q}`), { cache: 'no-store' })
+    apiFetch(sessionUrl(sessionId, `/webgis/layer-attrs?${q}`), { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((d: { total?: number; keys?: string[]; rows?: Array<Record<string, unknown>> } | null) => {
         if (fetchSeqRef.current !== seq) return

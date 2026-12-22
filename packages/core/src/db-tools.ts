@@ -29,6 +29,7 @@ import { appendLayer, RESULT_COLORS, makeResultLayer } from './geo-processing.js
 import type { ClusterParam } from './postgis.js'
 import { createPool, effectiveCluster, normalizeColor, resolveClusterMode, runQuery } from './postgis.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 
 /** 工具层所需的图层注册表状态（index.ts 传入的 state 结构上满足此接口）。 / Layer-registry state required by the tool layer (the state passed from index.ts structurally satisfies this interface). */
 export interface DbToolsState {
@@ -66,11 +67,12 @@ export function registerDbTools(
       rowCount: number,
       cluster = false,
       color?: string,
+      locale: DuckMapLocale = 'zh',
     ): { ok: true; layerId: string; name: string; featureCount: number; bbox: BBox | null; message: string } => {
       const id = `db_${++dbResultSeq}`
       const layer = makeResultLayer({
         id,
-        name: `查询 ${rowCount} 行 - ${label}`,
+        name: pickLocalized(locale, `查询 ${rowCount} 行 - ${label}`, `Query ${rowCount} rows - ${label}`),
         geojson: fc,
         source: 'postgis',
         color: color ?? RESULT_COLORS[dbResultSeq % RESULT_COLORS.length] ?? '#f97316',
@@ -85,7 +87,7 @@ export function registerDbTools(
         name: layer.name,
         featureCount: layer.featureCount,
         bbox: layer.bbox,
-        message: `查询完成：生成图层 ${id}（${layer.featureCount} 个要素）`,
+        message: pickLocalized(locale, `查询完成：生成图层 ${id}（${layer.featureCount} 个要素）`, `Query complete: created layer ${id} (${layer.featureCount} features)`),
       }
     }
     return { pushResult }
@@ -119,35 +121,44 @@ export function registerDbTools(
     },
     timeoutMs: 60000,
     isConcurrencySafe: () => false,
-    async execute(args) {
+    async execute(args, exec) {
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
+      const truncNote = tr('（结构过长已截断，建议用 webgis_db_list_tables 先看表清单）', ' (schema too long; truncated — use webgis_db_list_tables to list tables first)')
       try {
         const srcParam = typeof args.source === 'string' && args.source.trim() ? args.source.trim() : undefined
         if (datasources && (srcParam || !db.isConfigured())) {
-          const { source, tables, schemaText: full } = await datasources.listTables(srcParam, args.refresh === true)
+          const { source, tables, schemaText: full } = await datasources.listTables(srcParam, args.refresh === true, locale)
           const schemaText = full.length > MAX_SCHEMA_TEXT
-            ? `${full.slice(0, MAX_SCHEMA_TEXT)}\n…（结构过长已截断，建议用 webgis_db_list_tables 先看表清单）`
+            ? `${full.slice(0, MAX_SCHEMA_TEXT)}\n…${truncNote}`
             : full
           return {
             ok: true,
             tables: tables.length,
             fromCache: false,
             schemaText,
-            message: `数据源「${source.name}」结构：${tables.length} 个表/视图`,
+            message: tr(`数据源「${source.name}」结构：${tables.length} 个表/视图`, `Datasource "${source.name}" schema: ${tables.length} table(s)/view(s)`),
           }
         }
-        const { tables, text: full, fromCache } = await db.ensureSchema(args.refresh === true)
+        const { tables, text: full, fromCache } = await db.ensureSchema(args.refresh === true, locale)
         const schemaText = full.length > MAX_SCHEMA_TEXT
-          ? `${full.slice(0, MAX_SCHEMA_TEXT)}\n…（结构过长已截断，建议用 webgis_db_list_tables 先看表清单）`
+          ? `${full.slice(0, MAX_SCHEMA_TEXT)}\n…${truncNote}`
           : full
         return {
           ok: true,
           tables: tables.length,
           fromCache,
           schemaText,
-          message: `数据库结构${fromCache ? '（缓存）' : '（已扫描）'}：${tables.length} 个表/视图`,
+          message: tr(
+            `数据库结构${fromCache ? '（缓存）' : '（已扫描）'}：${tables.length} 个表/视图`,
+            `Database schema (${fromCache ? 'cached' : 'scanned'}): ${tables.length} table(s)/view(s)`,
+          ),
         }
       } catch (err) {
-        return { ok: false, message: `数据库结构读取失败: ${err instanceof Error ? err.message : String(err)}` }
+        return {
+          ok: false,
+          message: tr(`数据库结构读取失败: ${err instanceof Error ? err.message : String(err)}`, `Failed to read database schema: ${err instanceof Error ? err.message : String(err)}`),
+        }
       }
     },
   }))
@@ -172,11 +183,13 @@ export function registerDbTools(
     },
     timeoutMs: 60000,
     isConcurrencySafe: () => false,
-    async execute(args) {
+    async execute(args, exec) {
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       try {
         const srcParam = typeof args.source === 'string' && args.source.trim() ? args.source.trim() : undefined
         if (datasources && (srcParam || !db.isConfigured())) {
-          const { source, tables } = await datasources.listTables(srcParam, false)
+          const { source, tables } = await datasources.listTables(srcParam, false, locale)
           const list = tables.map((t) => ({
             schema: t.schema,
             name: t.name,
@@ -187,10 +200,10 @@ export function registerDbTools(
           return {
             ok: true,
             tables: list as unknown as JsonValue,
-            message: `数据源「${source.name}」共 ${tables.length} 个表/视图`,
+            message: tr(`数据源「${source.name}」共 ${tables.length} 个表/视图`, `Datasource "${source.name}" has ${tables.length} table(s)/view(s)`),
           }
         }
-        const { tables } = await db.ensureSchema()
+        const { tables } = await db.ensureSchema(false, locale)
         const list = tables.map((t) => ({
           schema: t.schema,
           name: t.name,
@@ -201,10 +214,10 @@ export function registerDbTools(
         return {
           ok: true,
           tables: list as unknown as JsonValue,
-          message: `共 ${tables.length} 个表/视图`,
+          message: tr(`共 ${tables.length} 个表/视图`, `${tables.length} table(s)/view(s)`),
         }
       } catch (err) {
-        return { ok: false, message: `表列表读取失败: ${err instanceof Error ? err.message : String(err)}` }
+        return { ok: false, message: tr(`表列表读取失败: ${err instanceof Error ? err.message : String(err)}`, `Failed to read table list: ${err instanceof Error ? err.message : String(err)}`) }
       }
     },
   }))
@@ -269,22 +282,36 @@ export function registerDbTools(
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { pushResult } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const sql = typeof args.sql === 'string' ? args.sql : ''
-      if (!sql.trim()) return { ok: false, message: 'sql 不能为空' }
+      if (!sql.trim()) return { ok: false, message: tr('sql 不能为空', 'sql cannot be empty') }
       const srcParam = typeof args.source === 'string' && args.source.trim() ? args.source.trim() : undefined
       let customPool: ReturnType<typeof createPool> | null = null
       let thr = effectiveCluster(db.getConfig().cluster)
       if (srcParam && datasources) {
         const ds = await datasources.getSource(srcParam)
-        if (!ds) return { ok: false, message: `未找到数据源「${srcParam}」` }
+        if (!ds) return { ok: false, message: tr(`未找到数据源「${srcParam}」`, `Datasource "${srcParam}" not found`) }
         if (ds.type !== 'postgresql') {
-          return { ok: false, message: `数据源「${ds.name}」为 DuckDB 文件，请通过地图「添加 ▸ 数据库源」或本地 DuckDB 工具加载` }
+          return {
+            ok: false,
+            message: tr(
+              `数据源「${ds.name}」为 DuckDB 文件，请通过地图「添加 ▸ 数据库源」或本地 DuckDB 工具加载`,
+              `Datasource "${ds.name}" is a DuckDB file; load it via Add ▸ Database Source on the map or with the local DuckDB tool`,
+            ),
+          }
         }
         const cfg = await datasources.resolvePgConfig(ds)
         thr = effectiveCluster(cfg.cluster)
         customPool = createPool(cfg)
       } else if (!db.isConfigured()) {
-        return { ok: false, message: '未配置 PostgreSQL 连接（请在插件设置 → 数据库源卡片里填写并测试连接）' }
+        return {
+          ok: false,
+          message: tr(
+            '未配置 PostgreSQL 连接（请在插件设置 → 数据库源卡片里填写并测试连接）',
+            'PostgreSQL connection is not configured (fill it in and test the connection in Settings → Plugins → Database Sources)',
+          ),
+        }
       }
       try {
         const result = await runQuery(customPool ?? db.getPool(), sql, { maxLoad: thr.maxLoad })
@@ -296,9 +323,10 @@ export function registerDbTools(
             count: result.count,
             maxLoad: result.maxLoad,
             rowCount: 0,
-            message: `查询结果 ${result.count} 行，超过地图可加载上限 ${result.maxLoad}，未加载。`
-              + '建议：1) 加 WHERE 条件缩小范围（如按城市/分类/时间）；2) 用 LIMIT 只取需要的部分；'
-              + '3) 先写 GROUP BY 统计看分布，再决定查哪块。',
+            message: tr(
+              `查询结果 ${result.count} 行，超过地图可加载上限 ${result.maxLoad}，未加载。建议：1) 加 WHERE 条件缩小范围（如按城市/分类/时间）；2) 用 LIMIT 只取需要的部分；3) 先写 GROUP BY 统计看分布，再决定查哪块。`,
+              `Query returned ${result.count} rows, exceeding the map load limit of ${result.maxLoad}; not loaded. Suggestions: 1) add a WHERE clause to narrow the range (e.g. by city/category/time); 2) use LIMIT to fetch only what is needed; 3) run a GROUP BY summary first, then decide what to query.`,
+            ),
           }
         }
         const geomName = result.geometry?.name ?? null
@@ -312,7 +340,9 @@ export function registerDbTools(
         })
         // 无几何列 → 返回行预览，不建图层 / No geometry column -> return a row preview instead of creating a layer.
         if (!result.geometry || !result.features || result.features.features.length === 0) {
-          const why = result.geometry ? '查询有几何列但无有效几何要素' : '结果无几何列'
+          const why = result.geometry
+            ? tr('查询有几何列但无有效几何要素', 'Query has a geometry column but no valid geometry features')
+            : tr('结果无几何列', 'Result has no geometry column')
           return {
             ok: true,
             status: 'ok',
@@ -320,7 +350,10 @@ export function registerDbTools(
             rowCount: result.rowCount,
             columns: result.fields.map((f) => f.name) as unknown as JsonValue,
             rows: preview as unknown as JsonValue,
-            message: `${why}，未建图层。返回前 ${preview.length} 行预览${result.note ? `；${result.note}` : ''}。`,
+            message: tr(
+              `${why}，未建图层。返回前 ${preview.length} 行预览${result.note ? `；${result.note}` : ''}。`,
+              `${why}; no layer created. Returning preview of first ${preview.length} row(s)${result.note ? `; ${result.note}` : ''}.`,
+            ),
           }
         }
         // cluster 决策（仅点要素可聚合） / Clustering decision (only point features can be clustered).
@@ -340,8 +373,10 @@ export function registerDbTools(
             rowCount: result.rowCount,
             columns: result.fields.map((f) => f.name) as unknown as JsonValue,
             rows: preview as unknown as JsonValue,
-            message: `查询结果 ${result.count} 行（处于 ${thr.askFrom}~${thr.autoClusterFrom} 区间）。`
-              + '请先询问用户是否用聚合（supercluster）显示，再携带 cluster 参数（on/off）重新执行本查询。',
+            message: tr(
+              `查询结果 ${result.count} 行（处于 ${thr.askFrom}~${thr.autoClusterFrom} 区间）。请先询问用户是否用聚合（supercluster）显示，再携带 cluster 参数（on/off）重新执行本查询。`,
+              `Query returned ${result.count} rows (in the ${thr.askFrom}~${thr.autoClusterFrom} range). Ask the user whether to display with clustering (supercluster) first, then rerun this query with the cluster parameter (on/off).`,
+            ),
           }
         }
         const label = result.fields
@@ -351,7 +386,7 @@ export function registerDbTools(
           .join('+')
         const clustered = decision.mode === 'cluster' && result.count <= DECK_FROM // >10 万走 deck 原始点 / >100k features use deck raw points.
         const color = normalizeColor(args.color)
-        const push = pushResult(label || 'query', result.features, result.rowCount, clustered, color)
+        const push = pushResult(label || 'query', result.features, result.rowCount, clustered, color, locale)
         return {
           ...push,
           status: 'ok',
@@ -359,10 +394,13 @@ export function registerDbTools(
           rowCount: result.rowCount,
           columns: result.fields.map((f) => f.name) as unknown as JsonValue,
           rows: preview as unknown as JsonValue,
-          message: `${push.message}${clustered ? '（已启用聚合显示）' : ''}；${result.note || `几何列 ${geomName}`}。返回前 ${preview.length} 行预览。`,
+          message: tr(
+            `${push.message}${clustered ? '（已启用聚合显示）' : ''}；${result.note || `几何列 ${geomName}`}。返回前 ${preview.length} 行预览。`,
+            `${push.message}${clustered ? ' (aggregated display enabled)' : ''}; ${result.note || `geometry column ${geomName}`}. Returning preview of first ${preview.length} row(s).`,
+          ),
         }
       } catch (err) {
-        return { ok: false, message: `查询失败: ${err instanceof Error ? err.message : String(err)}` }
+        return { ok: false, message: tr(`查询失败: ${err instanceof Error ? err.message : String(err)}`, `Query failed: ${err instanceof Error ? err.message : String(err)}`) }
       } finally {
         if (customPool) await customPool.end().catch(() => {})
       }

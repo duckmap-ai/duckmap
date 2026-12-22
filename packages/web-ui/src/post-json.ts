@@ -21,7 +21,7 @@
  *   - 路由不对（404）
  *   - 网络中断 / 宿主已退出
  *
- * 原先这些失败有两种坏处理：`recordPick` 是 `fetch(...).catch(() => {})` 完全静默；
+ * 原先这些失败有两种坏处理：`recordPick` 是 `apiFetch(...).catch(() => {})` 完全静默；
  * 底图那条只 `console.warn`。两者都让 host 侧只剩一句「超时」——
  * 排查时无法区分「客户端不在」「回传被拒」「操作本身失败」，实测正是卡在这里。
  *
@@ -34,12 +34,14 @@
  * Why: "wait for client callback" tools (`webgis_get_pick` / `webgis_export_basemap` / `webgis_export_map`)
  * poll on the host, so a callback means success and `{ok:false}` returns an error immediately; otherwise
  * they wait until timeout. The callback itself can fail (body rejected with 413, wrong route with 404, or
- * network/host gone), and both previous handlers (`fetch(...).catch(() => {})` and a bare `console.warn`)
+ * network/host gone), and both previous handlers (`apiFetch(...).catch(() => {})` and a bare `console.warn`)
  * left the host with only "timeout", unable to tell "client absent" from "callback rejected" or "operation failed".
  * Approach: on failure, send the reason back in one separate small request (`{ok:false, message}`, matching the
  * existing failure branch in `routes-pick.ts` / `routes-basemap.ts`). Unlike resending the original request,
  * a small request still gets through when the large one was rejected for size - exactly the failure class we need to distinguish.
  */
+import { apiFetch } from './api-client.js'
+import { uiText } from './ui-locale.js'
 import { sessionUrl } from './sessionUrl.js'
 
 const JSON_HEADERS = { 'content-type': 'application/json' }
@@ -52,7 +54,7 @@ export async function reportFailure(
   extra?: Record<string, unknown>,
 ): Promise<void> {
   try {
-    await fetch(sessionUrl(sessionId, path), {
+    await apiFetch(sessionUrl(sessionId, path), {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify({ ok: false, message, ...extra }),
@@ -76,14 +78,14 @@ export async function postJsonReportingFailure(
   extra?: Record<string, unknown>,
 ): Promise<void> {
   try {
-    const res = await fetch(sessionUrl(sessionId, path), {
+    const res = await apiFetch(sessionUrl(sessionId, path), {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify(payload),
     })
     if (res.ok) return
-    await reportFailure(path, sessionId, `回传失败：HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`, extra)
+    await reportFailure(path, sessionId, uiText(`回传失败：HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`, `Report failed: HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`), extra)
   } catch (err) {
-    await reportFailure(path, sessionId, `回传失败：${err instanceof Error ? err.message : String(err)}`, extra)
+    await reportFailure(path, sessionId, uiText(`回传失败：${err instanceof Error ? err.message : String(err)}`, `Report failed: ${err instanceof Error ? err.message : String(err)}`), extra)
   }
 }

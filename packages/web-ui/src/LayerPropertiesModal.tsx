@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LayerSummary } from './gis-types.js'
@@ -160,7 +161,7 @@ export function LayerPropertiesModal({
 
   /** 重新读取图层元数据（打开弹窗、应用查询条件之后调用）；返回读到的元数据。 / Reload layer metadata (called on open and after applying WHERE query). */
   const fetchMeta = useCallback(async (layerId: string): Promise<LayerMetaPayload | undefined> => {
-    const r = await fetch(sessionUrl(sessionId, `/webgis/layer-meta?id=${encodeURIComponent(layerId)}`), { cache: 'no-store' })
+    const r = await apiFetch(sessionUrl(sessionId, `/webgis/layer-meta?id=${encodeURIComponent(layerId)}`), { cache: 'no-store' })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     const body = (await r.json()) as { ok?: boolean; meta?: LayerMetaPayload }
     if (body.meta) setMeta(body.meta)

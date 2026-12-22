@@ -8,6 +8,8 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
+import { uiIsEn, uiText } from './ui-locale.js'
 import type { JSX } from 'react'
 import { type ChangeEvent, type ComponentType, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -336,8 +338,8 @@ export function LayerPanel(props: {
   /** 用户在窄地图下主动点开面板的显式意图标记（地图再次变窄或拉宽达标后清零）。 / Explicit user-intent marker for opening the panel on a narrow map (cleared when the map narrows again or widens enough). */
   const manualOpenAtNarrowRef = useRef(false)
   const [busy, setBusy] = useState(false)
-  /** 清空所有图层二次确认弹框开关。 / Toggle for the clear-all-layers confirmation dialog. */
-  const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
+  /** 删除当前工作区地图文件二次确认弹框开关。 / Toggle for the delete-current-workspace-map confirmation dialog. */
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   /** DSH 主程序的左侧任务栏是否收起（收起时标题行才显示「显示左侧栏」按钮）。 / Whether the DSH host's left sidebar is collapsed (the title row shows "Show sidebar" only when collapsed). */
   const sidebarCollapsed = useHostSidebarCollapsed()
   /** 便携包导出弹窗状态、导出计划与 .dmapkg 打包勾选状态（仅 .dmapkg / .rgispkg）。 */
@@ -680,7 +682,7 @@ export function LayerPanel(props: {
         return
       }
       try {
-        const res = await fetch(sessionUrl(props.sessionId, '/webgis/html-pane/open'), {
+        const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/html-pane/open'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -716,7 +718,7 @@ export function LayerPanel(props: {
     }
     if (hostPath) {
       try {
-        const res = await fetch(sessionUrl(props.sessionId, '/webgis/html-pane/open'), {
+        const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/html-pane/open'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ path: hostPath, title: f.name, clientCwd: props.sessionCwd }),
@@ -769,7 +771,7 @@ export function LayerPanel(props: {
 
   /** 调用本地路径加载路由并统一处理 HTTP 错误。 */
   const postLocalPath = async (endpoint: '/webgis/load-local' | '/webgis/load-map-local', payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const res = await fetch(sessionUrl(props.sessionId, endpoint), {
+    const res = await apiFetch(sessionUrl(props.sessionId, endpoint), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -802,7 +804,7 @@ export function LayerPanel(props: {
       return
     }
     setBusy(true)
-    showFileEntryToast('loading', `正在解析并上图：${path}…`)
+    showFileEntryToast('loading', uiText(`正在解析并上图：${path}…`, `Parsing and adding to map: ${path}…`))
     try {
       let body = await postLocalPath('/webgis/load-local', {
         path,
@@ -814,11 +816,11 @@ export function LayerPanel(props: {
         await openLayerSelectionDialog({
           inspect,
           submit: async (layers: string[]) => {
-            showFileEntryToast('loading', `正在加载所选 ${layers.length} 个图层…`)
+            showFileEntryToast('loading', uiText(`正在加载所选 ${layers.length} 个图层…`, `Loading selected ${layers.length} layers…`))
             try {
               out.body = await postLocalPath('/webgis/load-local', { runId: inspect.runId, layers })
             } catch (err) {
-              showFileEntryToast('fail', `上图失败：${err instanceof Error ? err.message : String(err)}`, 6500)
+              showFileEntryToast('fail', uiText(`上图失败：${err instanceof Error ? err.message : String(err)}`, `Failed to add to map: ${err instanceof Error ? err.message : String(err)}`), 6500)
               throw err
             }
           },
@@ -833,7 +835,7 @@ export function LayerPanel(props: {
       const isProject = body.kind === 'project'
       const summary = summarizeLoadToast(
         body as unknown as Parameters<typeof summarizeLoadToast>[0],
-        isProject ? `已打开地图：${path}` : `已上图：${path}`,
+        isProject ? uiText(`已打开地图：${path}`, `Opened map: ${path}`) : uiText(`已上图：${path}`, `Added to map: ${path}`),
       )
       const ws = body.workspace as { saved?: boolean; reason?: string; relativePath?: string } | undefined
       let toastText = summary.text
@@ -850,7 +852,7 @@ export function LayerPanel(props: {
       setLocalPathOpen(false)
       setLocalPathValue('')
     } catch (err) {
-      showFileEntryToast('fail', `上图失败：${err instanceof Error ? err.message : String(err)}`, 6500)
+      showFileEntryToast('fail', uiText(`上图失败：${err instanceof Error ? err.message : String(err)}`, `Failed to add to map: ${err instanceof Error ? err.message : String(err)}`), 6500)
     } finally {
       setBusy(false)
     }
@@ -882,7 +884,7 @@ export function LayerPanel(props: {
   const refreshWorkspaceMaps = async (): Promise<void> => {
     setWorkspaceMapsLoading(true)
     try {
-      const res = await fetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
+      const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
         cache: 'no-store',
         headers: props.sessionCwd ? { 'x-webgis-cwd': props.sessionCwd } : undefined,
       })
@@ -912,7 +914,7 @@ export function LayerPanel(props: {
     setBusy(true)
     try {
       await flushStylePersistence()
-      const res = await fetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
+      const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -967,7 +969,7 @@ export function LayerPanel(props: {
     setBusy(true)
     try {
       await flushStylePersistence()
-      const res = await fetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
+      const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -988,7 +990,7 @@ export function LayerPanel(props: {
         return
       }
       syncWorkspaceMeta(body)
-      showFileEntryToast('ok', body.message || `已切换地图`, 3500)
+      showFileEntryToast('ok', body.message || uiText('已切换地图', 'Map switched'), 3500)
       props.onRefreshState?.()
     } catch (err) {
       showFileEntryToast('fail', err instanceof Error ? err.message : String(err), 5500)
@@ -1003,7 +1005,7 @@ export function LayerPanel(props: {
     setBusy(true)
     try {
       await flushStylePersistence()
-      const res = await fetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
+      const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -1103,7 +1105,7 @@ export function LayerPanel(props: {
     const params = new URLSearchParams()
     if (props.sessionCwd) params.set('clientCwd', props.sessionCwd)
     const qs = params.toString()
-    const res = await fetch(sessionUrl(props.sessionId, `/webgis/project-export-options${qs ? `?${qs}` : ''}`), {
+    const res = await apiFetch(sessionUrl(props.sessionId, `/webgis/project-export-options${qs ? `?${qs}` : ''}`), {
       cache: 'no-store',
       ...(props.sessionCwd ? { headers: { 'x-webgis-cwd': props.sessionCwd } } : {}),
     })
@@ -1133,7 +1135,7 @@ export function LayerPanel(props: {
     nameOverride?: string,
   ): void => {
     const topName = nameOverride?.trim() || props.mapName?.trim() || props.layers[props.layers.length - 1]?.name?.trim()
-    setSaveProjectName(topName || 'DuckMap项目')
+    setSaveProjectName(topName || uiText('DuckMap项目', 'DuckMap Project'))
     setSaveAsFormat(preferredFormat)
     setSaveDialogOpen(true)
     exportPlanSeqRef.current += 1
@@ -1156,7 +1158,7 @@ export function LayerPanel(props: {
 
   /** 导出便携包：仅支持 .dmapkg 与 .rgispkg，不影响工作区 .dmap 自动保存绑定。 */
   const exportProjectFile = async (exportFormat: ProjectPackageFormat): Promise<void> => {
-    const rawName = saveProjectName.trim() || 'DuckMap项目'
+    const rawName = saveProjectName.trim() || uiText('DuckMap项目', 'DuckMap Project')
     const safeName = rawName.replace(/[\\/:*?"<>|]/g, '_').replace(/\.(dmapkg|dmap|rgisx?|rgispkg)$/i, '').trim() || 'DuckMap_Project'
     const selectedIds = exportFormat === 'dmapkg' ? selectedPackLayerIds() : undefined
     closeSaveDialog()
@@ -1167,7 +1169,7 @@ export function LayerPanel(props: {
       await flushStylePersistence()
       const payload = buildProjectPayload(safeName, exportFormat)
       if (selectedIds) payload.selectedPackLayers = selectedIds
-      const res = await fetch(sessionUrl(props.sessionId, '/webgis/project-export'), {
+      const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/project-export'), {
         method: 'POST',
         cache: 'no-store',
         headers: {
@@ -1178,12 +1180,12 @@ export function LayerPanel(props: {
       })
       if (!res.ok) {
         const body = await res.json().catch(() => null) as { message?: string } | null
-        showFileEntryToast('fail', `导出失败：${body?.message || `HTTP ${res.status}`}`, 6000)
+        showFileEntryToast('fail', uiText(`导出失败：${body?.message || `HTTP ${res.status}`}`, `Export failed: ${body?.message || `HTTP ${res.status}`}`), 6000)
         return
       }
       const blob = await res.blob()
       if (blob.size === 0) {
-        showFileEntryToast('fail', '导出内容为空，请重试', 4500)
+        showFileEntryToast('fail', uiText('导出内容为空，请重试', 'The export is empty. Please try again.'), 4500)
         return
       }
       const headerFormat = (res.headers.get('X-Dmap-Export-Format') || exportFormat).trim().toLowerCase()
@@ -1198,9 +1200,10 @@ export function LayerPanel(props: {
       const extraNotes: string[] = []
       if (noticeText) extraNotes.push(noticeText)
       if (actualFormat === 'dmapkg' && embeddedLogs) extraNotes.push(props.t('project.sidecarEmbedded'))
+      const noteSep = uiIsEn() ? '; ' : '；'
       const successText = extraNotes.length > 0
-        ? `已导出 ${suggestedName}（${extraNotes.join('；')}）`
-        : `已导出 ${suggestedName}`
+        ? uiText(`已导出 ${suggestedName}（${extraNotes.join(noteSep)}）`, `Exported ${suggestedName} (${extraNotes.join(noteSep)})`)
+        : uiText(`已导出 ${suggestedName}`, `Exported ${suggestedName}`)
 
       const pickerType: { description: string; accept: Record<string, string[]> } = actualFormat === 'rgispkg'
         ? { description: 'RustGIS Package (.rgispkg)', accept: { 'application/zip': ['.rgispkg'] } }
@@ -1212,7 +1215,7 @@ export function LayerPanel(props: {
         pickerTypes: [pickerType],
         surface: hostBridge?.surface,
         onWorkspaceSave: async () => {
-          const saveRes = await fetch(sessionUrl(props.sessionId, '/webgis/project-save'), {
+          const saveRes = await apiFetch(sessionUrl(props.sessionId, '/webgis/project-save'), {
             method: 'POST',
             headers: {
               'content-type': 'application/json',
@@ -1238,11 +1241,11 @@ export function LayerPanel(props: {
       } else if (saveResult.tier === 'picker') {
         showFileEntryToast('ok', successText, extraNotes.length > 0 ? 7500 : 4500)
       } else {
-        showFileEntryToast('ok', extraNotes.length > 0 ? `已开始导出 ${suggestedName}（${extraNotes.join('；')}）` : `已开始导出 ${suggestedName}`, extraNotes.length > 0 ? 7500 : 4000)
+        showFileEntryToast('ok', uiText(extraNotes.length > 0 ? `已开始导出 ${suggestedName}（${extraNotes.join('；')}）` : `已开始导出 ${suggestedName}`, extraNotes.length > 0 ? `Exporting ${suggestedName} (${extraNotes.join('; ')})` : `Exporting ${suggestedName}`), extraNotes.length > 0 ? 7500 : 4000)
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      showFileEntryToast('fail', `导出失败：${msg}`, 5500)
+      showFileEntryToast('fail', uiText(`导出失败：${msg}`, `Export failed: ${msg}`), 5500)
     } finally {
       setBusy(false)
     }
@@ -1284,12 +1287,52 @@ export function LayerPanel(props: {
     )
   }
 
-  const clearAll = (): void => {
-    for (const l of props.layers) {
-      void action({ id: l.id, action: 'remove' })
+  /** 删除当前绑定的工作区 `.dmap` 地图文件（含消息日志、旧版日志与策略 A 隐藏数据），并重置为空白画布。 */
+  const deleteCurrentMap = async (): Promise<void> => {
+    setDeleteConfirmOpen(false)
+    setSwitcherPos(null)
+    setBusy(true)
+    try {
+      await flushStylePersistence()
+      const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(props.sessionCwd ? { 'x-webgis-cwd': props.sessionCwd } : {}),
+        },
+        body: JSON.stringify({ action: 'delete' }),
+      })
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean
+        code?: string
+        message?: string
+        deleted?: boolean
+        deletedRelativePath?: string
+        deletedMapName?: string
+        workDir?: string | null
+        mapsDir?: string | null
+        workspaceAvailable?: boolean
+        maps?: WorkspaceMapSummary[]
+      } | null
+      if (!res.ok || !body?.ok) {
+        syncWorkspaceMeta(body)
+        showFileEntryToast(body?.code === 'NO_WORKSPACE' ? 'info' : 'fail', body?.message || `HTTP ${res.status}`, 5500)
+        props.onRefreshState?.()
+        return
+      }
+      syncWorkspaceMeta(body)
+      if (body.deleted === false) {
+        showFileEntryToast('info', props.t('layer.deleteMissing'), 4000)
+      } else {
+        const deletedPath = body.deletedRelativePath || body.deletedMapName || 'maps/'
+        showFileEntryToast('ok', props.t('layer.deleteDone', { path: deletedPath }), 4200)
+      }
+      props.onRefreshState?.()
+    } catch (err) {
+      showFileEntryToast('fail', props.t('layer.deleteFailed', { msg: err instanceof Error ? err.message : String(err) }), 5500)
+    } finally {
+      setBusy(false)
     }
-    void action({ action: 'set-map-name', name: null })
-    setClearConfirmOpen(false)
   }
 
   /** 拖动位置钳制在地图容器内（以实时 mapWidth / mapHeight 为准，防止拖出右边界压盖对话列）。 / Clamp the dragged position inside the map container (using live mapWidth / mapHeight so the panel cannot be dragged past the right edge onto the chat column). */
@@ -1428,7 +1471,7 @@ export function LayerPanel(props: {
     } else if (cur.kind === 'rename-map') {
       setBusy(true)
       try {
-        const res = await fetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
+        const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
@@ -1486,7 +1529,7 @@ export function LayerPanel(props: {
   const downloadUrl = async (url: string, fallbackName: string, expectKind?: 'zip'): Promise<void> => {
     setBusy(true)
     try {
-      const res = await fetch(url, { cache: 'no-store' })
+      const res = await apiFetch(url, { cache: 'no-store' })
       const contentType = (res.headers.get('content-type') ?? '').toLowerCase()
       if (!res.ok) {
         let detail = `HTTP ${res.status}`
@@ -1497,16 +1540,16 @@ export function LayerPanel(props: {
           const txt = await res.text().catch(() => '')
           if (txt.trim()) detail = txt.trim().slice(0, 160)
         }
-        showFileEntryToast('fail', `保存失败：${detail}`, 5500)
+        showFileEntryToast('fail', uiText(`保存失败：${detail}`, `Save failed: ${detail}`), 5500)
         return
       }
       if (expectKind === 'zip' && !contentType.includes('zip') && !contentType.includes('octet-stream')) {
-        showFileEntryToast('fail', '后端插件进程尚未重载新版 .zip 导出接口，请重启 DSH 后再试', 6000)
+        showFileEntryToast('fail', uiText('后端插件进程尚未重载新版 .zip 导出接口，请重启 DSH 后再试', 'The backend plugin has not reloaded the new .zip export endpoint. Restart DSH and try again.'), 6000)
         return
       }
       const blob = await res.blob()
       if (blob.size === 0) {
-        showFileEntryToast('fail', '导出内容为空，请重试', 4500)
+        showFileEntryToast('fail', uiText('导出内容为空，请重试', 'The export is empty. Please try again.'), 4500)
         return
       }
       const filename = parseDispositionFilename(res.headers.get('content-disposition')) || fallbackName
@@ -1520,7 +1563,7 @@ export function LayerPanel(props: {
       window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      showFileEntryToast('fail', `保存失败：${msg}`, 5500)
+      showFileEntryToast('fail', uiText(`保存失败：${msg}`, `Save failed: ${msg}`), 5500)
     } finally {
       setBusy(false)
     }
@@ -1577,6 +1620,22 @@ export function LayerPanel(props: {
     : !hasLayers
       ? props.t('project.switcherRenameEmpty')
       : undefined
+  const currentMapPath = props.projectPath?.trim() || ''
+  const currentMapIsWorkspaceDmap = Boolean(
+    currentMapPath
+    && /\.dmap$/i.test(currentMapPath)
+    && props.autoSave?.status !== 'external'
+    && props.autoSave?.status !== 'no-workspace'
+    && !(workspaceLoaded && !workspaceWorkDir),
+  )
+  const deleteDisabled = busy || !currentMapIsWorkspaceDmap
+  const deleteDisabledTitle = workspaceLoaded && !workspaceWorkDir
+    ? props.t('layer.deleteNoWorkspaceTitle')
+    : !currentMapPath
+      ? props.t('layer.deleteNoFileTitle')
+      : props.t('layer.deleteDisabledTitle')
+  const deleteTargetLabel = props.autoSave?.relativePath
+    || (currentMapPath ? `maps/${currentMapPath.split(/[\\/]/).pop()}` : (props.mapName?.trim() || ''))
 
   const effPos = pos ?? PANEL_POS_DEFAULT
   const availPanelMaxW = props.mapWidth && props.mapWidth > 0
@@ -1625,6 +1684,7 @@ export function LayerPanel(props: {
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => void flushWorkspaceAutoSaveNow()}
           title={autoSaveTitle}
+          data-workbench-autosave=""
         >
           <span className={styles.autoSavePillDot} aria-hidden="true" />
           <span className={styles.autoSavePillLabel}>{autoSaveLabel}</span>
@@ -1654,6 +1714,7 @@ export function LayerPanel(props: {
       <button
         type="button"
         className={`${styles.mapMenuTrigger}${drawingOpen ? ` ${styles.mapMenuTriggerActive}` : ''}`}
+        data-map-menu-action="add"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           clickIfNotDragged(() => {
@@ -1673,6 +1734,7 @@ export function LayerPanel(props: {
       <button
         type="button"
         className={styles.mapMenuTrigger}
+        data-map-menu-action="analysis"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           clickIfNotDragged(() => {
@@ -1691,6 +1753,7 @@ export function LayerPanel(props: {
       <button
         type="button"
         className={styles.mapMenuTrigger}
+        data-map-menu-action="export"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           clickIfNotDragged(() => {
@@ -1762,6 +1825,7 @@ export function LayerPanel(props: {
         <div
           ref={panelRef}
           className={styles.layerPanel}
+          data-layer-panel=""
           onContextMenu={(e) => e.preventDefault()}
           style={{
             ...(size?.w !== undefined ? { width: size.w } : {}),
@@ -2161,14 +2225,14 @@ export function LayerPanel(props: {
             <button
               type="button"
               className={`${styles.layerMenuItem} ${styles.layerMenuItemDanger}`}
-              disabled={busy || props.layers.length === 0}
-              title={props.t('layer.clearTitle')}
+              disabled={deleteDisabled}
+              title={deleteDisabled ? deleteDisabledTitle : props.t('layer.deleteTitle')}
               onClick={() => {
                 setSwitcherPos(null)
-                setClearConfirmOpen(true)
+                setDeleteConfirmOpen(true)
               }}
             >
-              {props.t('layer.clearBtn')}
+              {props.t('layer.deleteBtn')}
             </button>
           </div>
         </div>
@@ -2891,7 +2955,7 @@ export function LayerPanel(props: {
                 disabled={!nameModal.value.trim()}
                 onClick={() => void submitNameModal()}
               >
-                {props.t('layer.clearConfirmBtn')}
+                {props.t('project.confirmBtn')}
               </button>
             </div>
           </div>
@@ -3116,34 +3180,38 @@ export function LayerPanel(props: {
         onClose={() => setDbModalOpen(false)}
         onAdded={() => props.onRefreshState?.()}
       />
-      {clearConfirmOpen && (
+      {deleteConfirmOpen && (
         <div
           className={styles.projectModalBackdrop}
           role="dialog"
           aria-modal="true"
-          aria-label={props.t('layer.clearConfirmDesc')}
-          onPointerDown={() => setClearConfirmOpen(false)}
+          aria-label={props.t('layer.deleteConfirmTitle')}
+          onPointerDown={() => setDeleteConfirmOpen(false)}
         >
           <div
             className={styles.projectModalCard}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <div className={styles.projectModalTitle}>{props.t('layer.clearConfirmTitle')}</div>
-            <div className={styles.projectModalDesc}>{props.t('layer.clearConfirmDesc')}</div>
+            <div className={styles.projectModalTitle}>{props.t('layer.deleteConfirmTitle')}</div>
+            <div className={styles.projectModalDesc}>
+              {props.t('layer.deleteConfirmDesc', { path: deleteTargetLabel || props.t('layer.deleteBtn') })}
+            </div>
             <div className={styles.projectModalActions}>
               <button
                 type="button"
                 className={styles.projectModalBtn}
-                onClick={() => setClearConfirmOpen(false)}
+                disabled={busy}
+                onClick={() => setDeleteConfirmOpen(false)}
               >
-                {props.t('layer.clearCancelBtn')}
+                {props.t('layer.deleteCancelBtn')}
               </button>
               <button
                 type="button"
                 className={`${styles.projectModalBtn} ${styles.projectModalBtnDanger}`}
-                onClick={clearAll}
+                disabled={busy || deleteDisabled}
+                onClick={() => void deleteCurrentMap()}
               >
-                {props.t('layer.clearConfirmBtn')}
+                {props.t('layer.deleteConfirmBtn')}
               </button>
             </div>
           </div>

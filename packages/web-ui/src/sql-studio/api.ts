@@ -10,6 +10,8 @@
  * SQL Console HTTP 客户端：统一附加 session 参数、解析错误码与消息。
  * SQL Console HTTP client: attaches session parameter and normalizes error codes/messages.
  */
+import { apiFetch } from '../api-client.js'
+import { uiText } from '../ui-locale.js'
 import { sessionUrl } from '../sessionUrl.js'
 import type {
   CatalogExternalItem,
@@ -67,7 +69,7 @@ async function requestRaw<T>(
 ): Promise<T> {
   let res: Response
   try {
-    res = await fetch(sessionUrl(sessionId, fullPath), {
+    res = await apiFetch(sessionUrl(sessionId, fullPath), {
       method: init.method ?? (init.body !== undefined ? 'POST' : 'GET'),
       ...(init.body !== undefined
         ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(init.body) }
@@ -76,9 +78,9 @@ async function requestRaw<T>(
     })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new StudioApiError('请求已取消', 'ABORTED', 499)
+      throw new StudioApiError(uiText('请求已取消', 'Request cancelled'), 'ABORTED', 499)
     }
-    throw new StudioApiError(`网络请求失败：${err instanceof Error ? err.message : String(err)}`, 'NETWORK_ERROR', 0)
+    throw new StudioApiError(uiText(`网络请求失败：${err instanceof Error ? err.message : String(err)}`, `Network request failed: ${err instanceof Error ? err.message : String(err)}`), 'NETWORK_ERROR', 0)
   }
   const data = await parseMaybeJson(res)
   if (!res.ok) {
@@ -86,7 +88,7 @@ async function requestRaw<T>(
     const code = typeof data?.code === 'string' ? data.code : `HTTP_${res.status}`
     throw new StudioApiError(message, code, res.status, data?.details)
   }
-  if (!data) throw new StudioApiError('响应不是合法 JSON', 'BAD_RESPONSE', res.status)
+  if (!data) throw new StudioApiError(uiText('响应不是合法 JSON', 'Response is not valid JSON'), 'BAD_RESPONSE', res.status)
   return data as T
 }
 

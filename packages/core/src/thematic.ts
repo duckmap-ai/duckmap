@@ -24,6 +24,7 @@
 import type { Feature, FeatureCollection } from 'geojson'
 import { minMax } from './geo-stats.js'
 import { getContinuousRamp, sampleContinuousRamp } from '@duckmap/shared/map-style-presets'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 
 /** 分箱方法。 / Classification method. */
 export type ClassifyMethod =
@@ -44,6 +45,14 @@ export const METHOD_LABEL: Record<ClassifyMethod, string> = {
   equal: '等间距',
   category: '按类别',
   manual: '自定义区间',
+}
+
+export const METHOD_LABEL_EN: Record<ClassifyMethod, string> = {
+  jenks: 'Natural breaks',
+  quantile: 'Quantiles',
+  equal: 'Equal interval',
+  category: 'Category',
+  manual: 'Manual ranges',
 }
 
 /** 色带目录：顺序型（数值）与定性型（分类）分开，避免用彩虹色画有序数据。 / Ramp catalog: sequential (numeric) and qualitative (categorical) ramps are kept apart so ordered data never gets a rainbow. */
@@ -270,6 +279,7 @@ export interface ThematicResult {
 export interface ThematicFailure {
   ok: false
   message: string
+  messageEn: string
 }
 
 export interface ThematicOptions {
@@ -285,6 +295,8 @@ export interface ThematicOptions {
   breaks?: number[]
   /** method='category' 且不同取值 > MAX_CATEGORIES 时，用户确认后置 true 才全部上色。 / When method='category' has more than MAX_CATEGORIES distinct values, set true by the user to color all categories. */
   allCategories?: boolean
+  /** 输出语言（图例标签与失败文案）。 / Output locale (legend labels and failure messages). */
+  locale?: DuckMapLocale
 }
 
 /** 数值区间 → 可读标签。 / Numeric range -> readable label. */
@@ -318,7 +330,7 @@ function pickSample(xs: number[], cap: number): { sample: number[]; sampled: boo
  */
 export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): ThematicResult | ThematicFailure {
   const feats = fc.features.filter((f) => f?.properties) as Feature[]
-  if (feats.length === 0) return { ok: false, message: '图层没有要素，无法做专题配色' }
+  if (feats.length === 0) return { ok: false, message: '图层没有要素，无法做专题配色', messageEn: 'Layer has no features; cannot build a thematic scheme' }
   const field = opts.field
   const method = opts.method
 
@@ -332,10 +344,10 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
     if (counts.size === 0) {
-      return { ok: false, message: `字段 ${field} 没有任何非空取值，无法按类别上色` }
+      return { ok: false, message: `字段 ${field} 没有任何非空取值，无法按类别上色`, messageEn: `Field ${field} has no non-empty values; cannot color by category` }
     }
     if (counts.size === 1) {
-      return { ok: false, message: `字段 ${field} 只有一个取值（${[...counts.keys()][0]}），不需要专题配色 —— 用 webgis_set_layer_style 的 color 参数设置单色即可` }
+      return { ok: false, message: `字段 ${field} 只有一个取值（${[...counts.keys()][0]}），不需要专题配色 —— 用 webgis_set_layer_style 的 color 参数设置单色即可`, messageEn: `Field ${field} has only one value (${[...counts.keys()][0]}); thematic coloring is unnecessary — set a single color with the color parameter of webgis_set_layer_style` }
     }
     const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1])
     // 超过软上限不再默默截断：把选择交回用户（全部上色 / 改数值分箱 / 先筛选）。 / Past the soft cap, stop truncating silently: hand the choice back to the user (color all / switch to numeric binning / filter first).
@@ -346,12 +358,17 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
           + '请先让用户在以下方案中选择：① 确认全部上色（再次调用时传 allCategories:true）'
           + '② 若该字段本质是数值，改用 jenks/quantile/equal 或自定义区间（method=manual + breaks）'
           + '③ 先筛选出关注的类别再上色。',
+        messageEn: `Field ${field} has ${sorted.length} distinct values (more than ${MAX_CATEGORIES}). Coloring every category would produce a large legend and may hurt rendering performance. `
+          + 'Ask the user to choose: (1) color all categories (call again with allCategories:true); '
+          + '(2) if the field is numeric, use jenks/quantile/equal or manual ranges (method=manual + breaks); '
+          + '(3) filter to the categories of interest first.',
       }
     }
     if (sorted.length > MAX_CATEGORIES_HARD) {
       return {
         ok: false,
         message: `字段 ${field} 有 ${sorted.length} 个不同取值，超过全部上色的硬上限 ${MAX_CATEGORIES_HARD}，无法一次全部上色；请先筛选或改用数值分箱。`,
+        messageEn: `Field ${field} has ${sorted.length} distinct values, exceeding the hard cap of ${MAX_CATEGORIES_HARD} for coloring all categories; filter first or use numeric binning.`,
       }
     }
     const picked = sorted
@@ -362,14 +379,14 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
       : rampColors(ramp, picked.length)
     const colors = opts.colors ?? autoColors
     if (colors.length < picked.length) {
-      return { ok: false, message: `给了 ${colors.length} 个颜色但有 ${picked.length} 个类别，颜色数不足` }
+      return { ok: false, message: `给了 ${colors.length} 个颜色但有 ${picked.length} 个类别，颜色数不足`, messageEn: `Got ${colors.length} colors for ${picked.length} categories; not enough colors` }
     }
     const categories = picked.map(([k]) => k)
     const spec: ThematicSpec = {
       field, method, categories, breaks: [], colors: colors.slice(0, categories.length),
       missing, ramp: opts.colors ? 'custom' : ramp,
     }
-    const labels = categories.map((c, i) => `${c}（${picked[i]![1]}）`)
+    const labels = categories.map((c, i) => pickLocalized(opts.locale ?? 'zh', `${c}（${picked[i]![1]}）`, `${c} (${picked[i]![1]})`))
     return { ok: true, spec, counts: picked.map(([, c]) => c), labels }
   }
 
@@ -386,26 +403,26 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
   if (method === 'manual') {
     const raw = opts.breaks
     if (!Array.isArray(raw) || raw.length === 0) {
-      return { ok: false, message: `method=manual 需要提供 breaks（升序区间边界数组），例如 [0, 100, 500, 1000] 表示 4 级` }
+      return { ok: false, message: `method=manual 需要提供 breaks（升序区间边界数组），例如 [0, 100, 500, 1000] 表示 4 级`, messageEn: 'method=manual requires breaks (ascending range-edge array), e.g. [0, 100, 500, 1000] for 4 classes' }
     }
     const breaks = raw.map(Number)
     if (!breaks.every((b) => Number.isFinite(b))) {
-      return { ok: false, message: 'breaks 必须是有限数值数组' }
+      return { ok: false, message: 'breaks 必须是有限数值数组', messageEn: 'breaks must be an array of finite numbers' }
     }
     if (!breaks.every((b, i) => i === 0 || b > breaks[i - 1]!)) {
-      return { ok: false, message: `breaks 必须严格升序（当前：${breaks.join(', ')}）` }
+      return { ok: false, message: `breaks 必须严格升序（当前：${breaks.join(', ')}）`, messageEn: `breaks must be strictly ascending (current: ${breaks.join(', ')})` }
     }
     if (breaks.length > MAX_CLASSES - 1) {
-      return { ok: false, message: `breaks 最多 ${MAX_CLASSES - 1} 个（即最多 ${MAX_CLASSES} 级），当前 ${breaks.length} 个` }
+      return { ok: false, message: `breaks 最多 ${MAX_CLASSES - 1} 个（即最多 ${MAX_CLASSES} 级），当前 ${breaks.length} 个`, messageEn: `At most ${MAX_CLASSES - 1} breaks (i.e. ${MAX_CLASSES} classes) are allowed; got ${breaks.length}` }
     }
     if (xs.length === 0) {
-      return { ok: false, message: `字段 ${field} 没有任何有效数值，无法按区间上色` }
+      return { ok: false, message: `字段 ${field} 没有任何有效数值，无法按区间上色`, messageEn: `Field ${field} has no valid numeric values; cannot color by range` }
     }
     const levels = breaks.length + 1
     const ramp = opts.ramp ?? DEFAULT_RAMP
     const colors = opts.colors ?? rampColors(ramp, levels, opts.reversed === true)
     if (colors.length < levels) {
-      return { ok: false, message: `给了 ${colors.length} 个颜色但分了 ${levels} 级，颜色数不足` }
+      return { ok: false, message: `给了 ${colors.length} 个颜色但分了 ${levels} 级，颜色数不足`, messageEn: `Got ${colors.length} colors for ${levels} classes; not enough colors` }
     }
     const { min, max } = minMax(xs)
     const counts = new Array<number>(levels).fill(0)
@@ -417,7 +434,7 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
     const labels = counts.map((c, i) => {
       const lo = i === 0 ? null : breaks[i - 1]!
       const hi = i === levels - 1 ? null : breaks[i]!
-      return `${rangeLabel(lo, hi)}（${c}）`
+      return pickLocalized(opts.locale ?? 'zh', `${rangeLabel(lo, hi)}（${c}）`, `${rangeLabel(lo, hi)} (${c})`)
     })
     const spec: ThematicSpec = {
       field, method, breaks, colors: colors.slice(0, levels), missing,
@@ -431,11 +448,11 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
 
   // ---- 数值型（jenks / quantile / equal）---- / ---- Numeric methods (jenks / quantile / equal) ----
   if (xs.length < 3) {
-    return { ok: false, message: `字段 ${field} 的有效数值不足（${xs.length} 个），无法分箱` }
+    return { ok: false, message: `字段 ${field} 的有效数值不足（${xs.length} 个），无法分箱`, messageEn: `Field ${field} has too few valid numeric values (${xs.length}); cannot bin` }
   }
   const { min, max } = minMax(xs)
   if (!(max > min)) {
-    return { ok: false, message: `字段 ${field} 取值恒定（${min}），无法分箱 —— 用 webgis_set_layer_style 的 color 参数设置单色即可` }
+    return { ok: false, message: `字段 ${field} 取值恒定（${min}），无法分箱 —— 用 webgis_set_layer_style 的 color 参数设置单色即可`, messageEn: `Field ${field} is constant (${min}); cannot bin — set a single color with the color parameter of webgis_set_layer_style` }
   }
   const k = Math.max(2, Math.min(opts.classes ?? DEFAULT_CLASSES, MAX_CLASSES))
   const { sample, sampled } = method === 'jenks' ? pickSample(xs, JENKS_SAMPLE_CAP) : { sample: xs, sampled: false }
@@ -444,13 +461,13 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
       : method === 'quantile' ? quantileBreaks(sample, k)
         : equalBreaks(sample, k)
   if (breaks.length === 0) {
-    return { ok: false, message: `字段 ${field} 用「${METHOD_LABEL[method]}」分不出箱（数据过于集中），可改用等间距或减少级数` }
+    return { ok: false, message: `字段 ${field} 用「${METHOD_LABEL[method]}」分不出箱（数据过于集中），可改用等间距或减少级数`, messageEn: `Field ${field} could not be binned with "${METHOD_LABEL_EN[method]}" (data too concentrated); try equal interval or fewer classes` }
   }
   const levels = breaks.length + 1
   const ramp = opts.ramp ?? DEFAULT_RAMP
   const colors = opts.colors ?? rampColors(ramp, levels, opts.reversed === true)
   if (colors.length < levels) {
-    return { ok: false, message: `给了 ${colors.length} 个颜色但分了 ${levels} 级，颜色数不足` }
+    return { ok: false, message: `给了 ${colors.length} 个颜色但分了 ${levels} 级，颜色数不足`, messageEn: `Got ${colors.length} colors for ${levels} classes; not enough colors` }
   }
   // 每级要素数（用全量而非样本，如实反映分布） / Feature count per class (full data instead of the sample, so the distribution is truthful)
   const counts = new Array<number>(levels).fill(0)
@@ -462,7 +479,7 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
   const labels = counts.map((c, i) => {
     const lo = i === 0 ? null : breaks[i - 1]!
     const hi = i === levels - 1 ? null : breaks[i]!
-    return `${rangeLabel(lo, hi)}（${c}）`
+    return pickLocalized(opts.locale ?? 'zh', `${rangeLabel(lo, hi)}（${c}）`, `${rangeLabel(lo, hi)} (${c})`)
   })
   const spec: ThematicSpec = {
     field, method, breaks, colors: colors.slice(0, levels), missing,
@@ -476,8 +493,12 @@ export function buildThematic(fc: FeatureCollection, opts: ThematicOptions): The
 }
 
 /** 结果 → 给用户看的图例文本。 / Result -> legend text for the user. */
-export function formatLegend(spec: ThematicSpec, labels: string[]): string {
-  const head = `专题配色：字段「${spec.field}」按${METHOD_LABEL[spec.method]}分 ${spec.colors.length} 级`
-  const body = spec.colors.map((c, i) => `${c} ${labels[i] ?? ''}`).join('；')
-  return `${head}。${body}`
+export function formatLegend(spec: ThematicSpec, labels: string[], locale: DuckMapLocale = 'zh'): string {
+  const head = pickLocalized(
+    locale,
+    `专题配色：字段「${spec.field}」按${METHOD_LABEL[spec.method]}分 ${spec.colors.length} 级`,
+    `Thematic colors: field "${spec.field}" with ${METHOD_LABEL_EN[spec.method]}, ${spec.colors.length} classes`,
+  )
+  const body = spec.colors.map((c, i) => `${c} ${labels[i] ?? ''}`).join(pickLocalized(locale, '；', '; '))
+  return pickLocalized(locale, `${head}。${body}`, `${head}. ${body}`)
 }

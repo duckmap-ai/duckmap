@@ -53,6 +53,9 @@ import {
   revokeHtmlPaneTokensForSession,
 } from './html-panes.js'
 import { headerString, isLoopbackHost, isTrustedLocalRequest, json, jsonError, notFound, readBody } from './http-utils.js'
+import { fail, pickText, requestLocale, say, sayT } from './i18n.js'
+import { localizeRuntimeList, localizeRuntimeText, localizedErrorText } from './runtime-error-i18n.js'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
 import { dropLayerResources } from './layer-resources.js'
 import { registerLocatorTool } from './locator-tools.js'
 import {
@@ -187,6 +190,7 @@ import {
 import { SessionStateStore, type WebgisState } from './session-state.js'
 import {
   autoSaveWorkspaceMap,
+  deleteWorkspaceMapFiles,
   hasAutoSaveableContent,
   isInsideWorkspaceMaps,
   isWorkspaceAutoSaveDisabled,
@@ -250,6 +254,8 @@ export interface CreateDuckMapAppOptions {
   isAirGapped?: () => boolean
   /** 工作空间自动保存防抖时长（毫秒；默认 1200ms；传 0 禁用后台定时防抖但仍支持显式 flush）。 */
   autoSaveDebounceMs?: number
+  /** 宿主默认界面语言（未显式传入 exec.locale 或会话语言时用于工具结果/消息本地化；默认 zh）。 */
+  defaultLocale?: DuckMapLocale
 }
 
 export interface DuckMapHealthSnapshot {
@@ -494,6 +500,23 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     autoSaveTimers.set(key, timer)
   }
 
+
+  /** 清空当前会话画布与工程绑定，回到全新空白地图状态。 */
+  function resetSessionToBlankMap(st: WebgisState): void {
+    for (const l of st.layers) dropLayerResources(l)
+    safeRemoveExtractedDir(st.projectExtractedDir)
+    st.projectExtractedDir = null
+    st.dataset = null
+    st.layers = []
+    st.layerGroups = []
+    st.pick = null
+    st.mapName = null
+    st.projectPath = null
+    st.projectFormat = null
+    st.projectDocState = null
+    st.autoSave = null
+  }
+
   /**
    * 将刚打开/导入的地图工程绑定到当前会话工作区。
    * - 外部 `.dmap` / `.dmapkg` / `.rgispkg`：复制到 `<workdir>/maps/<name>.dmap`，原文件永不改写；
@@ -641,6 +664,28 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   const messages = new SessionMessageStore()
   const analysisActions = new AnalysisActionRecorder(messages)
   const stateFor = (sessionId?: string): WebgisState => store.get(sessionId)
+  /** 最近一次请求使用的界面语言，供无请求上下文的后台消息记录复用。 */
+  const sessionLocales = new Map<string, DuckMapLocale>()
+  const messagesLocaleOf = (sessionId?: string): DuckMapLocale => sessionLocales.get(sessionId?.trim() || 'anon') ?? 'zh'
+  const sessionRegistryErrorText = (err: SessionRegistryError, locale: DuckMapLocale): string => {
+    if (locale !== 'en') return err.message
+    switch (err.code) {
+      case 'INVALID_SESSION_ID':
+        return 'Invalid session ID'
+      case 'SESSION_NOT_FOUND': {
+        const m = /「(.+?)」/.exec(err.message)
+        return `Session ${m ? `"${m[1]}" ` : ''}was not found in this instance`
+      }
+      case 'MAX_SESSIONS_REACHED': {
+        const m = /（(\d+)\s*个）/.exec(err.message)
+        return `Maximum session limit${m ? ` (${m[1]})` : ''} reached in this process; close an idle canvas before creating a new one`
+      }
+      case 'LAST_SESSION':
+        return 'This is the last primary session in this process and cannot be closed'
+      default:
+        return err.message
+    }
+  }
   const anonPolledAt = () => (store.has(undefined) ? store.get(undefined).lastClientPollAt : null)
   const seqs = createInitialSeqs()
 
@@ -681,7 +726,12 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     stateFor,
     tmpRoot: join(procTempRoot, 'sql-studio'),
     databasesFile,
-    sessionWorkDir: async (sid, hint) => (await resolveSessionWorkDirDetailed(runtime, sid, hint)) ?? undefined,
+    sessionWorkDir: async (sid, hint) => {
+      // 优先使用显式 cwdHint；缺省时复用本会话最近一次请求携带的 cwd（x-webgis-cwd / ?cwd=），
+      // 避免 SQL Console 等未把 cwd 放进 body 的请求在动态工作区模式下误报“当前会话没有可用的工作区目录”。
+      const requestCwd = hint?.trim() || autoSavePendingCwd.get(sid?.trim() || 'anon')
+      return (await resolveSessionWorkDirDetailed(runtime, sid, requestCwd)) ?? undefined
+    },
     ...(config.duckdb?.timeoutMs ? { queryTimeoutMs: config.duckdb.timeoutMs } : {}),
   })
 
@@ -749,11 +799,13 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
 
   // ---- 注册 50+ 跨宿主工具 ----
   const tools = new InMemoryCoreToolRegistrar({
+    defaultLocale: opts.defaultLocale,
     observer: {
       async afterExecute(info) {
         try {
           const sessionId = info.exec.agent?.id
-          const outcome = classifyToolOutcome(info.name, info.result, info.error, info.durationMs)
+          const toolLocale = sessionLocales.get(sessionId?.trim() || 'anon') ?? info.exec.locale ?? opts.defaultLocale ?? 'zh'
+          const outcome = classifyToolOutcome(info.name, info.result, info.error, info.durationMs, Date.now(), toolLocale)
           messages.recordCommand(sessionId, outcome.command)
           if (outcome.entry) messages.record(sessionId, outcome.entry)
           // 工具执行导致图层/分组/底图等结构变化时，自动推进 layersRev 并广播 SSE（无需依赖每个工具手动调用）
@@ -847,18 +899,19 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       let restored: Awaited<ReturnType<typeof restoreMessagesFromSidecar>> | null = null
       if (embeddedSidecarText) {
         const refPath = projectPath ? `${projectPath}#embedded.dmap.logs/messages.json` : '#embedded.dmap.logs/messages.json'
-        restored = restoreMessagesFromText(messages, sid, embeddedSidecarText, refPath)
+        restored = restoreMessagesFromText(messages, sid, embeddedSidecarText, refPath, { locale: messagesLocaleOf(sid) })
       } else if (projectPath) {
-        restored = await restoreMessagesFromSidecar(messages, sid, projectPath)
+        restored = await restoreMessagesFromSidecar(messages, sid, projectPath, messagesLocaleOf(sid))
       }
       if (restored?.status === 'invalid') {
         messages.record(sid, {
           category: 'warning',
-          title: '消息日志文件无效，已忽略',
+          title: pickText(messagesLocaleOf(sid), '消息日志文件无效，已忽略', 'Message log file is invalid and was ignored'),
           detail: `${restored.path}\n${restored.reason}`,
           source: restored.path,
           sourceKind: 'system',
           code: 'MESSAGES_LOG_INVALID',
+          locale: messagesLocaleOf(sid),
         })
       }
     },
@@ -922,7 +975,8 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
             maps,
           })
         } catch (err) {
-          jsonError(res, 500, err instanceof Error ? err.message : '读取工作区地图列表失败')
+          const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '读取工作区地图列表失败', 'Failed to read workspace map list')
+          fail(req, res, 500, 'WORKSPACE_LIST_FAILED', msg, msg)
         }
       })()
     }),
@@ -961,7 +1015,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               return void json(res, {
                 ok: false,
                 code: 'NO_WORKSPACE',
-                message: '当前会话没有可用的工作空间目录，地图仅保存在内存中，无法重命名工作区文件',
+                message: say(req, '当前会话没有可用的工作空间目录，地图仅保存在内存中，无法重命名工作区文件', 'No workspace directory is available for this session. The map is only in memory and workspace files cannot be renamed.'),
                 workDir: null,
                 mapsDir: null,
                 mapName: state.mapName ?? null,
@@ -971,14 +1025,14 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               })
             }
             const nextName = typeof body.name === 'string' ? body.name.trim() : ''
-            if (!nextName) return void jsonError(res, 400, '请提供新的地图名称')
+            if (!nextName) return void fail(req, res, 400, 'workspace.name_required', '请提供新的地图名称', 'Please provide a new map name')
             if (hasAutoSaveableContent(state)) {
               const flushed = await flushWorkspaceAutoSave(sid, clientCwd)
               if (!flushed.saved && flushed.reason === 'error') {
                 return void json(res, {
                   ok: false,
                   code: 'AUTOSAVE_ERROR',
-                  message: flushed.error || state.autoSave?.error || '保存到工作区失败，无法重命名',
+                  message: flushed.error || state.autoSave?.error || say(req, '保存到工作区失败，无法重命名', 'Failed to save to the workspace; cannot rename'),
                   workDir,
                   mapsDir: resolveWorkspaceMapsDir(workDir),
                   mapName: state.mapName ?? null,
@@ -1007,18 +1061,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
             if (workDir && hasAutoSaveableContent(state)) {
               await flushWorkspaceAutoSave(sid, clientCwd).catch(() => {})
             }
-            for (const l of state.layers) dropLayerResources(l)
-            safeRemoveExtractedDir(state.projectExtractedDir)
-            state.projectExtractedDir = null
-            state.dataset = null
-            state.layers = []
-            state.layerGroups = []
-            state.pick = null
-            state.mapName = null
-            state.projectPath = null
-            state.projectFormat = null
-            state.projectDocState = null
-            state.autoSave = null
+            resetSessionToBlankMap(state)
             notifyStateChanged(sid, { bumpRev: true })
             const maps = workDir ? await listWorkspaceMaps(workDir, null) : []
             return void json(res, {
@@ -1032,12 +1075,118 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
             })
           }
 
+          if (action === 'delete') {
+            if (!workDir) {
+              return void json(res, {
+                ok: false,
+                code: 'NO_WORKSPACE',
+                message: say(req, '当前会话没有可用的工作空间目录，地图仅保存在内存中，无法删除工作区地图文件', 'No workspace directory is available for this session. The map is only in memory and workspace map files cannot be deleted.'),
+                workDir: null,
+                mapsDir: null,
+                workspaceAvailable: false,
+                mapName: state.mapName ?? null,
+                projectPath: state.projectPath ?? null,
+                autoSave: state.autoSave ?? null,
+                maps: [],
+              })
+            }
+
+            const sessionKey = sid?.trim() || 'anon'
+            const cancelPendingAutoSave = (): void => {
+              const timer = autoSaveTimers.get(sessionKey)
+              if (timer) {
+                clearTimeout(timer)
+                autoSaveTimers.delete(sessionKey)
+              }
+            }
+            // 取消尚未触发的自动保存并等待在途保存结束，避免删除后又被写回/覆盖。
+            cancelPendingAutoSave()
+            const inFlight = autoSaveInFlight.get(sessionKey)
+            if (inFlight) await inFlight.catch(() => {})
+            cancelPendingAutoSave()
+
+            const mapsDir = resolveWorkspaceMapsDir(workDir)
+            const boundRaw = typeof state.projectPath === 'string' ? state.projectPath.trim() : ''
+            const boundPath = boundRaw && isDmapFileName(boundRaw) ? resolve(workDir, boundRaw) : null
+            const isDirectMapFile = boundPath !== null
+              && resolve(dirname(boundPath)) === resolve(mapsDir)
+              && isInsideWorkspaceMaps(workDir, boundPath)
+            if (!boundPath || !isDirectMapFile) {
+              return void json(res, {
+                ok: false,
+                code: 'NO_DELETABLE_FILE',
+                message: say(req, '当前地图尚未保存为工作区地图文件，无法删除', 'The current map is not saved as a workspace map file, so it cannot be deleted.'),
+                workDir,
+                mapsDir,
+                workspaceAvailable: true,
+                mapName: state.mapName ?? null,
+                projectPath: state.projectPath ?? null,
+                autoSave: state.autoSave ?? null,
+                maps: await listWorkspaceMaps(workDir, state.projectPath),
+              })
+            }
+
+            // 同一进程内其他会话仍绑定该文件时不允许删除，避免破坏另一个会话的工作状态。
+            for (const otherKey of store.keys()) {
+              if (otherKey === sessionKey) continue
+              const otherPath = store.get(otherKey)?.projectPath
+              if (otherPath && isDmapFileName(otherPath) && resolve(workDir, otherPath) === boundPath) {
+                return void json(res, {
+                  ok: false,
+                  code: 'MAP_IN_USE',
+                  message: say(req, '该地图文件正被另一个会话使用，请先切换或关闭该会话后再删除', 'This map file is currently in use by another session. Switch or close that session before deleting it.'),
+                  workDir,
+                  mapsDir,
+                  workspaceAvailable: true,
+                  mapName: state.mapName ?? null,
+                  projectPath: state.projectPath ?? null,
+                  autoSave: state.autoSave ?? null,
+                  maps: await listWorkspaceMaps(workDir, state.projectPath),
+                })
+              }
+            }
+
+            const fileExists = existsSync(boundPath)
+            if (fileExists && !(await isRealPathInsideWorkspace(mapsDir, boundPath))) {
+              return void fail(req, res, 403, 'PATH_OUTSIDE_WORKSPACE', '仅允许删除当前工作区 maps 目录下的地图', 'Only maps inside the current workspace maps directory can be deleted')
+            }
+
+            let deletion: { deleted: boolean }
+            try {
+              deletion = await deleteWorkspaceMapFiles(boundPath)
+            } catch (err) {
+              const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '删除工作区地图文件失败', 'Failed to delete workspace map file')
+              return void fail(req, res, 500, 'DELETE_FAILED', msg, msg)
+            }
+
+            const deletedMapName = state.mapName ?? basename(boundPath).replace(/\.dmap$/i, '')
+            const deletedRelativePath = workspaceRelativePath(workDir, boundPath) ?? `maps/${basename(boundPath)}`
+            resetSessionToBlankMap(state)
+            notifyStateChanged(sid, { bumpRev: true })
+            const maps = await listWorkspaceMaps(workDir, null)
+            return void json(res, {
+              ok: true,
+              action: 'delete',
+              deleted: deletion.deleted,
+              deletedPath: boundPath,
+              deletedRelativePath,
+              deletedMapName,
+              workDir,
+              mapsDir,
+              workspaceAvailable: true,
+              mapName: null,
+              projectPath: null,
+              autoSave: null,
+              maps,
+            })
+          }
+
           if (action === 'open') {
             if (!workDir) {
               return void json(res, {
                 ok: false,
                 code: 'NO_WORKSPACE',
-                message: '当前会话没有可用的工作空间目录，无法打开工作区地图',
+                message: say(req, '当前会话没有可用的工作空间目录，无法打开工作区地图', 'No workspace directory is available for this session; cannot open workspace maps.'),
                 workDir: null,
                 mapsDir: null,
                 mapName: state.mapName ?? null,
@@ -1047,19 +1196,20 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               })
             }
             const target = typeof body.path === 'string' ? body.path.trim() : ''
-            if (!target) return void jsonError(res, 400, '请提供要打开的工作区地图路径')
+            if (!target) return void fail(req, res, 400, 'workspace.path_required', '请提供要打开的工作区地图路径', 'Please provide the workspace map path to open')
             const mapsDir = resolveWorkspaceMapsDir(workDir)
             const resolvedTarget = resolve(mapsDir, target)
             if (!isDmapFileName(resolvedTarget)) {
-              return void jsonError(res, 400, '仅支持切换工作区内的 .dmap 地图文件')
+              return void fail(req, res, 400, 'workspace.dmap_only', '仅支持切换工作区内的 .dmap 地图文件', 'Only .dmap map files inside the workspace can be opened')
             }
             if (!(await isRealPathInsideWorkspace(mapsDir, resolvedTarget))) {
-              return void jsonError(res, 403, '仅允许打开当前工作区 maps 目录下的地图', 'PATH_OUTSIDE_WORKSPACE')
+              return void fail(req, res, 403, 'PATH_OUTSIDE_WORKSPACE', '仅允许打开当前工作区 maps 目录下的地图', 'Only maps inside the current workspace maps directory can be opened')
             }
             if (hasAutoSaveableContent(state) && resolve(state.projectPath ?? '') !== resolve(resolvedTarget)) {
               await flushWorkspaceAutoSave(sid, clientCwd).catch(() => {})
             }
             const parsed = await parseDmapProjectFromPath(resolvedTarget)
+            const workspaceLocale = requestLocale(req)
             const applied = await applyDmapProjectToState(parsed, state, sid, 'replace', {
               seqs,
               dropLayerResources,
@@ -1068,8 +1218,16 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               ingestBig: ingestBigGeojson,
               fileName: basename(resolvedTarget),
               resolvedProjectPath: resolvedTarget,
+              locale: workspaceLocale,
             })
-            await restoreMessagesFromSidecar(messages, sid, resolvedTarget).catch(() => {})
+            const localizedApplied = workspaceLocale === 'en'
+              ? {
+                  ...applied,
+                  notices: localizeRuntimeList(applied.notices, workspaceLocale) ?? applied.notices,
+                  message: localizeRuntimeText(applied.message, workspaceLocale),
+                }
+              : applied
+            await restoreMessagesFromSidecar(messages, sid, resolvedTarget, messagesLocaleOf(sid)).catch(() => {})
             const relativePath = workspaceRelativePath(workDir, resolvedTarget) ?? `maps/${basename(resolvedTarget)}`
             state.autoSave = { status: 'saved', updatedAt: Date.now(), relativePath }
             notifyStateChanged(sid, { bumpRev: true })
@@ -1078,16 +1236,17 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               ok: true,
               workDir,
               mapsDir,
-              ...applied,
+              ...localizedApplied,
               projectPath: state.projectPath,
               autoSave: state.autoSave,
               maps,
             })
           }
 
-          jsonError(res, 400, `未知工作区地图操作：${action || '(空)'}`)
+          fail(req, res, 400, 'workspace.unknown_action', `未知工作区地图操作：${action || '(空)'}`, `Unknown workspace map action: ${action || '(empty)'}`)
         } catch (err) {
-          jsonError(res, 400, err instanceof Error ? err.message : '操作工作区地图失败')
+          const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '操作工作区地图失败', 'Workspace map operation failed')
+          fail(req, res, 400, 'WORKSPACE_OPERATION_FAILED', msg, msg)
         }
       })()
     }),
@@ -1365,7 +1524,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       return
     }
     if (method !== 'POST') {
-      jsonError(res, 405, 'method not allowed')
+      fail(req, res, 405, 'METHOD_NOT_ALLOWED', 'method not allowed', 'method not allowed')
       return
     }
     let body: Record<string, unknown>
@@ -1373,7 +1532,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       const raw = await readBody(req, 32 * 1024)
       body = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {}
     } catch {
-      jsonError(res, 400, '请求体不是合法 JSON')
+      fail(req, res, 400, 'BAD_REQUEST', '请求体不是合法 JSON', 'Request body is not valid JSON')
       return
     }
     const action = typeof body.action === 'string' ? body.action.trim() : 'create'
@@ -1402,8 +1561,8 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         return
       }
       if (action === 'switch') {
-        if (!targetId) return void jsonError(res, 400, '请提供 sessionId')
-        if (!sessionRegistry.enabled) return void jsonError(res, 400, '当前运行模式未启用受控会话切换')
+        if (!targetId) return void fail(req, res, 400, 'SESSION_ID_REQUIRED', '请提供 sessionId', 'Please provide sessionId')
+        if (!sessionRegistry.enabled) return void fail(req, res, 400, 'SESSION_SWITCH_DISABLED', '当前运行模式未启用受控会话切换', 'Controlled session switching is not enabled in the current run mode')
         const rec = sessionRegistry.switchActive(targetId)
         if (rec.dehydrated) await rehydrateSession(rec.id)
         const snapshots = await listSessionSnapshots(dataDir)
@@ -1414,8 +1573,9 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         return
       }
       if (action === 'resume') {
-        if (!targetId) return void jsonError(res, 400, '请提供要恢复的 sessionId')
+        if (!targetId) return void fail(req, res, 400, 'SESSION_ID_REQUIRED', '请提供要恢复的 sessionId', 'Please provide the sessionId to resume')
         const resumed = await resumeSession(targetId, { activate, label })
+        if (!resumed.ok && resumed.error) resumed.error = localizedErrorText(resumed.error, requestLocale(req))
         const snapshots = await listSessionSnapshots(dataDir)
         json(res, {
           ...buildSessionListPayload(snapshots),
@@ -1426,7 +1586,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       }
       if (action === 'dehydrate') {
         const id = targetId || sessionRegistry.activeSessionId
-        if (!id) return void jsonError(res, 400, '请提供要休眠的 sessionId')
+        if (!id) return void fail(req, res, 400, 'SESSION_ID_REQUIRED', '请提供要休眠的 sessionId', 'Please provide the sessionId to dehydrate')
         const snap = await dehydrateSession(id)
         const snapshots = await listSessionSnapshots(dataDir)
         json(res, {
@@ -1436,7 +1596,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         return
       }
       if (action === 'close') {
-        if (!targetId) return void jsonError(res, 400, '请提供要关闭的 sessionId')
+        if (!targetId) return void fail(req, res, 400, 'SESSION_ID_REQUIRED', '请提供要关闭的 sessionId', 'Please provide the sessionId to close')
         if (sessionRegistry.enabled) {
           sessionRegistry.remove(targetId)
         }
@@ -1445,14 +1605,17 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         json(res, buildSessionListPayload(snapshots))
         return
       }
-      jsonError(res, 400, `未知会话动作：${action}`)
+      fail(req, res, 400, 'SESSION_UNKNOWN_ACTION', `未知会话动作：${action}`, `Unknown session action: ${action}`)
     } catch (err) {
       if (err instanceof SessionRegistryError) {
         const status = err.code === 'SESSION_NOT_FOUND' ? 404 : err.code === 'MAX_SESSIONS_REACHED' ? 429 : 400
-        jsonError(res, status, err.message, err.code)
+        const locale = requestLocale(req)
+        const en = sessionRegistryErrorText(err, locale)
+        fail(req, res, status, err.code, err.message, en)
         return
       }
-      jsonError(res, 500, err instanceof Error ? err.message : String(err))
+      const msg = localizedErrorText(err, requestLocale(req))
+      fail(req, res, 500, 'INTERNAL_ERROR', msg, msg)
     }
   }
 
@@ -1498,7 +1661,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         res.end(
           JSON.stringify({
             ok: false,
-            error: `会话「${sessionId}」与当前独立实例不匹配`,
+            error: say(req, `会话「${sessionId}」与当前独立实例不匹配`, `Session "${sessionId}" does not match the current standalone instance`),
             code: 'SESSION_MISMATCH',
             activeSessionId: sessionRegistry.activeSessionId ?? strictSessionId ?? null,
             instanceId,
@@ -1521,20 +1684,22 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     }
 
     if (isWebgisRouteBlocked(pathname)) {
-      return void jsonError(res, 503, 'WebGIS 插件已关闭')
+      return void fail(req, res, 503, 'WEBGIS_DISABLED', 'WebGIS 插件已关闭', 'The WebGIS plugin is disabled')
     }
 
     for (const r of routeDefs) {
       if (r.match(pathname, reqMethod)) {
         const state = stateFor(sessionId)
         const startedReqAt = performance.now()
-        observeRouteResponse(res, reqMethod, pathname, sessionId, startedReqAt)
+        const locale = requestLocale(req, url)
+        sessionLocales.set(sessionId?.trim() || 'anon', locale)
+        observeRouteResponse(res, reqMethod, pathname, sessionId, startedReqAt, locale)
         telemetry.observeRoute(pathname, reqMethod, sessionId, res)
         await r.h(req, res, url, pathname, sessionId, state, routeApi)
         return
       }
     }
-    notFound(res, 'unknown webgis route')
+    notFound(res, say(req, '未知 WebGIS 路由', 'Unknown WebGIS route'))
   }
 
   /** 捕获失败的 /webgis/* 请求并写入当前会话消息日志（路由显式记录过的响应会跳过）。 */
@@ -1544,6 +1709,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     pathname: string,
     sessionId: string | undefined,
     startedAt: number,
+    locale: 'zh' | 'en' = 'zh',
   ): void {
     if (!shouldObserveRoute(method, pathname)) return
     let captured = ''
@@ -1575,8 +1741,9 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
           bodyText: captured,
           durationMs: performance.now() - startedAt,
           ts: Date.now(),
+          locale,
         })
-        messages.record(sessionId, failure)
+        messages.record(sessionId, { ...failure, locale })
       } catch (err) {
         runtime.logger.warn?.('[webgis] messages route observer failed:', err)
       }

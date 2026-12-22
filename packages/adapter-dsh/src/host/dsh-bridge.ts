@@ -69,6 +69,8 @@ export interface DshBridgeOptions {
   resolveWorkdir?: (sessionId?: string, clientCwd?: string) => Promise<string | null>
   /** 数据目录（默认 `~/.dsh` 兼容历史配置文件路径）。 */
   dataDir?: string
+  /** 可选默认界面语言（工具结果/消息本地化；未传时 zh）。 */
+  locale?: 'zh' | 'en'
 }
 
 /** 将 DSH Context 适配为标准 @duckmap/core `HostRuntime`。 */
@@ -148,7 +150,7 @@ export function mountDuckMapOnDsh(
   opts: DshBridgeOptions = {},
 ): DuckMapApp {
   const runtime = createDshHostRuntime(ctx, opts)
-  const app = createDuckMapApp({ runtime, config })
+  const app = createDuckMapApp({ runtime, config, ...(opts.locale ? { defaultLocale: opts.locale } : {}) })
   const wrapTool = opts.wrapTool ?? ((spec: CoreToolSpec) => spec)
 
   // 1. 挂载全部 50+ 跨宿主工具

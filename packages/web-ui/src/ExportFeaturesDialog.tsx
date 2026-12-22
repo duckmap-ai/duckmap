@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 /**
  * 「导出要素」弹窗（对齐 RustGIS 简洁弹窗风格 + 多图层选中集规范）：
@@ -170,7 +171,7 @@ export function ExportFeaturesDialog(props: ExportFeaturesDialogProps): JSX.Elem
         ...(sel.rids ? { rids: sel.rids } : {}),
         ...(sel.serverSelectionId ? { serverSelectionId: sel.serverSelectionId } : {}),
       }))
-      const res = await fetch(sessionUrl(sessionId, '/webgis/export-selected-features'), {
+      const res = await apiFetch(sessionUrl(sessionId, '/webgis/export-selected-features'), {
         method: 'POST',
         headers: {
           'content-type': 'application/json',

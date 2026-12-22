@@ -16,7 +16,9 @@
  */
 import { join } from 'node:path'
 import { writeFileAtomic } from './fs-atomic.js'
-import { json, jsonError, readBody } from './http-utils.js'
+import { json, readBody } from './http-utils.js'
+import { fail, requestLocale, say, sayT } from './i18n.js'
+import { localizedErrorTextOr } from './runtime-error-i18n.js'
 import { getDuckDb } from './duckdb.js'
 import {
   getRenderConfig,
@@ -61,7 +63,7 @@ export const handleVisionConfigPost: RouteHandler = (req, res, _url, _pathname, 
       const baseURL = typeof data.baseURL === 'string' ? data.baseURL.trim() : ''
       const apiKeyEnv = typeof data.apiKeyEnv === 'string' ? data.apiKeyEnv.trim() : ''
       if (provider.length > 200 || model.length > 200 || apiKeyEnv.length > 200 || baseURL.length > 500) {
-        return jsonError(res, 400, '字段过长')
+        return fail(req, res, 400, 'FIELD_TOO_LONG', '字段过长', 'Field is too long')
       }
       const cur = api.visionCfg.get()
       if (!provider && !model) {
@@ -79,7 +81,8 @@ export const handleVisionConfigPost: RouteHandler = (req, res, _url, _pathname, 
       })
       json(res, { ok: true, provider, model })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -103,7 +106,7 @@ export const handleAmapConfigPost: RouteHandler = (req, res, _url, _pathname, _s
         return void json(res, { ok: true, ...amapView(cleared) })
       }
       const keyInput = typeof data.key === 'string' ? data.key.trim() : ''
-      if (keyInput.length > 500) return jsonError(res, 400, '密钥过长')
+      if (keyInput.length > 500) return fail(req, res, 400, 'FIELD_TOO_LONG', '密钥过长', 'Key is too long')
       const current = api.effectiveAmap()
       let key = current.key
       if (keyInput && !keyInput.includes('****') && keyInput !== amapView(current).keyMask) {
@@ -119,7 +122,8 @@ export const handleAmapConfigPost: RouteHandler = (req, res, _url, _pathname, _s
       })
       json(res, { ok: true, ...amapView(next) })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -136,7 +140,7 @@ export const handleTiandituConfigPost: RouteHandler = (req, res, _url, _pathname
       const raw = await readBody(req, 16 * 1024)
       const data = JSON.parse(raw) as Record<string, unknown>
       const keyInput = typeof data.key === 'string' ? data.key.trim() : ''
-      if (keyInput.length > 500) return jsonError(res, 400, '密钥过长')
+      if (keyInput.length > 500) return fail(req, res, 400, 'FIELD_TOO_LONG', '密钥过长', 'Key is too long')
       const current = api.effectiveTianditu()
       const vector = typeof data.vector === 'boolean' ? data.vector : current.vector
       const imagery = typeof data.imagery === 'boolean' ? data.imagery : current.imagery
@@ -156,7 +160,8 @@ export const handleTiandituConfigPost: RouteHandler = (req, res, _url, _pathname
       })
       json(res, { ok: true, ...tiandituView(next) })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -179,7 +184,7 @@ export const handleCartoConfigPost: RouteHandler = (req, res, _url, _pathname, _
         return void json(res, { ok: true, ...cartoView(cleared) })
       }
       const keyInput = typeof data.key === 'string' ? data.key.trim() : ''
-      if (keyInput.length > 500) return jsonError(res, 400, '密钥过长')
+      if (keyInput.length > 500) return fail(req, res, 400, 'FIELD_TOO_LONG', '密钥过长', 'Key is too long')
       const current = api.effectiveCarto()
       let key = current.key
       if (keyInput && !keyInput.includes('****') && keyInput !== cartoView(current).keyMask) {
@@ -195,7 +200,8 @@ export const handleCartoConfigPost: RouteHandler = (req, res, _url, _pathname, _
       })
       json(res, { ok: true, ...cartoView(next) })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -218,7 +224,7 @@ export const handleTile3DConfigPost: RouteHandler = (req, res, _url, _pathname, 
         cesiumIonToken = ''
       } else if (typeof data.cesiumIonToken === 'string') {
         const inp = data.cesiumIonToken.trim()
-        if (inp.length > 2048) return jsonError(res, 400, 'Cesium Ion Token 过长')
+        if (inp.length > 2048) return fail(req, res, 400, 'FIELD_TOO_LONG', 'Cesium Ion Token 过长', 'Cesium Ion Token is too long')
         if (inp && !inp.includes('****') && inp !== currentView.cesiumIonTokenMask) {
           await api.runtime.credentials.set(CESIUM_ION_TOKEN_REF, inp).catch((err: unknown) => {
             api.runtime.logger.warn?.('[webgis] Cesium Ion Token 写入凭据存储失败: %s', err instanceof Error ? err.message : String(err))
@@ -233,7 +239,7 @@ export const handleTile3DConfigPost: RouteHandler = (req, res, _url, _pathname, 
         googleMapsApiKey = ''
       } else if (typeof data.googleMapsApiKey === 'string') {
         const inp = data.googleMapsApiKey.trim()
-        if (inp.length > 512) return jsonError(res, 400, 'Google API Key 过长')
+        if (inp.length > 512) return fail(req, res, 400, 'FIELD_TOO_LONG', 'Google API Key 过长', 'Google API Key is too long')
         if (inp && !inp.includes('****') && inp !== currentView.googleMapsApiKeyMask) {
           await api.runtime.credentials.set(GOOGLE_3DTILES_KEY_REF, inp).catch((err: unknown) => {
             api.runtime.logger.warn?.('[webgis] Google 3D Tiles API Key 写入凭据存储失败: %s', err instanceof Error ? err.message : String(err))
@@ -255,7 +261,8 @@ export const handleTile3DConfigPost: RouteHandler = (req, res, _url, _pathname, 
       })
       json(res, { ok: true, ...tile3dView(next) })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -295,9 +302,11 @@ export const handlePostgisConfigPost: RouteHandler = (req, res, _url, _pathname,
         if (Number.isInteger(n) && n > 0) cluster[key] = n
       }
       if (host.length > 200 || database.length > 200 || user.length > 200 || password.length > 500) {
-        return jsonError(res, 400, '字段过长')
+        return fail(req, res, 400, 'FIELD_TOO_LONG', '字段过长', 'Field is too long')
       }
-      if (!host && !database) return jsonError(res, 400, '至少需要填写 host 与 database')
+      if (!host && !database) {
+        return fail(req, res, 400, 'postgis.missing_host', '至少需要填写 host 与 database', 'Host and database are required')
+      }
       const prevKey = configKey(api.effectivePostgis())
       const next: PostgisConfig = { host, database, user, ...(port ? { port } : {}) }
       if (Object.keys(cluster).length > 0) next.cluster = cluster
@@ -322,7 +331,8 @@ export const handlePostgisConfigPost: RouteHandler = (req, res, _url, _pathname,
       if (configKey(api.effectivePostgis()) !== prevKey) await api.db.clearSchema()
       json(res, { ok: true })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -335,19 +345,20 @@ export const handlePostgisAction: RouteHandler = (req, res, _url, _pathname, _se
       const data = JSON.parse(raw) as { action?: unknown }
       const action = typeof data.action === 'string' ? data.action : ''
       if (action === 'test') {
-        const r = await api.db.test()
-        json(res, { ok: r.ok, message: r.message })
+        const r = await api.db.test(requestLocale(req))
+        json(res, r)
       } else if (action === 'scan') {
-        const { tables, fromCache } = await api.db.ensureSchema(true)
-        json(res, { ok: true, tables: tables.length, fromCache, message: `数据库结构已重新读取：${tables.length} 个表/视图` })
+        const { tables, fromCache } = await api.db.ensureSchema(true, requestLocale(req))
+        json(res, { ok: true, tables: tables.length, fromCache, message: sayT(req, '数据库结构已重新读取：{n} 个表/视图', 'Database schema reloaded: {n} table(s)/view(s)', { n: tables.length }) })
       } else if (action === 'clear') {
         await api.db.clearSchema()
-        json(res, { ok: true, message: '数据库结构已清除（下次 AI 查库时会重新扫描）' })
+        json(res, { ok: true, message: say(req, '数据库结构已清除（下次 AI 查库时会重新扫描）', 'Database schema cache cleared (it will be rescanned on the next AI database query)') })
       } else {
-        jsonError(res, 400, '未知 action（test / scan / clear）')
+        fail(req, res, 400, 'BAD_REQUEST', '未知 action（test / scan / clear）', 'Unknown action (test / scan / clear)')
       }
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '数据库操作失败')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '数据库操作失败', 'Database operation failed')
+      fail(req, res, 400, 'postgis.action_failed', msg, msg)
     }
   })()
 }
@@ -375,7 +386,8 @@ export const handleRenderConfigPost: RouteHandler = (req, res, _url, _pathname, 
       })
       json(res, { ok: true, ...next, defaults: DEFAULT_RENDER_CONFIG })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '渲染配置参数无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '渲染配置参数无效', 'Invalid render config parameters')
+      fail(req, res, 400, 'render.invalid_config', msg, msg)
     }
   })()
 }

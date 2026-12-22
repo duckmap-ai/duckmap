@@ -320,7 +320,7 @@ test('multi-tab header export GeoJSON & add to map opens the export dialog and r
   const mapView = readFileSync(resolve(SRC, 'MapView.tsx'), 'utf8')
   assert.match(mapView, /const handleFeaturesExported = \(files: ExportedFeatureFile\[\]\): void => \{/)
   assert.match(mapView, /const addedToMap = files\.some\(\(f\) => Boolean\(f\.newLayerId\)\)/)
-  assert.match(mapView, /addedToMap \? `\$\{msg\}（已作为新图层加载）` : `\$\{msg\}（已保存到工作区）`/)
+  assert.match(mapView, /addedToMap\s*\n\s*\? uiText\(`\$\{msg\}（已作为新图层加载）`, `\$\{msg\} \(loaded as a new layer\)`\)\s*\n\s*: uiText\(`\$\{msg\}（已保存到工作区）`, `\$\{msg\} \(saved to workspace\)`\)/)
   assert.match(mapView, /if \(addedToMap\) \{[\s\S]*pollFpRef\.current = ''\s*\n\s*void pollNowRef\.current\?\.\(\)/)
   assert.match(mapView, /onExported=\{handleFeaturesExported\}/)
 })

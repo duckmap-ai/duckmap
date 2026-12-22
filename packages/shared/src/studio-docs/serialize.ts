@@ -10,6 +10,7 @@
  * `.nb` / `.dash` 文档的稳定序列化与解析（字段顺序固定、2 空格缩进、结尾换行）。
  * Stable serialization and parsing for `.nb` / `.dash` documents (fixed field order, 2-space indent, trailing newline).
  */
+import { pickLocalized, type DuckMapLocale } from '../locale.js'
 import {
   NB_FORMAT,
   DASH_FORMAT,
@@ -216,7 +217,7 @@ export type ParseDocResult<T> =
   | { ok: true; doc: T }
   | { ok: false; errors: DocValidationError[] }
 
-function parseJsonText(text: string): { ok: true; value: unknown } | { ok: false; errors: DocValidationError[] } {
+function parseJsonText(text: string, locale: DuckMapLocale = 'zh'): { ok: true; value: unknown } | { ok: false; errors: DocValidationError[] } {
   try {
     return { ok: true, value: JSON.parse(text) as unknown }
   } catch (err) {
@@ -225,31 +226,31 @@ function parseJsonText(text: string): { ok: true; value: unknown } | { ok: false
       errors: [{
         path: '$',
         code: 'JSON_PARSE',
-        message: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`,
+        message: pickLocalized(locale, `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`, `JSON parse failed: ${err instanceof Error ? err.message : String(err)}`),
       }],
     }
   }
 }
 
 /** 解析并校验 `.nb` 文本。 */
-export function parseNotebookText(text: string): ParseDocResult<NotebookFile> {
-  const parsed = parseJsonText(text)
+export function parseNotebookText(text: string, opts: { locale?: DuckMapLocale } = {}): ParseDocResult<NotebookFile> {
+  const parsed = parseJsonText(text, opts.locale)
   if (!parsed.ok) return parsed
-  return validateNotebookDoc(parsed.value)
+  return validateNotebookDoc(parsed.value, opts)
 }
 
 /** 解析并校验 `.dash` 文本。 */
-export function parseDashboardText(text: string): ParseDocResult<DashboardFile> {
-  const parsed = parseJsonText(text)
+export function parseDashboardText(text: string, opts: { locale?: DuckMapLocale } = {}): ParseDocResult<DashboardFile> {
+  const parsed = parseJsonText(text, opts.locale)
   if (!parsed.ok) return parsed
-  return validateDashboardDoc(parsed.value)
+  return validateDashboardDoc(parsed.value, opts)
 }
 
 /** 按类型解析文本（`.sql` 直接返回原文本）。 */
-export function parseDocText(kind: WorkspaceDocKind, text: string): ParseDocResult<string | NotebookFile | DashboardFile> {
+export function parseDocText(kind: WorkspaceDocKind, text: string, opts: { locale?: DuckMapLocale } = {}): ParseDocResult<string | NotebookFile | DashboardFile> {
   if (kind === 'sql') return { ok: true, doc: text }
-  if (kind === 'nb') return parseNotebookText(text)
-  return parseDashboardText(text)
+  if (kind === 'nb') return parseNotebookText(text, opts)
+  return parseDashboardText(text, opts)
 }
 
 /** 解析 JSON 文本用于编辑（不校验 schema；失败返回错误消息）。 */

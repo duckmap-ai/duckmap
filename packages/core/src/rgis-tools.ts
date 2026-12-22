@@ -159,6 +159,7 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
               ingestBig: ingestBigGeojson,
               fileName: resolved,
               resolvedProjectPath: resolved,
+              locale: exec.locale ?? 'zh',
             })
             if (mode === 'replace') {
               await deps.onDmapProjectOpened?.(exec.agent?.id, resolved, parsed.messagesSidecarText)
@@ -208,6 +209,7 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
             ingestBig: ingestBigGeojson,
             fileName: rawPath,
             ...(resolvedLocalPath ? { resolvedProjectPath: resolvedLocalPath } : {}),
+            locale: exec.locale ?? 'zh',
           })
           if (mode === 'replace') {
             await deps.onDmapProjectOpened?.(exec.agent?.id, resolvedLocalPath ?? '', parsedDmap.messagesSidecarText)
@@ -239,6 +241,7 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
           ...deps,
           ingestBig: ingestBigGeojson,
           fileName: rawPath,
+          locale: exec.locale ?? 'zh',
         })
         if (mode === 'replace') {
           // .rgispkg 便携包只读打开，不绑定原压缩包路径；后续编辑自动保存到工作区 .dmap
@@ -246,7 +249,7 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
           st.projectFormat = null
         }
         if (deps.referenceOnImport?.() !== false) {
-          st.referencePrompt = buildSessionReferencePrompt(parsed.dsh, exec.agent?.id, deps.seqs.referenceSeq + 1)
+          st.referencePrompt = buildSessionReferencePrompt(parsed.dsh, exec.agent?.id, deps.seqs.referenceSeq + 1, exec.locale ?? 'zh')
           if (st.referencePrompt) deps.seqs.referenceSeq += 1
         } else {
           st.referencePrompt = null
@@ -372,6 +375,7 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
         const serialized = await serializeRgisProject(st, {
           projectName: name,
           format,
+          locale: exec.locale ?? 'zh',
           ...(workDirForZip ? { workDir: workDirForZip } : {}),
           overlayServices: services,
           ...(st.basemap ? { basemap: st.basemap } : {}),

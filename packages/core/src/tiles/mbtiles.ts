@@ -16,7 +16,7 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { statSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { combineGeometryKinds } from '@duckmap/shared/tile-style'
-import { TileArchiveError, errMessage } from './errors.js'
+import { TileArchiveError, errMessage, errMessageEn } from './errors.js'
 import { discoverVectorLayers, decompressTileBytes, isGzipBytes, parseVectorTile } from './mvt.js'
 import { mergeFields, normalizeFormatName, normalizeVectorLayersMeta, parseBounds, parseInt0 } from './meta.js'
 import type { TileFormat, TileKind, TileMetadata, TileVectorLayerMeta, VectorTileGeometryKind } from './types.js'
@@ -69,20 +69,20 @@ export async function openMbtiles(filePath: string): Promise<MbtilesHandle> {
   try {
     fileStat = await stat(filePath)
   } catch {
-    throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', `找不到 MBTiles 文件：${filePath}`)
+    throw new TileArchiveError('TILE_ARCHIVE_NOT_FOUND', `找不到 MBTiles 文件：${filePath}`, `MBTiles file not found: ${filePath}`)
   }
   if (!fileStat.isFile()) {
-    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `MBTiles 路径不是文件：${filePath}`)
+    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `MBTiles 路径不是文件：${filePath}`, `MBTiles path is not a file: ${filePath}`)
   }
   if (fileStat.size < 100) {
-    throw new TileArchiveError('TILE_ARCHIVE_INVALID', '该 MBTiles 文件为空或已损坏')
+    throw new TileArchiveError('TILE_ARCHIVE_INVALID', '该 MBTiles 文件为空或已损坏', 'The MBTiles file is empty or corrupt')
   }
   let db: DatabaseSync
   try {
     db = new DatabaseSync(filePath, { readOnly: true })
     db.exec('PRAGMA query_only = ON')
   } catch (err) {
-    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `无法以只读方式打开 MBTiles：${errMessage(err)}`)
+    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `无法以只读方式打开 MBTiles：${errMessage(err)}`, `Failed to open MBTiles read-only: ${errMessageEn(err)}`)
   }
 
   let closed = false
@@ -103,20 +103,20 @@ export async function openMbtiles(filePath: string): Promise<MbtilesHandle> {
       const row = db.prepare("SELECT type FROM sqlite_master WHERE name = 'tiles' AND type IN ('table', 'view') LIMIT 1").get() as { type?: string } | undefined
       tilesKind = row?.type ?? null
     } catch (err) {
-      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `该 MBTiles 不含瓦片表或瓦片为空（${errMessage(err)}）`)
+      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `该 MBTiles 不含瓦片表或瓦片为空（${errMessage(err)}）`, `The MBTiles file has no tiles table or contains no tiles (${errMessageEn(err)})`)
     }
     if (!tilesKind) {
-      throw new TileArchiveError('TILE_ARCHIVE_INVALID', '该 MBTiles 不含瓦片表或瓦片为空')
+      throw new TileArchiveError('TILE_ARCHIVE_INVALID', '该 MBTiles 不含瓦片表或瓦片为空', 'The MBTiles file has no tiles table or contains no tiles')
     }
     let tileCount = 0
     try {
       const row = db.prepare('SELECT COUNT(*) AS c FROM tiles').get() as { c?: number | bigint } | undefined
       tileCount = Number(row?.c ?? 0)
     } catch (err) {
-      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `该 MBTiles 不含瓦片表或瓦片为空（${errMessage(err)}）`)
+      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `该 MBTiles 不含瓦片表或瓦片为空（${errMessage(err)}）`, `The MBTiles file has no tiles table or contains no tiles (${errMessageEn(err)})`)
     }
     if (!Number.isFinite(tileCount) || tileCount <= 0) {
-      throw new TileArchiveError('TILE_ARCHIVE_INVALID', '该 MBTiles 不含瓦片表或瓦片为空')
+      throw new TileArchiveError('TILE_ARCHIVE_INVALID', '该 MBTiles 不含瓦片表或瓦片为空', 'The MBTiles file has no tiles table or contains no tiles')
     }
 
     // 2) 读 metadata 表（可能不存在，容错）/ Read metadata table (may be absent; tolerate)
@@ -171,7 +171,7 @@ export async function openMbtiles(filePath: string): Promise<MbtilesHandle> {
       }
     }
     if (!format) {
-      throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `无法识别 MBTiles 瓦片格式（metadata.format=${meta.format ?? '未设置'}）`)
+      throw new TileArchiveError('TILE_FORMAT_UNSUPPORTED', `无法识别 MBTiles 瓦片格式（metadata.format=${meta.format ?? '未设置'}）`, `Unrecognized MBTiles tile format (metadata.format=${meta.format ?? 'unset'})`)
     }
     const tileKind: TileKind = format === 'pbf' ? 'vector' : 'raster'
 
@@ -243,7 +243,7 @@ export async function openMbtiles(filePath: string): Promise<MbtilesHandle> {
     try {
       stmtGet = db.prepare('SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ? LIMIT 1')
     } catch (err) {
-      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `MBTiles tiles 表结构无效：${errMessage(err)}`)
+      throw new TileArchiveError('TILE_ARCHIVE_INVALID', `MBTiles tiles 表结构无效：${errMessage(err)}`, `Invalid MBTiles tiles table schema: ${errMessageEn(err)}`)
     }
 
     const tms = scheme === 'tms'
@@ -298,7 +298,7 @@ export async function openMbtiles(filePath: string): Promise<MbtilesHandle> {
   } catch (err) {
     closeDb()
     if (err instanceof TileArchiveError) throw err
-    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `读取 MBTiles 失败：${errMessage(err)}`)
+    throw new TileArchiveError('TILE_ARCHIVE_INVALID', `读取 MBTiles 失败：${errMessage(err)}`, `Failed to read MBTiles: ${errMessageEn(err)}`)
   }
 }
 

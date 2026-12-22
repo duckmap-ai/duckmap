@@ -11,6 +11,7 @@
  * Process-wide global layer clipboard (supports intra- and cross-session paste, preserved across session switches) + layer metadata inspection utilities.
  */
 import type { FeatureCollection } from 'geojson'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 import { makeResultLayer, type DisplayMode, type GisLayer, type LayerReloadSource, type RasterLayerSpec } from './geo-processing.js'
 import type { WebgisState } from './session-state.js'
 import { DEFAULT_LAYER_WHERE, parseWhereExpr, evaluateWhereExpr, normalizeLayerWhere } from './where-expr.js'
@@ -105,12 +106,16 @@ function deepClone<T>(v: T): T {
 }
 
 /** 将指定图层深拷贝到进程级全局剪贴板（不依赖原图层或原会话的 DuckDB 句柄，跨会话安全）。 / Deep-clone a layer into the process-wide global clipboard (independent of original DuckDB handles, cross-session safe). */
-export function copyLayerToClipboard(layer: GisLayer): LayerClipboardSummary {
+export function copyLayerToClipboard(layer: GisLayer, locale: DuckMapLocale = 'zh'): LayerClipboardSummary {
   if (layer.mode === 'tile3d') {
-    throw new Error('3D Tiles 图层暂不支持复制粘贴')
+    throw new Error(pickLocalized(locale, '3D Tiles 图层暂不支持复制粘贴', 'Copying 3D Tiles layers is not supported'))
   }
   if (layer.mode === 'tile') {
-    throw new Error('瓦片图层暂不支持复制粘贴（令牌不可复制，请重新加载源文件）')
+    throw new Error(pickLocalized(
+      locale,
+      '瓦片图层暂不支持复制粘贴（令牌不可复制，请重新加载源文件）',
+      'Copying tile layers is not supported (tokens cannot be copied; reload the source file)',
+    ))
   }
   globalClipboard = {
     name: layer.name,
@@ -154,16 +159,18 @@ export function clearLayerClipboard(): void {
 export function pasteLayerFromClipboard(
   state: WebgisState,
   afterLayerId?: string,
+  locale: DuckMapLocale = 'zh',
 ): GisLayer | null {
   if (!globalClipboard) return null
   const clip = globalClipboard
   const id = `copy_${Date.now().toString(36)}_${++copyLayerSeq}`
-  const baseName = clip.name.replace(/\s*副本(\s*\d+)?$/, '').trim() || clip.name
-  let candidateName = `${baseName} 副本`
+  const suffix = pickLocalized(locale, '副本', 'Copy')
+  const baseName = clip.name.replace(/\s*(?:副本|Copy)(?:\s*\d+)?$/, '').trim() || clip.name
+  let candidateName = `${baseName} ${suffix}`
   const existingNames = new Set(state.layers.map((l) => l.name))
   let idx = 2
   while (existingNames.has(candidateName)) {
-    candidateName = `${baseName} 副本 ${idx++}`
+    candidateName = `${baseName} ${suffix} ${idx++}`
   }
 
   const targetIdx = afterLayerId ? state.layers.findIndex((l) => l.id === afterLayerId) : -1
@@ -291,70 +298,106 @@ const PRESET_NAME_ZH: Record<string, string> = {
   'royal-prism': '优雅紫韵',
 }
 
+const CLASSIFY_METHOD_LABELS_EN: Record<string, string> = {
+  jenks: 'Natural breaks',
+  quantile: 'Quantile',
+  equal: 'Equal interval',
+  category: 'Category',
+  manual: 'Manual breaks',
+}
+
+const CHART_TYPE_LABELS_EN: Record<string, string> = {
+  pie: 'Pie',
+  bar: 'Bar',
+}
+
+const PRESET_NAME_EN: Record<string, string> = {
+  'simple-line': 'Simple Line',
+  'colorful-border': 'Colorful Border',
+  'cyber-neon': 'Cyber Neon',
+  'aurora-ice': 'Aurora Ice',
+  'forest-earth': 'Forest Earth',
+  'warm-sunset': 'Warm Sunset',
+  'high-contrast': 'High Contrast',
+  'royal-prism': 'Royal Prism',
+}
+
 /** 归纳图层的符号系统配置为一句可读摘要。 / Summarize a layer's symbology configuration into a single readable phrase. */
-function summarizeSymbology(layer: GisLayer): string {
+function summarizeSymbology(layer: GisLayer, locale: DuckMapLocale = 'zh'): string {
   if (layer.mode === 'tile' && layer.tile) {
     if (layer.tile.tileKind === 'vector') {
       const total = layer.tile.sublayers?.length ?? 0
       const visible = layer.tile.sublayers?.filter((s) => s.visible !== false).length ?? 0
-      return `矢量瓦片 (${total} 个子图层，${visible} 个可见)`
+      return pickLocalized(locale, `矢量瓦片 (${total} 个子图层，${visible} 个可见)`, `Vector tiles (${total} sublayers, ${visible} visible)`)
     }
-    return '栅格瓦片'
+    return pickLocalized(locale, '栅格瓦片', 'Raster tiles')
   }
   if (layer.thematic) {
     const t = layer.thematic
-    const methodLabel = CLASSIFY_METHOD_LABELS[t.method] ?? t.method
+    const methodLabel = pickLocalized(locale, CLASSIFY_METHOD_LABELS[t.method] ?? t.method, CLASSIFY_METHOD_LABELS_EN[t.method] ?? t.method)
     if (t.method === 'category') {
-      return `分类色彩: ${t.field} (${(t.categories ?? []).length} 类)`
+      return pickLocalized(
+        locale,
+        `分类色彩: ${t.field} (${(t.categories ?? []).length} 类)`,
+        `Categorical colors: ${t.field} (${(t.categories ?? []).length} classes)`,
+      )
     }
-    return `分级色彩: ${t.field} (${methodLabel}, ${t.colors.length} 级)`
+    return pickLocalized(
+      locale,
+      `分级色彩: ${t.field} (${methodLabel}, ${t.colors.length} 级)`,
+      `Graduated colors: ${t.field} (${methodLabel}, ${t.colors.length} classes)`,
+    )
   }
   if (layer.chartSymbol?.enabled) {
-    const typeLabel = CHART_TYPE_LABELS[layer.chartSymbol.type] ?? layer.chartSymbol.type
+    const typeLabel = pickLocalized(locale, CHART_TYPE_LABELS[layer.chartSymbol.type] ?? layer.chartSymbol.type, CHART_TYPE_LABELS_EN[layer.chartSymbol.type] ?? layer.chartSymbol.type)
     const fieldCount = layer.chartSymbol.fields.length
-    return `图表符号: ${typeLabel} (${fieldCount} 个字段)`
+    return pickLocalized(locale, `图表符号: ${typeLabel} (${fieldCount} 个字段)`, `Chart symbols: ${typeLabel} (${fieldCount} fields)`)
   }
   if (layer.visualStyle) {
-    const presetName = PRESET_NAME_ZH[layer.visualStyle.presetId] ?? layer.visualStyle.presetId
-    return `预设样式: ${presetName}`
+    const presetName = pickLocalized(locale, PRESET_NAME_ZH[layer.visualStyle.presetId] ?? layer.visualStyle.presetId, PRESET_NAME_EN[layer.visualStyle.presetId] ?? layer.visualStyle.presetId)
+    return pickLocalized(locale, `预设样式: ${presetName}`, `Style preset: ${presetName}`)
   }
-  return '单符号'
+  return pickLocalized(locale, '单符号', 'Single symbol')
 }
 
 /** 归纳图层的保存位置/数据来源为一句可读描述。 / Summarize a layer's storage location / data origin into a readable phrase. */
-function summarizeOrigin(layer: GisLayer): string {
+function summarizeOrigin(layer: GisLayer, locale: DuckMapLocale = 'zh'): string {
+  const en = locale === 'en'
   if (layer.mode === 'tile' && layer.tile) {
     const prov = layer.tile.provider === 'mbtiles' ? 'MBTiles' : 'PMTiles'
-    const kind = layer.tile.tileKind === 'vector' ? '矢量' : '栅格'
+    const kind = layer.tile.tileKind === 'vector' ? (en ? 'vector' : '矢量') : (en ? 'raster' : '栅格')
     const src = layer.tile.sourcePath ?? layer.sourcePath
-    return `本地${kind}瓦片 (${prov}${src ? `: ${src}` : ''})`
+    return en
+      ? `Local ${kind} tiles (${prov}${src ? `: ${src}` : ''})`
+      : `本地${kind}瓦片 (${prov}${src ? `: ${src}` : ''})`
   }
   if (layer.mode === 'raster' && layer.raster) {
-    return layer.source === 'online-raster' ? '在线栅格服务' : '栅格瓦片服务'
+    if (layer.source === 'online-raster') return pickLocalized(locale, '在线栅格服务', 'Online raster service')
+    return pickLocalized(locale, '栅格瓦片服务', 'Raster tile service')
   }
   if (layer.mode === 'tile3d' && layer.tile3d) {
     const prov = layer.tile3d.provider
-    if (layer.tile3d.sourcePath) return `3D Tiles (本地: ${layer.tile3d.sourcePath})`
+    if (layer.tile3d.sourcePath) return pickLocalized(locale, `3D Tiles (本地: ${layer.tile3d.sourcePath})`, `3D Tiles (local: ${layer.tile3d.sourcePath})`)
     if (prov === 'cesium-ion') return '3D Tiles (Cesium Ion)'
-    if (prov === 'google') return '3D Tiles (Google 实景)'
-    return '3D Tiles 服务'
+    if (prov === 'google') return pickLocalized(locale, '3D Tiles (Google 实景)', '3D Tiles (Google Photorealistic)')
+    return pickLocalized(locale, '3D Tiles 服务', '3D Tiles service')
   }
   if (layer.duckTable) {
-    return `DuckDB 内存表: ${layer.duckTable}`
+    return pickLocalized(locale, `DuckDB 内存表: ${layer.duckTable}`, `DuckDB in-memory table: ${layer.duckTable}`)
   }
   switch (layer.source) {
-    case 'postgis': return 'PostGIS 查询结果'
-    case 'dataset': return '基础数据集'
-    case 'gis-result': return '空间分析结果'
-    case 'import': return '本地文件导入'
-    case 'csv': return '本地 CSV 导入'
-    case 'geojson': return 'GeoJSON 导入'
-    case 'shp': return 'Shapefile 导入'
-    case 'draw': return '绘制要素'
-    case 'rgis': case 'project': return 'RustGIS 工程导入'
-    case 'copy': return '剪贴板粘贴'
-    case 'online-url': case 'online-raster': case 's3': return '在线服务导入'
-    default: return layer.source || '内存'
+    case 'postgis': return pickLocalized(locale, 'PostGIS 查询结果', 'PostGIS query result')
+    case 'dataset': return pickLocalized(locale, '基础数据集', 'Base dataset')
+    case 'gis-result': return pickLocalized(locale, '空间分析结果', 'Spatial analysis result')
+    case 'import': return pickLocalized(locale, '本地文件导入', 'Local file import')
+    case 'csv': return pickLocalized(locale, '本地 CSV 导入', 'Local CSV import')
+    case 'geojson': return pickLocalized(locale, 'GeoJSON 导入', 'GeoJSON import')
+    case 'shp': return pickLocalized(locale, 'Shapefile 导入', 'Shapefile import')
+    case 'draw': return pickLocalized(locale, '绘制要素', 'Drawn features')
+    case 'rgis': case 'project': return pickLocalized(locale, 'RustGIS 工程导入', 'RustGIS project import')
+    case 'copy': return pickLocalized(locale, '剪贴板粘贴', 'Pasted from clipboard')
+    case 'online-url': case 'online-raster': case 's3': return pickLocalized(locale, '在线服务导入', 'Online service import')
+    default: return layer.source || pickLocalized(locale, '内存', 'In-memory')
   }
 }
 
@@ -377,7 +420,7 @@ function sourceNameOf(layer: GisLayer): string | undefined {
 }
 
 /** 构造右键「属性...」弹窗所需的完整图层元数据与字段结构。 / Build full layer metadata and field schema for the layer "Properties..." dialog. */
-export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
+export function inspectLayerMetadata(layer: GisLayer, locale: DuckMapLocale = 'zh'): LayerMetadataResponse {
   const feats = (layer.geojson?.features ?? []).slice(0, 120)
   const colValues = new Map<string, unknown[]>()
   for (const f of feats) {
@@ -400,7 +443,7 @@ export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
       for (const f of sl.fields ?? []) {
         if (seen.has(f)) continue
         seen.add(f)
-        fields.push({ name: f, type: 'String', sample: `子图层 ${sl.label ?? sl.id}` })
+        fields.push({ name: f, type: 'String', sample: pickLocalized(locale, `子图层 ${sl.label ?? sl.id}`, `Sublayer ${sl.label ?? sl.id}`) })
       }
     }
   } else {
@@ -432,8 +475,8 @@ export function inspectLayerMetadata(layer: GisLayer): LayerMetadataResponse {
     ...(layer.tile3d ? { tile3d: layer.tile3d } : {}),
     ...(layer.tile ? { tile: layer.tile } : {}),
     ...(layer.sourceGroup ? { sourceGroup: layer.sourceGroup } : {}),
-    symbologySummary: summarizeSymbology(layer),
-    origin: summarizeOrigin(layer),
+    symbologySummary: summarizeSymbology(layer, locale),
+    origin: summarizeOrigin(layer, locale),
     selectable: layer.selectable !== false,
     showLegend: layer.showLegend !== false,
     ...(layer.zoomRange ? { zoomRange: layer.zoomRange } : {}),

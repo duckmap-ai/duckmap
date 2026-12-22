@@ -13,6 +13,8 @@
 :global(:root) {
   --dm-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --dm-vibrancy: saturate(180%) blur(20px);
+  --dm-app-bg: #050607;
+  --dm-app-text: #ececee;
   --dm-panel-bg: rgba(28, 32, 42, 0.84);
   --dm-panel-bg-strong: rgba(28, 32, 42, 0.92);
   --dm-panel-bg-opaque: rgba(24, 28, 38, 0.97);
@@ -67,6 +69,11 @@
   --dm-brand-cyan-border: rgba(46, 211, 198, 0.55);
   --dm-brand-cyan-text: #2ed3c6;
   --dm-brand-cyan-ink: #0b1220;
+  --dm-accent-border: rgba(10, 132, 255, 0.45);
+  --dm-on-accent: #ffffff;
+  --dm-success: #34d399;
+  --dm-success-bg: rgba(52, 211, 153, 0.16);
+  --dm-success-border: rgba(52, 211, 153, 0.42);
   --dm-amber: #fbbf24;
   --dm-amber-border: #f59e0b;
   --dm-amber-bg: rgba(245, 158, 11, 0.16);
@@ -155,6 +162,11 @@
   --dm-brand-cyan-border: rgba(14, 158, 150, 0.45);
   --dm-brand-cyan-text: #0e9e96;
   --dm-brand-cyan-ink: #ffffff;
+  --dm-accent-border: rgba(0, 122, 255, 0.32);
+  --dm-on-accent: #ffffff;
+  --dm-success: #059669;
+  --dm-success-bg: rgba(5, 150, 105, 0.10);
+  --dm-success-border: rgba(5, 150, 105, 0.34);
   --dm-amber: #d97706;
   --dm-amber-border: #d97706;
   --dm-amber-bg: rgba(217, 119, 6, 0.11);
@@ -246,7 +258,17 @@
   inset: 0;
   overflow: hidden;
   display: flex;
-  flex-direction: row;
+  flex-direction: column;
+}
+
+/* 工作区：地图 + 右侧/底部停靠面板（符号系统 / 看板/网页）；SQL Studio 半屏时整体位于工作区下方 / Workspace: map + right/bottom docked panels (symbology / dashboard-web); SQL Studio half mode sits below the whole workspace */
+.mapWorkspace {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
 }
 
 .mapViewSplitRight {
@@ -257,7 +279,7 @@
   flex-direction: column;
 }
 
-/* SQL Console 半屏打开时：地图在上、工作台在下（纵向布局） / SQL Console half-screen: map on top, workbench below */
+/* SQL Console 半屏打开时：工作区在上、控制台在下（纵向布局） / SQL Console half-screen: workspace on top, console below */
 .mapViewStudioHalf {
   flex-direction: column;
 }
@@ -272,17 +294,22 @@
   align-items: center;
   justify-content: center;
   min-height: 120px;
-  color: #1d4ed8;
+  color: var(--dm-accent-text);
   font-size: 12px;
-  background: #f8fafc;
-  border-top: 1px solid rgba(15, 23, 42, 0.12);
+  background: var(--dm-panel-bg-strong);
+  border-top: 1px solid var(--dm-border);
 }
 
 .layerSqlStudioBtn {
-  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
-  color: #ffffff !important;
-  border-color: #1d4ed8 !important;
+  background: var(--dm-accent-bg) !important;
+  color: var(--dm-on-accent) !important;
+  border-color: var(--dm-accent-bg) !important;
   font-weight: 600;
+}
+
+.layerSqlStudioBtn:hover {
+  background: var(--dm-accent-bg-hover) !important;
+  border-color: var(--dm-accent-bg-hover) !important;
 }
 
 .mapStage {
@@ -747,9 +774,9 @@
   height: 22px;
   padding: 0;
   border-radius: 5px;
-  border: 1px solid var(--dm-brand-cyan-border);
-  background: var(--dm-brand-cyan-soft);
-  color: var(--dm-brand-cyan);
+  border: 1px solid var(--dm-success-border);
+  background: var(--dm-success-bg);
+  color: var(--dm-success);
   cursor: default;
 }
 
@@ -777,6 +804,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.workbenchTutorSlot {
+  flex: none;
+  display: flex;
+  align-items: center;
 }
 
 .workbenchBtn {
@@ -941,8 +974,8 @@
 }
 
 .mapMenuGroup .autoSavePill:hover {
-  border-color: var(--dm-brand-cyan-border);
-  background: var(--dm-brand-cyan-soft);
+  border-color: var(--dm-accent-border);
+  background: var(--dm-accent-soft);
 }
 
 .mapMenuGroup .autoSavePillWarn,
@@ -1092,9 +1125,9 @@
   height: 18px;
   padding: 0 6.5px;
   border-radius: 999px;
-  background: var(--dm-brand-cyan);
-  border: 1px solid var(--dm-brand-cyan);
-  color: var(--dm-brand-cyan-ink);
+  background: var(--dm-accent-bg);
+  border: 1px solid var(--dm-accent-bg);
+  color: var(--dm-on-accent);
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1275,9 +1308,9 @@
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid var(--dm-brand-cyan-border);
-  background: var(--dm-brand-cyan-soft);
-  color: var(--dm-brand-cyan);
+  border: 1px solid var(--dm-accent-border);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
   font-size: 10px;
   font-weight: 600;
   line-height: 1.3;
@@ -1286,9 +1319,9 @@
 }
 
 .autoSavePill:hover {
-  background: var(--dm-brand-cyan);
-  border-color: var(--dm-brand-cyan);
-  color: var(--dm-brand-cyan-ink);
+  background: var(--dm-accent-bg);
+  border-color: var(--dm-accent-bg);
+  color: var(--dm-on-accent);
 }
 
 .autoSavePillDot {
@@ -1402,9 +1435,9 @@
   height: 17px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--dm-brand-cyan);
-  border: 1px solid var(--dm-brand-cyan);
-  color: var(--dm-brand-cyan-ink);
+  background: var(--dm-accent-bg);
+  border: 1px solid var(--dm-accent-bg);
+  color: var(--dm-on-accent);
   font-size: 10.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1697,28 +1730,172 @@
   padding: 4px;
 }
 
-/* ============ 地图样式抽屉（与属性抽屉互斥，全局唯一） / Map style drawer (mutually exclusive with the attribute drawer; globally unique) ============ */
+/* ============ 右侧停靠面板标准 chrome（对齐 SQL Console 风格） / Standard docked panel chrome (aligned with SQL Console) ============ */
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--dm-border);
+  background: var(--dm-panel-bg-strong);
+  color: var(--dm-text);
+  user-select: none;
+}
+
+.panelTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+  color: var(--dm-text);
+}
+
+.panelBrand {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--dm-brand-gold);
+  color: var(--dm-brand-navy);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.panelTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--dm-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.panelChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 190px;
+  min-width: 0;
+  padding: 0 7px;
+  border: 1px solid var(--dm-border);
+  border-radius: 4px;
+  background: var(--dm-surface);
+  color: var(--dm-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+.panelChip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panelHeaderSpacer {
+  flex: 1 1 auto;
+}
+
+.panelHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.panelHeaderBtn {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--dm-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dm-text-body);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease;
+}
+
+.panelHeaderBtn:hover:not(:disabled) {
+  background: var(--dm-surface-hover);
+  color: var(--dm-text);
+}
+
+.panelHeaderBtn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.panelHeaderBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.panelHeaderBtnActive {
+  border-color: var(--dm-accent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+}
+
+/* ============ 地图样式抽屉（与属性抽屉互斥；右侧停靠，与看板/网页面板互斥） / Map style drawer (mutually exclusive with attribute drawer; right-docked, mutually exclusive with dashboard/web panel) ============ */
 
 .styleDrawer {
-  position: absolute;
-  right: 12px;
-  top: 56px;
-  bottom: 12px;
+  position: relative;
+  flex: 0 0 auto;
   width: 320px;
-  max-width: calc(100% - 24px);
-  z-index: 20;
+  min-width: 260px;
+  max-width: 65%;
+  height: 100%;
+  z-index: 26;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
   background: var(--dm-panel-bg-strong);
-  border: 1px solid var(--dm-border);
-  box-shadow: var(--dm-specular), var(--dm-shadow);
+  border-left: 1px solid var(--dm-border);
+  box-shadow: var(--dm-specular);
   backdrop-filter: var(--dm-vibrancy);
   font-family: var(--dm-font);
   color: var(--dm-text);
   overflow: hidden;
   user-select: none;
   animation: dmPanelIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.styleDrawerHeader {
+  background: var(--dm-panel-bg-strong);
+}
+
+.styleModeParams {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dm-border-subtle);
+  background: var(--dm-surface-2);
+}
+
+.styleModeParamsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
 }
 
 .styleDrawerBody {
@@ -2573,7 +2750,7 @@
 }
 
 .settingsDrawerClose:focus-visible {
-  outline: 2px solid var(--dm-brand-cyan, #2ed3c6);
+  outline: 2px solid var(--dm-accent, #0a84ff);
   outline-offset: -1px;
 }
 
@@ -2630,7 +2807,7 @@
 }
 
 .settingsHeader:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
+  outline: 2px solid var(--dm-accent, #0a84ff);
   outline-offset: -2px;
 }
 
@@ -2727,9 +2904,9 @@
 
 .settingsFieldBadge {
   white-space: nowrap;
-  background: var(--dsw-alias-bg-module-platform, var(--dm-brand-cyan-soft));
-  color: var(--dsw-alias-label-secondary, var(--dm-brand-cyan-text));
-  border: 1px solid var(--dm-brand-cyan-border, transparent);
+  background: var(--dm-accent-soft);
+  color: var(--dm-accent-text);
+  border: 1px solid var(--dm-accent-border);
   border-radius: 999px;
   padding: 1px 6px;
   font-size: 10.5px;
@@ -2775,8 +2952,8 @@
 }
 
 .settingsFieldInput:focus-visible {
-  border-color: var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
-  box-shadow: 0 0 0 2px var(--dm-brand-cyan-soft, rgba(46, 211, 198, 0.2));
+  border-color: var(--dm-accent);
+  box-shadow: 0 0 0 3px var(--dm-accent-ring);
   outline: none;
 }
 
@@ -2826,7 +3003,7 @@
   line-height: 1.45;
 }
 .settingsAbout a {
-  color: var(--dm-brand-cyan-text, inherit);
+  color: var(--dm-accent-text, inherit);
   text-decoration: none;
 }
 .settingsAbout a:hover {
@@ -2914,8 +3091,8 @@
 
 .settingsSegBtnActive,
 .settingsSegBtnActive:hover {
-  background: var(--dm-brand-cyan);
-  color: var(--dm-brand-cyan-ink);
+  background: var(--dm-accent-bg);
+  color: var(--dm-on-accent);
   font-weight: 600;
 }
 
@@ -2980,8 +3157,8 @@
 }
 
 .settingsSave {
-  background: var(--dsw-alias-label-primary, var(--dm-brand-cyan, #2ed3c6));
-  color: var(--dsw-alias-bg-layer-3, var(--dm-brand-cyan-ink, #0b1220));
+  background: var(--dm-accent-bg);
+  color: var(--dm-on-accent);
   font-weight: 600;
 }
 
@@ -2997,7 +3174,7 @@
 
 .settingsDiscard:focus-visible,
 .settingsSave:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
+  outline: 2px solid var(--dm-accent, #0a84ff);
   outline-offset: 1px;
 }
 
@@ -3073,13 +3250,13 @@
 }
 
 .settingsSwitch[data-on='true'] {
-  background: var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
-  border-color: var(--dsw-alias-brand-primary, var(--dm-brand-cyan, #2ed3c6));
+  background: var(--dm-accent-bg);
+  border-color: var(--dm-accent-bg);
 }
 
 .settingsSwitch[data-on='true']::before {
   transform: translateX(16px);
-  background: var(--dm-brand-cyan-ink, #0b1220);
+  background: var(--dm-on-accent);
 }
 
 .settingsSwitch:disabled {
@@ -3200,7 +3377,7 @@
 }
 
 .mapInfoSelectionBtn b {
-  color: var(--dm-brand-cyan-text, var(--dm-text));
+  color: var(--dm-accent-text, var(--dm-text));
   font-weight: 600;
 }
 
@@ -3209,7 +3386,7 @@
 }
 
 .mapInfoSelectionBtn:hover b {
-  color: var(--dm-brand-cyan, var(--dm-text));
+  color: var(--dm-accent, var(--dm-text));
 }
 
 .mapInfoSelectionBtn:focus-visible {
@@ -3908,7 +4085,7 @@
 
 .chatResizer:hover::after,
 .chatResizer[data-dragging='true']::after {
-  background: var(--dsw-alias-border-l2, #3b82f6);
+  background: var(--dm-accent);
 }
 
 /* ============ 对话文件拖拽上图 & 传统模式左侧唤醒热区 / Chat file drop-to-map & legacy-mode left wake drop zone ============ */
@@ -4629,56 +4806,11 @@
   background: var(--dm-accent-soft-hover);
 }
 
-.iframeDockHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 36px;
-  padding: 0 10px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--dm-divider);
-  background: var(--dm-surface-subtle);
-  user-select: none;
-}
-
-.iframeDockTitleGroup {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--dm-text);
-}
-
-.iframeDockTitle {
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.iframeDockCount {
-  font-size: 11px;
-  color: var(--dm-text-secondary);
-  font-variant-numeric: tabular-nums;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--dm-surface);
-}
-
-.iframeDockActions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
+/* 分屏头部复用 SQL Console 标准面板 chrome（.panelHeader / .panelBrand / .panelChip / .panelHeaderBtn） / Split-view header reuses the standard SQL Console panel chrome */
 .iframePager {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: var(--dm-surface);
   margin-right: 2px;
 }
 
@@ -4687,42 +4819,7 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--dm-text-secondary);
-  padding: 0 4px;
-}
-
-.iframeIconBtn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dm-text-secondary);
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, transform 90ms ease;
-}
-
-.iframeIconBtn:hover:not(:disabled) {
-  background: var(--dm-surface-hover);
-  color: var(--dm-text);
-}
-
-.iframeIconBtn:active:not(:disabled) {
-  transform: scale(0.95);
-}
-
-.iframeIconBtn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.iframeIconBtnActive {
-  background: var(--dm-accent-soft);
-  color: var(--dm-accent-text);
+  padding: 0 3px;
 }
 
 .iframeSettingsWrap {
@@ -6496,7 +6593,7 @@
 }
 
 .compareBarBtn:hover {
-  background: var(--dm-btn-hover-bg, rgba(255, 255, 255, 0.14));
+  background: var(--dm-btn-hover);
 }
 
 .compareBarBtnPrimary {
@@ -6834,7 +6931,7 @@
 }
 
 .compareBtn:hover:not(:disabled) {
-  background: var(--dm-btn-hover-bg, rgba(255, 255, 255, 0.14));
+  background: var(--dm-btn-hover);
 }
 
 .compareBtn:disabled {
@@ -7238,4 +7335,32 @@
   font-size: 11px;
   line-height: 1.45;
   user-select: none;
+}
+
+/* 交互控件的键盘焦点统一使用地图蓝 / Consistent map-blue keyboard focus for interactive controls */
+.panelHeaderBtn:focus-visible,
+.baseSwitcherItem:focus-visible,
+.baseSwitcherBtn:focus-visible,
+.tripsIconBtn:focus-visible,
+.tripsChipBtn:focus-visible,
+.legendIconBtn:focus-visible,
+.legendEntryBtn:focus-visible,
+.drawToolbarBtn:focus-visible,
+.measureBtn:focus-visible,
+.compareBarBtn:focus-visible,
+.compareBtn:focus-visible,
+.compareModalX:focus-visible,
+.attrDrawerClose:focus-visible {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 2px;
+}
+
+.tripsIconBtn:active:not(:disabled),
+.tripsChipBtn:active:not(:disabled),
+.legendIconBtn:active:not(:disabled),
+.drawToolbarBtn:active:not(:disabled),
+.measureBtn:active:not(:disabled),
+.compareBarBtn:active:not(:disabled),
+.compareBtn:active:not(:disabled) {
+  background: var(--dm-surface-subtle-hover);
 }

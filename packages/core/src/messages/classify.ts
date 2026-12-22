@@ -11,7 +11,9 @@
  * Classifies tool outcomes and failed HTTP responses into message categories.
  */
 import type { MessageCategory, SessionMessageCommand } from '@duckmap/shared/messages'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
 import { sanitizeSingleLine } from './sanitize.js'
+import { localizeRuntimeText, localizedErrorText } from '../runtime-error-i18n.js'
 import type { RecordMessageInput } from './store.js'
 
 const NETWORK_RE = /timeout|timed out|超时|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|fetch failed|network error|networkerror|socket hang up|offline|DNS|502|503|504/i
@@ -116,8 +118,8 @@ function summarizeValue(value: unknown, depth = 0): unknown {
   return out
 }
 
-function resultDetail(name: string, result: unknown, extra: string[] = []): string {
-  const lines: string[] = [`工具：${name}`]
+function resultDetail(name: string, result: unknown, extra: string[] = [], locale: DuckMapLocale = 'zh'): string {
+  const lines: string[] = [locale === 'en' ? `Tool: ${name}` : `工具：${name}`]
   if (isRecord(result)) {
     const summary = summarizeValue(result)
     if (isRecord(summary)) {
@@ -141,32 +143,34 @@ function resultDetail(name: string, result: unknown, extra: string[] = []): stri
   return lines.join('\n')
 }
 
-function warningLines(result: Record<string, unknown>): string[] {
+function warningLines(result: Record<string, unknown>, locale: DuckMapLocale = 'zh'): string[] {
+  const en = locale === 'en'
+  const loc = (text: string): string => localizeRuntimeText(text, locale)
   const lines: string[] = []
   if (Array.isArray(result.warnings)) {
     for (const w of result.warnings) {
-      if (typeof w === 'string' && w.trim()) lines.push(w.trim())
+      if (typeof w === 'string' && w.trim()) lines.push(loc(w.trim()))
       else if (w && typeof w === 'object') lines.push(JSON.stringify(w))
     }
   } else if (typeof result.warnings === 'string' && result.warnings.trim()) {
-    lines.push(result.warnings.trim())
+    lines.push(loc(result.warnings.trim()))
   }
-  if (typeof result.notice === 'string' && result.notice.trim()) lines.push(result.notice.trim())
-  if (typeof result.truncatedReason === 'string' && result.truncatedReason.trim()) lines.push(result.truncatedReason.trim())
+  if (typeof result.notice === 'string' && result.notice.trim()) lines.push(loc(result.notice.trim()))
+  if (typeof result.truncatedReason === 'string' && result.truncatedReason.trim()) lines.push(loc(result.truncatedReason.trim()))
   if (Array.isArray(result.skipped)) {
     for (const s of result.skipped) {
-      if (typeof s === 'string' && s.trim()) lines.push(s.trim())
+      if (typeof s === 'string' && s.trim()) lines.push(loc(s.trim()))
     }
   } else if (typeof result.skipped === 'number' && result.skipped > 0) {
-    lines.push(`已跳过 ${result.skipped} 项`)
+    lines.push(en ? `${result.skipped} item(s) skipped` : `已跳过 ${result.skipped} 项`)
   }
   if (Array.isArray(result.missingLayers)) {
     for (const m of result.missingLayers) {
-      if (typeof m === 'string' && m.trim()) lines.push(`缺少图层：${m.trim()}`)
+      if (typeof m === 'string' && m.trim()) lines.push(en ? `Missing layer: ${m.trim()}` : `缺少图层：${m.trim()}`)
     }
   }
   if (result.hasUnsavedBigMemoryLayers === true) {
-    lines.push('含内存派生大数据抽样预览，完整保存请使用「文件 → 另存为 → .dmapkg（打包地图）」')
+    lines.push(en ? 'Contains sampled previews of memory-derived big layers; use File → Save As → .dmapkg (portable package) to save the full data.' : '含内存派生大数据抽样预览，完整保存请使用「文件 → 另存为 → .dmapkg（打包地图）」')
   }
   return lines
 }
@@ -190,16 +194,18 @@ export function classifyToolOutcome(
   error: unknown,
   durationMs: number,
   ts = Date.now(),
+  locale: DuckMapLocale = 'zh',
 ): ClassifiedToolOutcome {
+  const en = locale === 'en'
   const instrumented = ANALYSIS_INSTRUMENTED_TOOLS.has(name)
   const rounded = Math.max(0, Math.round(durationMs))
   if (error !== undefined && error !== null) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = localizedErrorText(error, locale)
     const code = isRecord(error) && typeof error.code === 'string'
       ? error.code
       : (typeof (error as { code?: unknown })?.code === 'string' ? String((error as { code?: unknown }).code) : undefined)
     const category = categoryForFailure(message, code)
-    const title = sanitizeSingleLine(message || `${name} 执行失败`, 160).text
+    const title = sanitizeSingleLine(message || (en ? `${name} failed` : `${name} 执行失败`), 160).text
     const entry: RecordMessageInput = {
       category,
       title,
@@ -220,13 +226,14 @@ export function classifyToolOutcome(
 
   const rec = isRecord(result) ? result : null
   if (rec && rec.ok === false) {
-    const message = pickString(rec.message) ?? pickString(rec.error) ?? `${name} 返回失败`
+    const raw = pickString(rec.message) ?? pickString(rec.error)
+    const message = raw ? localizeRuntimeText(raw, locale) : (en ? `${name} returned failure` : `${name} 返回失败`)
     const code = pickString(rec.code)
     const category = categoryForFailure(message, code)
     const entry: RecordMessageInput = {
       category,
       title: sanitizeSingleLine(message, 160).text,
-      detail: resultDetail(name, rec),
+      detail: resultDetail(name, rec, [], locale),
       source: name,
       sourceKind: 'tool',
       code: code ?? 'TOOL_FAILED',
@@ -237,15 +244,17 @@ export function classifyToolOutcome(
   }
 
   if (rec) {
-    const warnings = warningLines(rec)
+    const warnings = warningLines(rec, locale)
     const truncated = rec.truncated === true
     if (warnings.length > 0 || truncated) {
-      const message = pickString(rec.message)
+      const rawMessage = pickString(rec.message)
+      const message = rawMessage ? localizeRuntimeText(rawMessage, locale) : rawMessage
       let title: string
       if (truncated) {
-        title = pickString(rec.truncatedReason) ?? '结果已截断'
+        const rawReason = pickString(rec.truncatedReason)
+        title = rawReason ? localizeRuntimeText(rawReason, locale) : (en ? 'Result truncated' : '结果已截断')
       } else if (rec.hasUnsavedBigMemoryLayers === true && warnings.length === 1) {
-        title = '存在未完整归档的内存派生大图层'
+        title = en ? 'Memory-derived big layers are not fully archived' : '存在未完整归档的内存派生大图层'
       } else {
         title = warnings[0]!
       }
@@ -253,7 +262,7 @@ export function classifyToolOutcome(
       const entry: RecordMessageInput = {
         category: 'warning',
         title: sanitizeSingleLine(title, 160).text,
-        detail: resultDetail(name, rec, detailParts.filter(Boolean) as string[]),
+        detail: resultDetail(name, rec, detailParts.filter(Boolean) as string[], locale),
         source: name,
         sourceKind: 'tool',
         code: truncated ? 'RESULT_TRUNCATED' : (pickString(rec.code) ?? 'TOOL_WARNING'),
@@ -264,12 +273,13 @@ export function classifyToolOutcome(
     }
 
     if (!SILENT_SUCCESS_TOOLS.has(name)) {
-      const message = pickString(rec.message)
+      const rawMessage = pickString(rec.message)
+      const message = rawMessage ? localizeRuntimeText(rawMessage, locale) : rawMessage
       if (message || Object.keys(rec).some((k) => k !== 'ok')) {
         const entry: RecordMessageInput = {
           category: 'info',
-          title: sanitizeSingleLine(message ?? `${name} 完成`, 160).text,
-          detail: resultDetail(name, rec),
+          title: sanitizeSingleLine(message ?? (en ? `${name} completed` : `${name} 完成`), 160).text,
+          detail: resultDetail(name, rec, [], locale),
           source: name,
           sourceKind: 'tool',
           code: pickString(rec.code),
@@ -291,6 +301,7 @@ export interface HttpFailureInput {
   bodyText?: string
   durationMs: number
   ts?: number
+  locale?: DuckMapLocale
 }
 
 export function classifyHttpFailure(input: HttpFailureInput): RecordMessageInput {
@@ -318,12 +329,14 @@ export function classifyHttpFailure(input: HttpFailureInput): RecordMessageInput
   const category = message || code ? categoryForFailure(message ?? '', code) : statusCat
   const finalCategory: MessageCategory = category === 'error' && statusCat === 'network' ? 'network' : category
   const method = input.method.toUpperCase()
+  const en = input.locale === 'en'
+  const localizedMessage = message ? localizeRuntimeText(message, input.locale ?? 'zh') : message
   const title = sanitizeSingleLine(
-    message ?? `${method} ${input.pathname} 失败（HTTP ${input.status}）`,
+    localizedMessage ?? (en ? `${method} ${input.pathname} failed (HTTP ${input.status})` : `${method} ${input.pathname} 失败（HTTP ${input.status}）`),
     160,
   ).text
   const detailLines = [`HTTP ${input.status} ${method} ${input.pathname}`]
-  if (message) detailLines.push(message)
+  if (localizedMessage) detailLines.push(localizedMessage)
   if (input.bodyText && !message) {
     detailLines.push(input.bodyText.replace(/\s+/g, ' ').slice(0, 400))
   }

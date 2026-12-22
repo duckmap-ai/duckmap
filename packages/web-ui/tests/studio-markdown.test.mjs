@@ -205,7 +205,7 @@ test('Markdown React 渲染器零 innerHTML / dangerouslySetInnerHTML，且不�
 
 test('看板离线 HTML 包装：标题转义、文件名、空看板与快照回退', () => {
   const doc = createCityFacilitiesDashboard('2026-01-02T03:04:05.000Z', '城市 <概览>')
-  const html = renderDashboardHtml(doc, {})
+  const html = renderDashboardHtml(doc, {}, { locale: 'zh' })
   assert.ok(html.includes('<!DOCTYPE html>'))
   assert.ok(html.includes('城市 &lt;概览&gt;'))
   assert.ok(html.includes('script-src \'none\''))
@@ -215,7 +215,7 @@ test('看板离线 HTML 包装：标题转义、文件名、空看板与快照�
   assert.equal(dashboardExportFileName(doc, 'md'), '城市 概览.md')
 
   const blank = createBlankDashboard('2026-01-02T03:04:05.000Z', '空')
-  assert.ok(renderDashboardHtml(blank, {}).includes('空白看板'))
+  assert.ok(renderDashboardHtml(blank, {}, { locale: 'zh' }).includes('空白看板'))
 
   // 快照回退：无 live 结果时使用 snapshot 并标注
   const withSnap = JSON.parse(serializeDashboard(doc))
@@ -232,7 +232,7 @@ test('看板离线 HTML 包装：标题转义、文件名、空看板与快照�
       },
     },
   }
-  const snapHtml = renderDashboardHtml(withSnap, {})
+  const snapHtml = renderDashboardHtml(withSnap, {}, { locale: 'zh' })
   assert.ok(snapHtml.includes('42'))
   assert.ok(snapHtml.includes('快照'))
   // live 结果优先于快照
@@ -244,7 +244,7 @@ test('看板离线 HTML 包装：标题转义、文件名、空看板与快照�
       elapsedMs: 3,
       ranAt: '2026-01-02T03:04:05.000Z',
     },
-  })
+  }, { locale: 'zh' })
   assert.ok(liveHtml.includes('99'))
   assert.ok(!liveHtml.includes('>42<'))
   assert.ok(!liveHtml.includes('上次快照'))

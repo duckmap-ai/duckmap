@@ -10,6 +10,7 @@
  * 消息与诊断日志的浏览器端 REST 客户端（轮询、清除、客户端异常上报）。
  * Browser-side REST client for the messages/diagnostics log.
  */
+import { apiFetch } from '../api-client.js'
 import {
   domainOfAnalysisAction,
   sanitizeAnalysisSummary,
@@ -31,7 +32,7 @@ export async function fetchSessionMessages(
   signal?: AbortSignal,
 ): Promise<SessionMessagesResponse | null> {
   try {
-    const res = await fetch(sessionUrl(sessionId, '/webgis/messages'), { cache: 'no-store', signal })
+    const res = await apiFetch(sessionUrl(sessionId, '/webgis/messages'), { cache: 'no-store', signal })
     if (!res.ok) return null
     const body = (await res.json()) as SessionMessagesResponse
     if (!body || body.ok !== true || !Array.isArray(body.entries)) return null
@@ -46,7 +47,7 @@ export async function fetchSessionMessagesSummary(
   signal?: AbortSignal,
 ): Promise<SessionMessagesSummary | null> {
   try {
-    const res = await fetch(sessionUrl(sessionId, '/webgis/messages?summary=1'), { cache: 'no-store', signal })
+    const res = await apiFetch(sessionUrl(sessionId, '/webgis/messages?summary=1'), { cache: 'no-store', signal })
     if (!res.ok) return null
     const body = (await res.json()) as SessionMessagesSummaryResponse
     if (!body || body.ok !== true || !body.summary) return null
@@ -58,7 +59,7 @@ export async function fetchSessionMessagesSummary(
 
 export async function clearSessionMessages(sessionId: string | undefined): Promise<boolean> {
   try {
-    const res = await fetch(sessionUrl(sessionId, '/webgis/messages/clear'), {
+    const res = await apiFetch(sessionUrl(sessionId, '/webgis/messages/clear'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{}',
@@ -76,7 +77,7 @@ export async function acknowledgeSessionMessages(
 ): Promise<SessionMessagesView | null> {
   if (seqs.length === 0) return null
   try {
-    const res = await fetch(sessionUrl(sessionId, '/webgis/messages/ack'), {
+    const res = await apiFetch(sessionUrl(sessionId, '/webgis/messages/ack'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ seqs }),
@@ -113,7 +114,7 @@ export function reportClientMessage(sessionId: string | undefined, report: Clien
     ...(title ? { title } : {}),
   }
   try {
-    void fetch(sessionUrl(sessionId, '/webgis/messages/client'), {
+    void apiFetch(sessionUrl(sessionId, '/webgis/messages/client'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),

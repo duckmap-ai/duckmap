@@ -10,9 +10,15 @@
  * SQL Console HTTP 路由：/webgis/sql-studio/*（信任围栏由 index.ts 统一处理）。
  * SQL Console HTTP routes under /webgis/sql-studio/* (trust fence handled centrally in index.ts).
  */
-import { json, jsonError, jsonErrorWithDetails, readBody } from './http-utils.js'
+import { json, jsonErrorWithDetails, readBody } from './http-utils.js'
+import { fail, requestLocale } from './i18n.js'
 import { route, type RouteDef, type RouteHandler } from './route-shared.js'
 import { StudioError, toStudioError } from './sql-studio/errors.js'
+import {
+  localizeStudioError,
+  localizeStudioPayload,
+  localizeStudioText,
+} from './sql-studio/error-i18n.js'
 import { markResponseLogged, type AnalysisActionHandle, type AnalysisActionKey, type AnalysisActionLinked, type AnalysisActionSummary } from './messages/index.js'
 import { sanitizeSingleLine } from './messages/sanitize.js'
 import { basename } from 'node:path'
@@ -44,7 +50,7 @@ async function readJsonObject(
 ): Promise<Body | null> {
   const ct = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'].toLowerCase() : ''
   if (ct && !ct.includes('application/json')) {
-    jsonError(res, 400, 'Content-Type 必须为 application/json', 'BAD_REQUEST')
+    fail(req, res, 400, 'BAD_REQUEST', 'Content-Type 必须为 application/json', 'Content-Type must be application/json')
     return null
   }
   let raw: string
@@ -52,33 +58,33 @@ async function readJsonObject(
     raw = await readBody(req, maxBytes)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    if (msg.includes('过大')) {
-      jsonError(res, 413, `请求体超过 ${maxBytes} 字节上限`, 'BODY_TOO_LARGE')
+    if (msg.includes('过大') || /too large/i.test(msg)) {
+      fail(req, res, 413, 'BODY_TOO_LARGE', `请求体超过 ${maxBytes} 字节上限`, `Request body exceeds the ${maxBytes}-byte limit`)
     } else {
-      jsonError(res, 400, '读取请求体失败', 'BAD_REQUEST')
+      fail(req, res, 400, 'BAD_REQUEST', '读取请求体失败', 'Failed to read request body')
     }
     return null
   }
   if (!raw.trim()) {
-    jsonError(res, 400, '请求体不能为空', 'BAD_REQUEST')
+    fail(req, res, 400, 'BAD_REQUEST', '请求体不能为空', 'Request body cannot be empty')
     return null
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    jsonError(res, 400, '请求体不是合法 JSON', 'BAD_REQUEST')
+    fail(req, res, 400, 'BAD_REQUEST', '请求体不是合法 JSON', 'Request body is not valid JSON')
     return null
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    jsonError(res, 400, '请求体必须是 JSON 对象', 'BAD_REQUEST')
+    fail(req, res, 400, 'BAD_REQUEST', '请求体必须是 JSON 对象', 'Request body must be a JSON object')
     return null
   }
   return parsed as Body
 }
 
-function sendError(res: Parameters<RouteHandler>[1], err: unknown): void {
-  const e = toStudioError(err)
+function sendError(req: Parameters<RouteHandler>[0], res: Parameters<RouteHandler>[1], err: unknown): void {
+  const e = localizeStudioError(err, requestLocale(req))
   const status = e.status >= 400 && e.status <= 599 ? e.status : 400
   jsonErrorWithDetails(res, status, e.message, e.code, e.details)
 }
@@ -142,6 +148,7 @@ function sqlPreviewOf(rawSql: unknown): string | undefined {
 function beginStudioAction(
   api: Parameters<RouteHandler>[6],
   sessionId: string | undefined,
+  locale: ReturnType<typeof requestLocale>,
   action: AnalysisActionKey,
   routePath: string,
   context: StudioRequestContext,
@@ -154,15 +161,16 @@ function beginStudioAction(
     origin: context.origin,
     request: `POST /webgis/sql-studio/${routePath}`,
     source: action,
+    locale,
     ...(extra.summary ? { summary: extra.summary } : {}),
     ...(extra.linked ? { linked: extra.linked } : {}),
   })
 }
 
-function failStudioAction(res: Parameters<RouteHandler>[1], handle: AnalysisActionHandle, err: unknown): void {
-  handle.fail(err)
+function failStudioAction(req: Parameters<RouteHandler>[0], res: Parameters<RouteHandler>[1], handle: AnalysisActionHandle, err: unknown): void {
+  handle.fail(localizeStudioError(err, requestLocale(req)))
   if (handle.logged) markResponseLogged(res)
-  sendError(res, err)
+  sendError(req, res, err)
 }
 
 function columnCountOf(columns: unknown): number | undefined {
@@ -197,21 +205,21 @@ function optStr(v: unknown): string | undefined {
   return typeof v === 'string' ? v : undefined
 }
 
-export const handleSqlStudioCatalog: RouteHandler = async (_req, res, _u, _p, sessionId, _state, api) => {
+export const handleSqlStudioCatalog: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
   try {
     const catalog = await api.sqlStudio.catalog(sessionKey(sessionId))
-    json(res, catalog)
+    json(res, localizeStudioPayload(catalog, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
-export const handleSqlStudioStatus: RouteHandler = async (_req, res, _u, _p, sessionId, _state, api) => {
+export const handleSqlStudioStatus: RouteHandler = async (req, res, _u, _p, sessionId, _state, api) => {
   try {
     const status = await api.sqlStudio.status(sessionKey(sessionId))
     json(res, status)
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -221,14 +229,14 @@ export const handleSqlStudioQuery: RouteHandler = async (req, res, _u, _p, sessi
   let clientQueryId: string | undefined
   if (body.clientQueryId !== undefined) {
     if (typeof body.clientQueryId !== 'string' || !CLIENT_QUERY_ID_RE.test(body.clientQueryId)) {
-      jsonErrorWithDetails(res, 400, 'clientQueryId 格式非法（需匹配 ^[A-Za-z0-9_-]{1,64}$）', 'BAD_REQUEST')
+      fail(req, res, 400, 'BAD_REQUEST', 'clientQueryId 格式非法（需匹配 ^[A-Za-z0-9_-]{1,64}$）', 'Invalid clientQueryId format (must match ^[A-Za-z0-9_-]{1,64}$)')
       return
     }
     clientQueryId = body.clientQueryId
   }
   const context = readStudioContext(body)
   const sqlPreview = sqlPreviewOf(body.sql)
-  const handle = beginStudioAction(api, sessionId, 'sql.query', 'query', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.query', 'query', context, {
     summary: {
       origin: context.origin,
       ...(clientQueryId ? { clientQueryId } : {}),
@@ -247,6 +255,7 @@ export const handleSqlStudioQuery: RouteHandler = async (req, res, _u, _p, sessi
       ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
       ...(clientQueryId ? { clientQueryId } : {}),
     })
+    const localizedOut = localizeStudioPayload(out, requestLocale(req))
     handle.succeed({
       summary: {
         statementKind: out.statementKind,
@@ -258,7 +267,7 @@ export const handleSqlStudioQuery: RouteHandler = async (req, res, _u, _p, sessi
         ...(out.truncatedReason ? { truncatedReason: out.truncatedReason } : {}),
         elapsedMs: out.elapsedMs,
         ...(out.referencedRelations ? { referencedRelations: out.referencedRelations.slice(0, 10) } : {}),
-        ...(out.warnings && out.warnings.length > 0 ? { warnings: out.warnings } : {}),
+        ...(localizedOut.warnings && localizedOut.warnings.length > 0 ? { warnings: localizedOut.warnings } : {}),
         origin: context.origin,
         ...(sqlPreview ? { sqlPreview } : {}),
       },
@@ -267,9 +276,9 @@ export const handleSqlStudioQuery: RouteHandler = async (req, res, _u, _p, sessi
         ...(out.clientQueryId ? { clientQueryId: out.clientQueryId } : {}),
       },
     })
-    json(res, out)
+    json(res, localizedOut)
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -295,6 +304,7 @@ export const handleSqlStudioCancel: RouteHandler = async (req, res, _u, _p, sess
       },
       {
         summary: { ...targetSummary, cancelled: true },
+        locale: requestLocale(req),
         ...((targetQueryId || targetClientQueryId)
           ? {
               linked: {
@@ -307,13 +317,13 @@ export const handleSqlStudioCancel: RouteHandler = async (req, res, _u, _p, sess
     )
     if (!finished) {
       // 运行中动作条目不在本会话存储（例如已淘汰）时记录独立的取消动作，避免丢失痕迹
-      const handle = beginStudioAction(api, sessionId, 'sql.cancel', 'cancel', context, { summary: targetSummary })
+      const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.cancel', 'cancel', context, { summary: targetSummary })
       handle.succeed({ summary: { ...targetSummary, cancelled: true } })
     }
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
     const studioErr = toStudioError(err)
-    const handle = beginStudioAction(api, sessionId, 'sql.cancel', 'cancel', context, { summary: targetSummary })
+    const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.cancel', 'cancel', context, { summary: targetSummary })
     if (studioErr.code === 'QUERY_NOT_FOUND') {
       handle.succeed({
         summary: { ...targetSummary, cancelled: false },
@@ -321,10 +331,10 @@ export const handleSqlStudioCancel: RouteHandler = async (req, res, _u, _p, sess
         code: 'ACTION_CANCEL_MISS',
       })
     } else {
-      handle.fail(err)
+      handle.fail(localizeStudioError(err, requestLocale(req)))
     }
     if (handle.logged) markResponseLogged(res)
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -345,7 +355,7 @@ export const handleSqlStudioProfile: RouteHandler = async (req, res, _u, _p, ses
     ...(targetName ? { targetName } : {}),
     ...(targetSqlPreview ? { sqlPreview: targetSqlPreview } : {}),
   }
-  const handle = beginStudioAction(api, sessionId, 'sql.profile', 'profile', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.profile', 'profile', context, {
     summary: preSummary,
     ...(targetName ? { linked: { sqlName: targetName } } : {}),
   })
@@ -362,9 +372,9 @@ export const handleSqlStudioProfile: RouteHandler = async (req, res, _u, _p, ses
       },
       ...(targetName ? { linked: { sqlName: targetName } } : {}),
     })
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -373,7 +383,7 @@ export const handleSqlStudioMountResult: RouteHandler = async (req, res, _u, _p,
   if (!body) return
   const context = readStudioContext(body)
   const sqlPreview = sqlPreviewOf(body.sql)
-  const handle = beginStudioAction(api, sessionId, 'sql.mount_result', 'mount-result', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.mount_result', 'mount-result', context, {
     summary: { ...(sqlPreview ? { sqlPreview } : {}) },
   })
   try {
@@ -395,9 +405,9 @@ export const handleSqlStudioMountResult: RouteHandler = async (req, res, _u, _p,
       },
       linked: { layerId: out.layerId },
     })
-    json(res, { ok: true, ...out })
+    json(res, localizeStudioPayload({ ok: true, ...out }, requestLocale(req)))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -406,11 +416,11 @@ export const handleSqlStudioLayersSync: RouteHandler = async (req, res, _u, _p, 
   if (!body) return
   const context = readStudioContext(body)
   const layerIdIn = typeof body.layerId === 'string' ? body.layerId : ''
-  const handle = beginStudioAction(api, sessionId, 'sql.sync_layer', 'layers/sync', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.sync_layer', 'layers/sync', context, {
     summary: { ...(layerIdIn ? { layerId: layerIdIn } : {}) },
   })
   try {
-    const out = await api.sqlStudio.syncLayer(sessionKey(sessionId), layerIdIn)
+    const out = localizeStudioPayload(await api.sqlStudio.syncLayer(sessionKey(sessionId), layerIdIn), requestLocale(req))
     const summary: AnalysisActionSummary = {
       layerId: out.layerId,
       sqlName: out.sqlName,
@@ -420,15 +430,15 @@ export const handleSqlStudioLayersSync: RouteHandler = async (req, res, _u, _p, 
     }
     if (out.error || out.status === 'error') {
       handle.fail(
-        { code: 'LAYER_SYNC_FAILED', message: out.error || '图层同步失败', status: 400 },
+        { code: 'LAYER_SYNC_FAILED', message: out.error || localizeStudioText('图层同步失败', requestLocale(req)), status: 400 },
         { summary },
       )
     } else {
       handle.succeed({ summary, linked: { layerId: out.layerId, sqlName: out.sqlName } })
     }
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -440,9 +450,9 @@ export const handleSqlStudioFsList: RouteHandler = async (req, res, _u, _p, sess
       ...(typeof body.dir === 'string' ? { dir: body.dir } : {}),
       ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
     })
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -451,15 +461,15 @@ export const handleSqlStudioMountsAdd: RouteHandler = async (req, res, _u, _p, s
   if (!body) return
   const context = readStudioContext(body)
   const fileNameIn = baseNameOf(body.path)
-  const handle = beginStudioAction(api, sessionId, 'sql.mount_add', 'mounts/add', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.mount_add', 'mounts/add', context, {
     summary: { ...(fileNameIn ? { fileName: fileNameIn } : {}) },
   })
   try {
-    const out = await api.sqlStudio.mountsAdd(sessionKey(sessionId), {
+    const out = localizeStudioPayload(await api.sqlStudio.mountsAdd(sessionKey(sessionId), {
       path: typeof body.path === 'string' ? body.path : '',
       ...(typeof body.sheet === 'string' ? { sheet: body.sheet } : {}),
       ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
-    })
+    }), requestLocale(req))
     const mount = out.mounts[0]
     const warnings = [...(stringsOf(out.warnings) ?? []), ...(stringsOf(mount?.warnings) ?? [])]
     handle.succeed({
@@ -477,7 +487,7 @@ export const handleSqlStudioMountsAdd: RouteHandler = async (req, res, _u, _p, s
     })
     json(res, { ok: true, mount: out.mounts[0], mounts: out.mounts, ...(out.warnings ? { warnings: out.warnings } : {}) })
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -486,9 +496,9 @@ export const handleSqlStudioMountsRemove: RouteHandler = async (req, res, _u, _p
   if (!body) return
   try {
     const out = await api.sqlStudio.mountsRemove(sessionKey(sessionId), typeof body.mountId === 'string' ? body.mountId : '')
-    json(res, { ...out, ok: true })
+    json(res, localizeStudioPayload({ ...out, ok: true }, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -497,15 +507,15 @@ export const handleSqlStudioMountsRefresh: RouteHandler = async (req, res, _u, _
   if (!body) return
   const context = readStudioContext(body)
   const mountId = typeof body.mountId === 'string' ? body.mountId : ''
-  const handle = beginStudioAction(api, sessionId, 'sql.mount_refresh', 'mounts/refresh', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.mount_refresh', 'mounts/refresh', context, {
     summary: { ...(mountId ? { mountId } : {}) },
   })
   try {
-    const out = await api.sqlStudio.mountsRefresh(
+    const out = localizeStudioPayload(await api.sqlStudio.mountsRefresh(
       sessionKey(sessionId),
       mountId,
       optStr(body.cwdHint),
-    )
+    ), requestLocale(req))
     const item = out.mount
     const warnings = stringsOf(item.warnings)
     handle.succeed({
@@ -518,9 +528,9 @@ export const handleSqlStudioMountsRefresh: RouteHandler = async (req, res, _u, _
       },
       linked: { sqlName: item.sqlName },
     })
-    json(res, { ok: true, ...out })
+    json(res, localizeStudioPayload({ ok: true, ...out }, requestLocale(req)))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -533,9 +543,9 @@ export const handleSqlStudioDatabasesAttach: RouteHandler = async (req, res, _u,
       path: typeof body.path === 'string' ? body.path : '',
       ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
     })
-    json(res, { ok: true, ...out })
+    json(res, localizeStudioPayload({ ok: true, ...out }, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -548,9 +558,9 @@ export const handleSqlStudioDatabasesDetach: RouteHandler = async (req, res, _u,
       typeof body.alias === 'string' ? body.alias : '',
       optStr(body.cwdHint),
     )
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -563,9 +573,9 @@ export const handleSqlStudioDatabasesRefresh: RouteHandler = async (req, res, _u
       typeof body.alias === 'string' ? body.alias : '',
       optStr(body.cwdHint),
     )
-    json(res, { ok: true, ...out })
+    json(res, localizeStudioPayload({ ok: true, ...out }, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -578,9 +588,9 @@ export const handleSqlStudioDatabasesSave: RouteHandler = async (req, res, _u, _
       ...(body.overwrite === true ? { overwrite: true } : {}),
       ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
     })
-    json(res, { ok: true, ...out })
+    json(res, localizeStudioPayload({ ok: true, ...out }, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -589,18 +599,18 @@ export const handleSqlStudioServicesProbe: RouteHandler = async (req, res, _u, _
   if (!body) return
   const context = readStudioContext(body)
   const urlIn = typeof body.url === 'string' ? body.url.trim().slice(0, 300) : undefined
-  const handle = beginStudioAction(api, _sessionId, 'sql.service_probe', 'services/probe', context, {
+  const handle = beginStudioAction(api, _sessionId, requestLocale(req), 'sql.service_probe', 'services/probe', context, {
     summary: {
       ...(urlIn ? { url: urlIn } : {}),
       ...(typeof body.kind === 'string' && body.kind ? { kind: body.kind } : {}),
     },
   })
   try {
-    const out = await api.sqlStudio.servicesProbe({
+    const out = localizeStudioPayload(await api.sqlStudio.servicesProbe({
       url: typeof body.url === 'string' ? body.url : '',
       ...(typeof body.kind === 'string' && body.kind ? { kind: body.kind } : {}),
       ...(typeof body.version === 'string' && body.version ? { version: body.version } : {}),
-    })
+    }), requestLocale(req))
     const layers = out.layers.slice(0, 5).map((l) => l.title || l.id).filter((x) => typeof x === 'string' && x.trim())
     const warnings = stringsOf(out.warnings)
     handle.succeed({
@@ -613,9 +623,9 @@ export const handleSqlStudioServicesProbe: RouteHandler = async (req, res, _u, _
         ...(warnings ? { warnings } : {}),
       },
     })
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -623,21 +633,21 @@ export const handleSqlStudioServicesAdd: RouteHandler = async (req, res, _u, _p,
   const body = await readJsonObject(req, res, STUDIO_MAX_SERVICE_BODY_BYTES)
   if (!body) return
   const context = readStudioContext(body)
-  const handle = beginStudioAction(api, sessionId, 'sql.service_add', 'services/add', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.service_add', 'services/add', context, {
     summary: {
       ...(typeof body.kind === 'string' && body.kind ? { kind: body.kind } : {}),
       ...(optStr(body.name) ? { name: optStr(body.name) } : {}),
     },
   })
   try {
-    const out = await api.sqlStudio.servicesAdd(sessionKey(sessionId), {
+    const out = localizeStudioPayload(await api.sqlStudio.servicesAdd(sessionKey(sessionId), {
       url: typeof body.url === 'string' ? body.url : '',
       kind: typeof body.kind === 'string' ? body.kind : '',
       layerId: typeof body.layerId === 'string' ? body.layerId : '',
       ...(optStr(body.name) ? { name: optStr(body.name) } : {}),
       ...(body.rowCap !== undefined ? { rowCap: Number(body.rowCap) } : {}),
       ...(optStr(body.version) ? { version: optStr(body.version) } : {}),
-    })
+    }), requestLocale(req))
     const svc = out.service
     const warnings = svc.lastError ? [svc.lastError] : undefined
     handle.succeed({
@@ -653,9 +663,9 @@ export const handleSqlStudioServicesAdd: RouteHandler = async (req, res, _u, _p,
       },
       linked: { layerId: svc.layerId, sqlName: svc.sqlName },
     })
-    json(res, { ok: true, ...out })
+    json(res, localizeStudioPayload({ ok: true, ...out }, requestLocale(req)))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -664,9 +674,9 @@ export const handleSqlStudioServicesRemove: RouteHandler = async (req, res, _u, 
   if (!body) return
   try {
     const out = await api.sqlStudio.servicesRemove(sessionKey(sessionId), typeof body.serviceId === 'string' ? body.serviceId : '')
-    json(res, { ...out, ok: true })
+    json(res, localizeStudioPayload({ ...out, ok: true }, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -676,18 +686,18 @@ export const handleSqlStudioServicesLoad: RouteHandler = async (req, res, _u, _p
   const context = readStudioContext(body)
   const serviceIdIn = typeof body.serviceId === 'string' ? body.serviceId : undefined
   const zoomIn = body.zoom !== undefined && Number.isFinite(Number(body.zoom)) ? Number(body.zoom) : undefined
-  const handle = beginStudioAction(api, sessionId, 'sql.service_load', 'services/load', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.service_load', 'services/load', context, {
     summary: {
       ...(serviceIdIn ? { serviceId: serviceIdIn } : {}),
       ...(zoomIn !== undefined ? { zoom: zoomIn } : {}),
     },
   })
   try {
-    const out = await api.sqlStudio.servicesLoad(sessionKey(sessionId), {
+    const out = localizeStudioPayload(await api.sqlStudio.servicesLoad(sessionKey(sessionId), {
       serviceId: typeof body.serviceId === 'string' ? body.serviceId : '',
       bbox: body.bbox,
       ...(body.zoom !== undefined ? { zoom: Number(body.zoom) } : {}),
-    })
+    }), requestLocale(req))
     const svc = out.service
     const warnings = svc.lastError ? [svc.lastError] : undefined
     handle.succeed({
@@ -703,9 +713,9 @@ export const handleSqlStudioServicesLoad: RouteHandler = async (req, res, _u, _p
       },
       linked: { sqlName: svc.sqlName },
     })
-    json(res, { ok: true, ...out })
+    json(res, localizeStudioPayload({ ok: true, ...out }, requestLocale(req)))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -726,9 +736,13 @@ export const handleSqlStudioWmsQuery: RouteHandler = async (req, res, _u, _p, se
     ...(pixelText ? { pixel: pixelText } : {}),
     ...(infoFormatIn ? { infoFormat: infoFormatIn } : {}),
   }
-  const handle = beginStudioAction(api, sessionId, 'sql.wms_query', 'wms/query', context, { summary: preSummary })
+  const locale = requestLocale(req)
+  const handle = beginStudioAction(api, sessionId, locale, 'sql.wms_query', 'wms/query', context, { summary: preSummary })
   try {
-    const out = await api.sqlStudio.wmsQuery(sessionKey(sessionId), body as unknown as StudioWmsQueryBody)
+    const rawOut = await api.sqlStudio.wmsQuery(sessionKey(sessionId), body as unknown as StudioWmsQueryBody)
+    const out = locale === 'en' && rawOut.kind === 'text' && typeof rawOut.text === 'string'
+      ? { ...rawOut, text: rawOut.text.replace('\n…（已截断）', '\n… (truncated)') }
+      : rawOut
     handle.succeed({
       summary: {
         ...preSummary,
@@ -739,9 +753,9 @@ export const handleSqlStudioWmsQuery: RouteHandler = async (req, res, _u, _p, se
         ...(out.wasHtml !== undefined ? { wasHtml: out.wasHtml === true } : {}),
       },
     })
-    json(res, out)
+    json(res, localizeStudioPayload(out, locale))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -764,7 +778,7 @@ export const handleSqlStudioItemsGeometry: RouteHandler = async (req, res, _u, _
     ...(itemKind === 'layer' && itemId ? { layerId: itemId } : {}),
     ...(sqlName ? { sqlName } : {}),
   }
-  const handle = beginStudioAction(api, sessionId, 'sql.items_geometry', 'items/geometry', context, {
+  const handle = beginStudioAction(api, sessionId, requestLocale(req), 'sql.items_geometry', 'items/geometry', context, {
     summary: preSummary,
     ...(Object.keys(preLinked).length > 0 ? { linked: preLinked } : {}),
   })
@@ -784,9 +798,9 @@ export const handleSqlStudioItemsGeometry: RouteHandler = async (req, res, _u, _
       },
       ...(Object.keys(preLinked).length > 0 ? { linked: preLinked } : {}),
     })
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    failStudioAction(res, handle, err)
+    failStudioAction(req, res, handle, err)
   }
 }
 
@@ -804,9 +818,9 @@ export const handleSqlStudioFilesList: RouteHandler = async (req, res, _u, _p, s
       ...(body.maxDepth !== undefined ? { maxDepth: Number(body.maxDepth) } : {}),
       ...(body.limit !== undefined ? { limit: Number(body.limit) } : {}),
     })
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -816,9 +830,9 @@ export const handleSqlStudioFilesRead: RouteHandler = async (req, res, _u, _p, s
   try {
     const root = await requireWorkDir(api, sessionId, optStr(body.cwdHint))
     const out = await readWorkspaceDoc(root, typeof body.path === 'string' ? body.path : '')
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -835,9 +849,9 @@ export const handleSqlStudioFilesWrite: RouteHandler = async (req, res, _u, _p, 
       ...(body.expectedHash !== undefined ? { expectedHash: body.expectedHash as string } : {}),
       ...(body.createDirs !== undefined ? { createDirs: body.createDirs === true } : {}),
     })
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -854,9 +868,9 @@ export const handleSqlStudioFilesRename: RouteHandler = async (req, res, _u, _p,
       ...(body.createDirs !== undefined ? { createDirs: body.createDirs === true } : {}),
     })
     const panesUpdated = updateHtmlPanePathsInState(state, out.from, out.to, out.meta.mtimeMs)
-    json(res, { ...out, panesUpdated })
+    json(res, localizeStudioPayload({ ...out, panesUpdated }, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -870,9 +884,9 @@ export const handleSqlStudioFilesDelete: RouteHandler = async (req, res, _u, _p,
       ...(body.expectedMtimeMs !== undefined ? { expectedMtimeMs: body.expectedMtimeMs as number | null } : {}),
     })
     const panesRemoved = removeHtmlPanesBySourcePath(state, out.path)
-    json(res, { ok: true, path: out.path, panesRemoved })
+    json(res, localizeStudioPayload({ ok: true, path: out.path, panesRemoved }, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 
@@ -882,9 +896,9 @@ export const handleSqlStudioFilesStat: RouteHandler = async (req, res, _u, _p, s
   try {
     const root = await requireWorkDir(api, sessionId, optStr(body.cwdHint))
     const out = await statWorkspaceDocs(root, body.paths)
-    json(res, out)
+    json(res, localizeStudioPayload(out, requestLocale(req)))
   } catch (err) {
-    sendError(res, err)
+    sendError(req, res, err)
   }
 }
 

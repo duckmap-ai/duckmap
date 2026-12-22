@@ -10,6 +10,8 @@
 
 import { normalizeFC, type GisLayer, type LayerSummary } from '../../geo-processing.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 /** 单一文件加载入口，所有 CSV（包括安全下载的远程文件）共用摄取逻辑。 / Single file-loading entry point; all CSVs (including safely downloaded remote files) share this ingestion logic. */
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -75,34 +77,37 @@ export function registerLoadDatasetTool(ctx: Context, deps: DuckToolDeps): void 
     timeoutMs: 300000,
     isConcurrencySafe: () => false,
     async execute(args, exec) {
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
+      const loc = (text: string): string => localizeRuntimeText(text, locale)
       let tempDir: string | undefined
       let ownedTable: string | undefined
       let stagedTempDir: string | undefined
       try {
         const source = args.url.trim()
-        if (!source) throw new Error('url 不能为空')
+        if (!source) throw new Error(tr('url 不能为空', 'url cannot be empty'))
         const remote = isRemoteUrl(source)
         const clean = remote ? new URL(source).pathname : source
         const ext = extOfSource(source)
         if (ext === 'rgis' || ext === 'rgisx' || ext === 'rgispkg') {
-          throw new Error('这是一个 RustGIS 工程文件（.rgis / .rgispkg），请改用 webgis_import_project 工具加载。')
+          throw new Error(tr('这是一个 RustGIS 工程文件（.rgis / .rgispkg），请改用 webgis_import_project 工具加载。', 'This is a RustGIS project file (.rgis / .rgispkg); load it with webgis_import_project instead.'))
         }
         const isTabular = ext === 'csv' || ext === 'xlsx' || ext === 'xls'
         const csvOnly = [args.filter, args.limit].some(v => v !== undefined)
-        if (ext !== 'csv' && csvOnly) throw new Error('filter/limit 仅适用于 CSV')
+        if (ext !== 'csv' && csvOnly) throw new Error(tr('filter/limit 仅适用于 CSV', 'filter/limit only apply to CSV'))
         if (!isTabular && [args.lonField, args.latField, args.geometryColumn, args.sheet, args.geometryMode, args.addressField, args.regionField].some(v => v !== undefined)) {
-          throw new Error('lonField/latField/geometryColumn/sheet/geometryMode/addressField/regionField 仅适用于 CSV 或 Excel')
+          throw new Error(tr('lonField/latField/geometryColumn/sheet/geometryMode/addressField/regionField 仅适用于 CSV 或 Excel', 'lonField/latField/geometryColumn/sheet/geometryMode/addressField/regionField only apply to CSV or Excel'))
         }
         const newFormatExt = isRegistryExt(ext)
         const allowVectorArgs = (!remote && (VECTOR_SOURCE_EXTS.includes(ext) || newFormatExt)) || (remote && newFormatExt)
-        if (args.layer !== undefined && !allowVectorArgs) throw new Error('layer 仅适用于本地多图层矢量源或瓦片归档')
+        if (args.layer !== undefined && !allowVectorArgs) throw new Error(tr('layer 仅适用于本地多图层矢量源或瓦片归档', 'layer only applies to local multi-layer vector sources or tile archives'))
         if (args.layers !== undefined) {
           if (!Array.isArray(args.layers) || args.layers.some((v: unknown) => typeof v !== 'string')) {
-            throw new Error('layers 必须是图层名字符串数组')
+            throw new Error(tr('layers 必须是图层名字符串数组', 'layers must be an array of layer-name strings'))
           }
-          if (!allowVectorArgs) throw new Error('layers 仅适用于本地多图层矢量源或瓦片归档')
+          if (!allowVectorArgs) throw new Error(tr('layers 仅适用于本地多图层矢量源或瓦片归档', 'layers only apply to local multi-layer vector sources or tile archives'))
         }
-        if (args.sourceCrs !== undefined && ext !== 'csv' && !allowVectorArgs) throw new Error('sourceCrs 仅适用于 CSV 或本地矢量源')
+        if (args.sourceCrs !== undefined && ext !== 'csv' && !allowVectorArgs) throw new Error(tr('sourceCrs 仅适用于 CSV 或本地矢量源', 'sourceCrs only applies to CSV or local vector sources'))
 
         // ── 统一 formats 管道（新格式：瓦片归档 / GPKG / GeoParquet / FGB / KML / KMZ / GPX / TopoJSON / GeoJSONL / TAB / MIF / GDB）
         let unifiedLocal: string | null = null
@@ -157,7 +162,10 @@ export function registerLoadDatasetTool(ctx: Context, deps: DuckToolDeps): void 
               layers: inspect.layers as unknown as JsonValue,
               ...(inspect.tile ? { tile: inspect.tile as unknown as JsonValue } : {}),
               ...(inspect.warnings?.length ? { warnings: inspect.warnings as unknown as JsonValue } : {}),
-              message: `文件「${inspect.fileName}」含 ${inspect.effectiveSpatialLayers} 个有效空间图层，超过自动加载阈值 ${inspect.threshold}，未加载任何图层；请先用 webgis_list_dataset_layers 查看图层名，再用 layers 参数指定要加载的图层（如 ["roads","poi"]）`,
+              message: tr(
+                `文件「${inspect.fileName}」含 ${inspect.effectiveSpatialLayers} 个有效空间图层，超过自动加载阈值 ${inspect.threshold}，未加载任何图层；请先用 webgis_list_dataset_layers 查看图层名，再用 layers 参数指定要加载的图层（如 ["roads","poi"]）`,
+                `File "${inspect.fileName}" contains ${inspect.effectiveSpatialLayers} valid spatial layers, exceeding the auto-load threshold of ${inspect.threshold}; no layers loaded. Use webgis_list_dataset_layers to view layer names, then specify layers to load with the layers parameter (e.g. ["roads","poi"]).`,
+              ),
             }
           }
           const loaded = await loadSelectedLayers(engine, {
@@ -181,17 +189,24 @@ export function registerLoadDatasetTool(ctx: Context, deps: DuckToolDeps): void 
           const firstLayer = first.layer
           const warnings = loaded.warnings ?? []
           let message: string
+          const keepNote = tr('已有图层保留，可叠加', 'Existing layers are preserved and can be overlaid')
           if (pushed.length === 1) {
             if (firstLayer.mode === 'tile') {
-              message = loaded.message
+              message = loc(loaded.message)
             } else {
               const lr = loaded.layers[0] as LoadedVectorLayerResult
-              message = `${first.push.message}；${lr.data.note || '已有图层保留，可叠加'}`
+              message = tr(
+                `${first.push.message}；${loc(lr.data.note) || keepNote}`,
+                `Created layer ${first.push.layerId} (${first.push.featureCount} features); ${loc(lr.data.note) || keepNote}`,
+              )
             }
-            if (warnings.length) message += `（提示：${warnings.join('；')}）`
+            if (warnings.length) message += tr(`（提示：${warnings.map(loc).join('；')}）`, ` (Notes: ${warnings.map(loc).join('; ')})`)
           } else {
-            message = `${loaded.message}；已有图层保留，可叠加`
-            if (warnings.length) message += `（提示：${warnings.join('；')}）`
+            message = tr(
+              `${loc(loaded.message)}；${keepNote}`,
+              `${loc(loaded.message)}; ${keepNote}`,
+            )
+            if (warnings.length) message += tr(`（提示：${warnings.map(loc).join('；')}）`, ` (Notes: ${warnings.map(loc).join('; ')})`)
           }
           const tileSummary = first.summary.tile
           return {
@@ -275,7 +290,7 @@ export function registerLoadDatasetTool(ctx: Context, deps: DuckToolDeps): void 
           const ds = await loadDataset(source)
           fc = normalizeFC(ds.geojson)
         }
-        if (fc.type !== 'FeatureCollection') throw new Error('加载结果不是 FeatureCollection')
+        if (fc.type !== 'FeatureCollection') throw new Error(tr('加载结果不是 FeatureCollection', 'Load result is not a FeatureCollection'))
         if (!extra.duckTable && ext !== 'csv') {
           const big = await ingestBigGeojson(fc, engine).catch(() => null)
           if (big) {
@@ -294,12 +309,24 @@ export function registerLoadDatasetTool(ctx: Context, deps: DuckToolDeps): void 
         // 此时"抽样 N 行"只是属性预览，说成"显示 N 行"就是虚报（实测 limit:1000 时地图上 / so "sample N rows" is only an attribute preview; calling it "display N rows" would be a misstatement (measured: with limit:1000 the map
         // 仍可能画出 5 万个点）。不能让模型拿着这个数字向用户断言图上只有 1000 个。 / can still draw 50,000 points). The model must not assert to the user that only 1000 are on the map based on this number.
         const arrowNote = !small && total > DECK_FROM
-          ? `；地图按缩放层级渲染完整 ${total} 行，抽样的 ${fc.features.length} 行仅用于属性预览`
+          ? tr(
+            `；地图按缩放层级渲染完整 ${total} 行，抽样的 ${fc.features.length} 行仅用于属性预览`,
+            `; the map renders all ${total} rows by zoom level, and the ${fc.features.length} sampled rows are for attribute preview only`,
+          )
           : ''
-        return { ...push, status: small ? 'small' : 'loaded', totalCount: total,
-          table: extra.duckTable ?? '', message: `${push.message}；${note || '已有图层保留，可叠加'}${arrowNote}` }
+        const keepNote = tr('已有图层保留，可叠加', 'Existing layers are preserved and can be overlaid')
+        return {
+          ...push,
+          status: small ? 'small' : 'loaded',
+          totalCount: total,
+          table: extra.duckTable ?? '',
+          message: tr(
+            `${push.message}；${loc(note) || keepNote}${arrowNote}`,
+            `Created layer ${push.layerId} (${push.featureCount} features); ${loc(note) || keepNote}${arrowNote}`,
+          ),
+        }
       } catch (err) {
-        return { ok: false, message: `数据集加载失败: ${errMessage(err)}` }
+        return { ok: false, message: tr(`数据集加载失败: ${loc(errMessage(err))}`, `Dataset load failed: ${loc(errMessage(err))}`) }
       } finally {
         if (ownedTable) await engine.dropTable(ownedTable).catch(() => {})
         if (tempDir) await rm(tempDir, { recursive: true, force: true })

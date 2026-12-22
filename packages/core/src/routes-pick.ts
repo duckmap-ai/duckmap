@@ -13,7 +13,9 @@
  * Extracted from src/index.ts monolithic route handler with zero behavior changes.
  */
 import type { PickFeature, PickState } from './session-state.js'
-import { json, jsonError, MAX_PICK_BODY, readBody } from './http-utils.js'
+import { json, MAX_PICK_BODY, readBody } from './http-utils.js'
+import { fail, requestLocale } from './i18n.js'
+import { localizedErrorTextOr } from './runtime-error-i18n.js'
 import { parseScreenshot } from './screenshot-utils.js'
 import type { RouteApi, RouteHandler } from './route-shared.js'
 
@@ -49,7 +51,7 @@ export const handlePick: RouteHandler = (req, res, _url, _pathname, _sessionId, 
       const lat = typeof data.lat === 'number' && Number.isFinite(data.lat) ? data.lat : NaN
       if (!Number.isFinite(lng) || lng < -180 || lng > 180
         || !Number.isFinite(lat) || lat < -90 || lat > 90) {
-        return jsonError(res, 400, '坐标不合法')
+        return void fail(req, res, 400, 'PICK_COORD_INVALID', '坐标不合法', 'Invalid coordinates')
       }
       const features = Array.isArray(data.features) ? data.features as PickFeature[] : []
       // 渲染轻量层（/webgis/layer-render：只带 __layer/__i，无属性）上报的要素： / Features reported from lightweight render layers (/webgis/layer-render: carries only __layer/__i without attributes):
@@ -79,7 +81,8 @@ export const handlePick: RouteHandler = (req, res, _url, _pathname, _sessionId, 
       if (captureSeq !== undefined && capture) capture.pick = pick
       json(res, { ok: true, id: pick.id })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'PICK_BAD_REQUEST', msg, msg)
     }
   })()
 }

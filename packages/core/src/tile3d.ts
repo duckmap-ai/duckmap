@@ -19,6 +19,8 @@ import { basename, dirname, extname, isAbsolute, resolve as resolvePath } from '
 import type { HostRuntime } from './runtime/host-runtime.js'
 import { defineCoreTool, type CoreToolRegistrar } from './runtime/core-tool.js'
 import { json, jsonError, notFound, readBody } from './http-utils.js'
+import { fail, requestLocale, say, sayT } from './i18n.js'
+import { localizedErrorText } from './runtime-error-i18n.js'
 import { resolveTokenStaticFile } from './html-panes.js'
 import { appendLayer, type GisLayer, type Tile3DSpec } from './geo-processing.js'
 import type { Tile3DConfig } from './tile3d-config.js'
@@ -245,7 +247,7 @@ export const handleTile3DAdd: RouteHandler = (req, res, _url, _pathname, session
       const data = JSON.parse(raw) as Record<string, unknown>
       const provider = data.provider
       if (provider !== 'url' && provider !== 'local' && provider !== 'cesium-ion' && provider !== 'google') {
-        return void jsonError(res, 400, 'provider 须为 url / local / cesium-ion / google')
+        return void fail(req, res, 400, 'TILE3D_PROVIDER_INVALID', 'provider 须为 url / local / cesium-ion / google', 'provider must be url / local / cesium-ion / google')
       }
       const layer = await addTile3DLayerToState(
         api.runtime,
@@ -269,10 +271,11 @@ export const handleTile3DAdd: RouteHandler = (req, res, _url, _pathname, session
         ok: true,
         layerId: layer.id,
         name: layer.name,
-        message: `已加载 3D Tiles 图层：${layer.name}`,
+        message: sayT(req, '已加载 3D Tiles 图层：{name}', 'Loaded 3D Tiles layer: {name}', { name: layer.name }),
       })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '加载 3D Tiles 失败')
+      const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '加载 3D Tiles 失败', 'Failed to load 3D Tiles')
+      fail(req, res, 400, 'TILE3D_ADD_FAILED', msg, msg)
     }
   })()
 }

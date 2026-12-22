@@ -17,6 +17,7 @@
  * - 409 QUERY_RUNNING（非本队列造成）：/status 轮询直至空闲后以同一 clientQueryId 重试（最多 2 次）。
  */
 import { studioApi, StudioApiError } from './api.js'
+import { uiText } from '../ui-locale.js'
 import type { StudioQueryResponse, StudioStatusResponse, StudioViewport } from './types.js'
 
 export class StudioCancelledError extends Error {
@@ -24,7 +25,7 @@ export class StudioCancelledError extends Error {
   readonly code = 'QUERY_CANCELLED' as const
   readonly status = 499 as const
   readonly owner?: string
-  constructor(message = '查询已取消', owner?: string) {
+  constructor(message = uiText('查询已取消', 'Query cancelled'), owner?: string) {
     super(message)
     this.name = 'StudioCancelledError'
     if (owner !== undefined) this.owner = owner
@@ -288,7 +289,7 @@ export function createStudioQueryQueue(config: StudioQueryQueueConfig = {}): Stu
         if (idx >= 0) lane.queue.splice(idx, 1)
       }
       cleanupSignal(entry)
-      settleExternal(entry, () => entry.reject(new StudioCancelledError('查询已取消', entry.owner || cause)))
+      settleExternal(entry, () => entry.reject(new StudioCancelledError(uiText('查询已取消', 'Query cancelled'), entry.owner || cause)))
       return
     }
     if (entry.cancelled) return
@@ -304,7 +305,7 @@ export function createStudioQueryQueue(config: StudioQueryQueueConfig = {}): Stu
       /* ignore */
     }
     cleanupSignal(entry)
-    settleExternal(entry, () => entry.reject(new StudioCancelledError('查询已取消', entry.owner || cause)))
+    settleExternal(entry, () => entry.reject(new StudioCancelledError(uiText('查询已取消', 'Query cancelled'), entry.owner || cause)))
     startCancelFlow(entry)
     const lane = lanes.get(entry.sessionId)
     if (lane) maybeRelease(lane, entry)
@@ -321,7 +322,7 @@ export function createStudioQueryQueue(config: StudioQueryQueueConfig = {}): Stu
         // 继续轮询直至超时
       }
       if (now() >= deadline) {
-        throw new StudioApiError('会话查询繁忙，请稍后重试', 'QUERY_BUSY', 409)
+        throw new StudioApiError(uiText('会话查询繁忙，请稍后重试', 'This session is busy running another query. Please try again shortly.'), 'QUERY_BUSY', 409)
       }
       try {
         await sleep(busyPollIntervalMs, signal)
@@ -342,7 +343,7 @@ export function createStudioQueryQueue(config: StudioQueryQueueConfig = {}): Stu
       entry.taskDone = true
       entry.cancelled = true
       entry.cancelFlowDone = true
-      settleExternal(entry, () => entry.reject(new StudioCancelledError('查询已取消', entry.owner)))
+      settleExternal(entry, () => entry.reject(new StudioCancelledError(uiText('查询已取消', 'Query cancelled'), entry.owner)))
       cleanupSignal(entry)
       lane.active = null
       pump(lane, entry.sessionId)
@@ -361,14 +362,14 @@ export function createStudioQueryQueue(config: StudioQueryQueueConfig = {}): Stu
     let failure: unknown = null
     try {
       while (true) {
-        if (entry.combined.signal.aborted || entry.cancelled) throw new StudioCancelledError('查询已取消', entry.owner)
+        if (entry.combined.signal.aborted || entry.cancelled) throw new StudioCancelledError(uiText('查询已取消', 'Query cancelled'), entry.owner)
         try {
           value = await entry.task(ctx)
           finalOk = true
           break
         } catch (err) {
           if (entry.cancelled || entry.combined.signal.aborted || isCancellationError(err)) {
-            throw isStudioCancelledError(err) ? err : new StudioCancelledError(err instanceof Error ? err.message : '查询已取消', entry.owner)
+            throw isStudioCancelledError(err) ? err : new StudioCancelledError(err instanceof Error ? err.message : uiText('查询已取消', 'Query cancelled'), entry.owner)
           }
           if (isQueryRunningError(err) && attempt < busyRetryLimit) {
             attempt += 1
@@ -376,7 +377,7 @@ export function createStudioQueryQueue(config: StudioQueryQueueConfig = {}): Stu
             continue
           }
           if (isQueryRunningError(err)) {
-            throw new StudioApiError('会话查询繁忙，请稍后重试', 'QUERY_BUSY', 409)
+            throw new StudioApiError(uiText('会话查询繁忙，请稍后重试', 'This session is busy running another query. Please try again shortly.'), 'QUERY_BUSY', 409)
           }
           throw err
         }
@@ -394,7 +395,7 @@ export function createStudioQueryQueue(config: StudioQueryQueueConfig = {}): Stu
         } else {
           entry.cancelFlowDone = true
         }
-        settleExternal(entry, () => entry.reject(new StudioCancelledError('查询已取消', entry.owner)))
+        settleExternal(entry, () => entry.reject(new StudioCancelledError(uiText('查询已取消', 'Query cancelled'), entry.owner)))
       } else if (finalOk) {
         entry.cancelFlowDone = true
         settleExternal(entry, () => entry.resolve(value))
@@ -423,7 +424,7 @@ export function createStudioQueryQueue(config: StudioQueryQueueConfig = {}): Stu
   const run = <T>(opts: StudioRunOptions, task: (ctx: StudioQueryTaskCtx) => Promise<T>): Promise<T> => {
     const sessionId = opts.sessionId || 'default'
     if (opts.signal?.aborted) {
-      return Promise.reject(new StudioCancelledError('查询已取消', opts.owner))
+      return Promise.reject(new StudioCancelledError(uiText('查询已取消', 'Query cancelled'), opts.owner))
     }
     const lane = laneFor(sessionId)
     const laneAbort = new AbortController()

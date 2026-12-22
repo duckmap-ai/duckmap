@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch, getApiLocale } from './api-client.js'
 import type { JSX } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
@@ -19,7 +20,7 @@ import {
   MIN_SCHEME_SERVICES,
   type BasemapScheme,
 } from '@duckmap/shared/basemap-schemes'
-import type { CatalogMapService } from '@duckmap/shared/map-services-catalog'
+import { catalogServiceDisplayName, type CatalogMapService } from '@duckmap/shared/map-services-catalog'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
 
@@ -74,7 +75,7 @@ export function BasemapSchemesSection({
     setLoading(true)
     setError('')
     try {
-      const res = await fetch('/webgis/basemap-schemes', { cache: 'no-store' })
+      const res = await apiFetch('/webgis/basemap-schemes', { cache: 'no-store' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const body = (await res.json()) as SchemesResponse
       const list = Array.isArray(body.schemes) ? body.schemes : []
@@ -175,7 +176,7 @@ export function BasemapSchemesSection({
         serviceIds: draftIds,
         activate,
       }
-      const res = await fetch('/webgis/basemap-schemes', {
+      const res = await apiFetch('/webgis/basemap-schemes', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
@@ -207,7 +208,7 @@ export function BasemapSchemesSection({
     setError('')
     setNotice('')
     try {
-      const res = await fetch('/webgis/basemap-schemes/activate', {
+      const res = await apiFetch('/webgis/basemap-schemes/activate', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id }),
@@ -235,7 +236,7 @@ export function BasemapSchemesSection({
     setError('')
     setNotice('')
     try {
-      const res = await fetch('/webgis/basemap-schemes/remove', {
+      const res = await apiFetch('/webgis/basemap-schemes/remove', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id }),
@@ -444,7 +445,7 @@ export function BasemapSchemesSection({
                       }}
                     >
                       <div className={styles.schemeItemMain}>
-                        <span className={styles.schemeItemName} title={svc.name}>{svc.name}</span>
+                        <span className={styles.schemeItemName} title={catalogServiceDisplayName(svc, getApiLocale())}>{catalogServiceDisplayName(svc, getApiLocale())}</span>
                         <span className={styles.schemeItemTags}>
                           {providerLabel(svc.provider)} · {svc.category === '影像' ? t('basemap.groupImagery') : t('basemap.groupVector')}
                         </span>
@@ -539,7 +540,7 @@ export function BasemapSchemesSection({
                       {!isReadonly && <span className={styles.schemeGrip} aria-hidden="true">⋮⋮</span>}
                       <div className={styles.schemeItemMain}>
                         <span className={styles.schemeItemName}>
-                          {svc?.name ?? sid}
+                          {svc ? catalogServiceDisplayName(svc, getApiLocale()) : sid}
                           {idx === 0 && <span className={styles.schemeDefaultPill}>{t('scheme.firstDefault')}</span>}
                         </span>
                         {svc && (

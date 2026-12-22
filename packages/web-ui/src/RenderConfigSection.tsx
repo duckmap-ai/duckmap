@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import {
@@ -51,7 +52,7 @@ export function RenderConfigSection({ t }: { t: WebgisT }): JSX.Element {
 
   useEffect(() => {
     let cancelled = false
-    fetch(sessionUrl(undefined, '/webgis/render-config'), { cache: 'no-store' })
+    apiFetch(sessionUrl(undefined, '/webgis/render-config'), { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((cfg: Partial<RenderConfig>) => {
         if (cancelled) return
@@ -108,7 +109,7 @@ export function RenderConfigSection({ t }: { t: WebgisT }): JSX.Element {
           )
         }
       }
-      const res = await fetch(sessionUrl(undefined, '/webgis/render-config'), {
+      const res = await apiFetch(sessionUrl(undefined, '/webgis/render-config'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(
@@ -191,13 +192,13 @@ export function RenderConfigSection({ t }: { t: WebgisT }): JSX.Element {
                       padding: '3px 8px',
                       borderRadius: 6,
                       border: active
-                        ? '1px solid var(--dm-brand-cyan-border, rgba(46, 211, 198, 0.55))'
+                        ? '1px solid var(--dm-accent-border, rgba(10, 132, 255, 0.45))'
                         : '1px solid var(--dm-border-strong, rgba(148,163,184,0.3))',
                       background: active
-                        ? 'var(--dm-brand-cyan-soft, rgba(46, 211, 198, 0.18))'
+                        ? 'var(--dm-accent-soft, rgba(10, 132, 255, 0.22))'
                         : 'var(--dm-btn-bg, transparent)',
                       color: active
-                        ? 'var(--dm-brand-cyan-text, #2ed3c6)'
+                        ? 'var(--dm-accent-text, #60a5fa)'
                         : 'inherit',
                       fontSize: 11,
                       fontWeight: active ? 600 : 400,
@@ -275,7 +276,7 @@ export function RenderConfigSection({ t }: { t: WebgisT }): JSX.Element {
           <div className={styles.settingsFooter}>
             {error && <p className={styles.settingsFailed}>{error}</p>}
             {notice && !error && (
-              <p className={styles.settingsHint} style={{ color: '#22c55e', margin: 0 }}>
+              <p className={styles.settingsHint} style={{ color: 'var(--dm-success)', margin: 0 }}>
                 {notice}
               </p>
             )}

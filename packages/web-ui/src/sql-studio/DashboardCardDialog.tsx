@@ -27,6 +27,7 @@ import { makeStudioContext } from './context.js'
 import { getStudioRuntime } from './runtime.js'
 import { isStudioCancelledError } from './query-queue.js'
 import { SqlEditor } from './SqlEditor.js'
+import { uiLocale } from '../ui-locale.js'
 import { MarkdownView } from './markdown-react.js'
 import styles from './sql-studio.module.css'
 
@@ -263,7 +264,7 @@ export function DashboardCardDialog({
       schemaVersion: DOC_SCHEMA_VERSION,
       meta: { title: 'validation', createdAt: now, updatedAt: now },
       cards: [built],
-    })
+    }, { locale: uiLocale() })
     if (!check.ok) {
       setValidationErrors(check.errors.map((e) => ({ path: e.path, message: e.message })))
       return

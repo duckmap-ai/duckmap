@@ -1620,7 +1620,7 @@ export async function saveDmapProjectToWorkspace(
     outPath = opts.targetPath
     projectName = (opts.projectName ?? '').trim() || sanitizeFileSegment(basename(outPath), 'DuckMap_Project')
   } else {
-    const rawName = (opts.projectName ?? '').trim() || 'DuckMap项目'
+    const rawName = (opts.projectName ?? '').trim() || 'DuckMap Project'
     let format: DmapFormat = opts.format ?? opts.mode ?? 'dmap'
     if (!opts.format && !opts.mode) {
       const plan = await analyzeDmapExportPlan(state, { baseDir: workDir })
@@ -2688,6 +2688,7 @@ export async function applyDmapProjectToState(
       { sessionId: parsed.session.id, sessionName: parsed.session.name, savedAt: parsed.savedAt },
       sessionId,
       deps.seqs.referenceSeq + 1,
+      deps.locale ?? 'zh',
     )
     if (prompt) {
       deps.seqs.referenceSeq += 1

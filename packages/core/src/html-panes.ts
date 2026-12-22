@@ -30,7 +30,11 @@ import { basename, dirname, extname, isAbsolute, join, resolve as resolvePath, s
 import type { HostRuntime } from './runtime/host-runtime.js'
 import { defineCoreTool, type CoreToolRegistrar } from './runtime/core-tool.js'
 import type { JsonValue } from './runtime/tool-def.js'
-import { json, jsonError, jsonErrorWithDetails, notFound, readBody } from './http-utils.js'
+import { json, jsonError, notFound, readBody } from './http-utils.js'
+import { fail, requestLocale, say, sayT } from './i18n.js'
+import { localizedErrorText } from './runtime-error-i18n.js'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
+import { localizeStudioError } from './sql-studio/error-i18n.js'
 import type { HtmlPaneEntry, WebgisState } from './session-state.js'
 import type { RouteApi, RouteHandler } from './route-shared.js'
 import { text } from './wait-utils.js'
@@ -145,14 +149,28 @@ function rememberDashPath(absRealPath: string, entry: DashPathCacheEntry): void 
   dashRelPathCache.set(absRealPath, entry)
 }
 
-function dashValidationError(errors: Array<{ path: string; code: string; message: string }>): StudioError {
+function dashValidationError(errors: Array<{ path: string; code: string; message: string }>, locale: DuckMapLocale = 'zh'): StudioError {
   if (errors.some((e) => e.code === 'UNSUPPORTED_SCHEMA_VERSION')) {
-    return new StudioError('UNSUPPORTED_SCHEMA_VERSION', `不支持的看板 schemaVersion：${errors[0]?.message ?? ''}`.trim(), 422, { errors })
+    return new StudioError(
+      'UNSUPPORTED_SCHEMA_VERSION',
+      locale === 'en'
+        ? `Unsupported dashboard schemaVersion: ${errors[0]?.message ?? ''}`.trim()
+        : `不支持的看板 schemaVersion：${errors[0]?.message ?? ''}`.trim(),
+      422,
+      { errors },
+    )
   }
-  return new StudioError('DOC_INVALID', `看板文件校验失败：${errors[0]?.message ?? '格式非法'}`, 400, { errors })
+  return new StudioError(
+    'DOC_INVALID',
+    locale === 'en'
+      ? `Dashboard validation failed: ${errors[0]?.message ?? 'invalid format'}`
+      : `看板文件校验失败：${errors[0]?.message ?? '格式非法'}`,
+    400,
+    { errors },
+  )
 }
 
-async function validateDashFileAt(absRealPath: string): Promise<{ size: number; mtimeMs: number }> {
+async function validateDashFileAt(absRealPath: string, locale: DuckMapLocale = 'zh'): Promise<{ size: number; mtimeMs: number }> {
   let st
   try {
     st = await lstat(absRealPath)
@@ -165,8 +183,8 @@ async function validateDashFileAt(absRealPath: string): Promise<{ size: number; 
     throw new StudioError('FILE_TOO_LARGE', `看板文件超过大小上限（${MAX_DASH_FILE_BYTES} 字节）`, 413, { limit: MAX_DASH_FILE_BYTES })
   }
   const raw = await readFile(absRealPath, 'utf8')
-  const parsed = parseDashboardText(raw)
-  if (!parsed.ok) throw dashValidationError(parsed.errors)
+  const parsed = parseDashboardText(raw, { locale })
+  if (!parsed.ok) throw dashValidationError(parsed.errors, locale)
   return { size: st.size, mtimeMs: st.mtimeMs }
 }
 
@@ -179,6 +197,7 @@ export async function resolveHtmlPaneTarget(
   rawPath: string,
   sessionId: string | undefined,
   clientCwd?: string,
+  locale: DuckMapLocale = 'zh',
 ): Promise<ResolvedHtmlPaneTarget> {
   let cleaned: string
   try {
@@ -194,7 +213,7 @@ export async function resolveHtmlPaneTarget(
       throw new StudioError('PATH_OUTSIDE_WORKSPACE', '看板文件需来自当前会话工作区', 403)
     }
     const read = await readWorkspaceDoc(workDir, cleanPath)
-    if (!read.validation.ok) throw dashValidationError(read.validation.errors)
+    if (!read.validation.ok) throw dashValidationError(read.validation.errors, locale)
     let absRealPath: string
     try {
       absRealPath = await realpath(join(workDir, read.path))
@@ -240,6 +259,7 @@ export interface OpenHtmlPaneInfo {
   mediaKind?: PaneMediaKind
   relPath?: string
   sourceMtimeMs?: number
+  locale?: DuckMapLocale
   /** 调用方已校验 dash 文件（避免重复读盘）。 / Caller already validated the dash file (skip re-read). */
   validated?: boolean
 }
@@ -252,11 +272,12 @@ export async function openHtmlPaneInState(
   title?: string,
   info: OpenHtmlPaneInfo = {},
 ): Promise<{ pane: HtmlPaneEntry; existed: boolean }> {
+  const locale = info.locale ?? 'zh'
   const isDash = info.mediaKind === 'dash' || DASH_EXT_RE.test(absRealPath)
   if (isDash) {
     let mtimeMs = info.sourceMtimeMs
     if (!info.validated) {
-      const v = await validateDashFileAt(absRealPath)
+      const v = await validateDashFileAt(absRealPath, locale)
       if (mtimeMs === undefined) mtimeMs = v.mtimeMs
     }
     const cached = dashRelPathCache.get(absRealPath)
@@ -388,26 +409,28 @@ export const handleHtmlPaneOpen: RouteHandler = (req, res, _url, _pathname, sess
       raw = await readBody(req, 32 * 1024)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      if (msg.includes('过大')) return void jsonErrorWithDetails(res, 413, '请求体超过 32KB 上限', 'BODY_TOO_LARGE')
-      return void jsonErrorWithDetails(res, 400, '读取请求体失败', 'BAD_REQUEST')
+      if (/过大|too large/i.test(msg)) return void fail(req, res, 413, 'BODY_TOO_LARGE', '请求体超过 32KB 上限', 'Request body exceeds the 32KB limit')
+      return void fail(req, res, 400, 'BAD_REQUEST', '读取请求体失败', 'Failed to read request body')
     }
     let data: { path?: unknown; title?: unknown; clientCwd?: unknown }
     try {
       data = JSON.parse(raw || '{}') as { path?: unknown; title?: unknown; clientCwd?: unknown }
     } catch {
-      return void jsonErrorWithDetails(res, 400, '请求体不是合法 JSON', 'BAD_REQUEST')
+      return void fail(req, res, 400, 'INVALID_JSON', '请求体不是合法 JSON', 'Request body is not valid JSON')
     }
     try {
       const inputPath = typeof data.path === 'string' ? data.path.trim() : ''
-      if (!inputPath) return void jsonErrorWithDetails(res, 400, '缺少文件路径 path', 'PATH_INVALID')
+      if (!inputPath) return void fail(req, res, 400, 'PATH_INVALID', '缺少文件路径 path', 'Missing file path (path)')
       const title = typeof data.title === 'string' ? data.title.trim() : undefined
       const clientCwd = typeof data.clientCwd === 'string' ? data.clientCwd.trim() : undefined
-      const target = await resolveHtmlPaneTarget(api.runtime, inputPath, sessionId, clientCwd)
+      const locale = requestLocale(req)
+      const target = await resolveHtmlPaneTarget(api.runtime, inputPath, sessionId, clientCwd, locale)
       const { pane, existed } = await openHtmlPaneInState(state, sessionId, target.absRealPath, title, {
         mediaKind: target.mediaKind,
         ...(target.relPath ? { relPath: target.relPath } : {}),
         ...(target.sourceMtimeMs !== undefined ? { sourceMtimeMs: target.sourceMtimeMs } : {}),
         validated: target.mediaKind === 'dash',
+        locale,
       })
       api.bumpActivateGis(sessionId)
       json(res, {
@@ -417,14 +440,18 @@ export const handleHtmlPaneOpen: RouteHandler = (req, res, _url, _pathname, sess
         panes: state.htmlPanes,
         focusId: state.htmlPaneFocusId,
         seq: state.htmlPanesSeq,
-        message: existed ? `已定位分屏视图：${pane.title}` : `已在分屏视图打开：${pane.title}`,
+        message: existed
+          ? sayT(req, '已定位分屏视图：{title}', 'Focused split view: {title}', { title: pane.title })
+          : sayT(req, '已在分屏视图打开：{title}', 'Opened in split view: {title}', { title: pane.title }),
       })
     } catch (err) {
       if (err instanceof StudioError) {
-        const status = err.status >= 400 && err.status <= 599 ? err.status : 400
-        jsonErrorWithDetails(res, status, err.message, err.code, err.details)
+        const e = localizeStudioError(err, requestLocale(req))
+        const status = e.status >= 400 && e.status <= 599 ? e.status : 400
+        fail(req, res, status, e.code, e.message, e.message, e.details)
       } else {
-        jsonErrorWithDetails(res, 400, err instanceof Error ? err.message : '打开 HTML 窗格失败', 'BAD_REQUEST')
+        const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '打开 HTML 窗格失败', 'Failed to open HTML pane')
+        fail(req, res, 400, 'BAD_REQUEST', msg, msg)
       }
     }
   })()
@@ -446,7 +473,8 @@ export const handleHtmlPaneClose: RouteHandler = (req, res, _url, _pathname, _se
         seq: state.htmlPanesSeq,
       })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '关闭 HTML 窗格失败')
+      const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '关闭 HTML 窗格失败', 'Failed to close HTML pane')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }

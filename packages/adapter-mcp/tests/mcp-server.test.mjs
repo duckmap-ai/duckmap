@@ -10,7 +10,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -621,6 +621,84 @@ test('DSH host workspace context overrides static workdir for auto-save; --dynam
       await two.client.close().catch(() => {})
     }
   } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+
+
+test('DSH host context suppresses system browser launch for session create and webgis_open_workbench', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'duckmap-mcp-dsh-browser-'))
+  const dataDir = join(root, 'data')
+  const workDir = join(root, 'workspace')
+  mkdirSync(dataDir, { recursive: true })
+  mkdirSync(workDir, { recursive: true })
+  const cliPath = resolve(import.meta.dirname, '../dist/cli.js')
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [
+      cliPath, '--port', '0', '--dynamic-workdir',
+      '--data-dir', dataDir, '--session', 'mcp-dsh-browser',
+    ],
+    env: {
+      ...process.env,
+      DUCKMAP_AUTO_OPEN: '1',
+      DUCKMAP_EXTENSIONS: '',
+      // Any accidental system-browser spawn fails safely instead of opening a real browser in tests.
+      PATH: '',
+    },
+    stderr: 'pipe',
+  })
+  const client = new Client({ name: 'duckmap-mcp-dsh-browser-test', version: '1.0.0' }, { capabilities: {} })
+
+  try {
+    await client.connect(transport)
+    const hostCtx = { host: 'dsh', cwd: workDir, sessionId: 'dsh-session-browser' }
+
+    const { tools } = await client.listTools()
+    const openTool = tools.find((t) => t.name === 'webgis_open_workbench')
+    assert.ok(openTool, 'webgis_open_workbench should be listed')
+    assert.match(openTool.description, /DSH/)
+    assert.match(openTool.inputSchema.properties.openInBrowser.description, /DSH/)
+
+    const created = JSON.parse((await client.callTool({
+      name: 'webgis_session',
+      arguments: {
+        action: 'create',
+        label: 'DSH Browser Guard',
+        activate: true,
+        openInBrowser: true,
+        __duckmapHostContext: hostCtx,
+      },
+    })).content[0].text)
+    assert.equal(created.ok, true)
+    assert.equal(created.openedInBrowser, false)
+    assert.equal(created.openInBrowserSuppressed, true)
+    assert.match(created.browserHint, /sidebar browser|workbenchUrl/i)
+    assert.ok(created.workbenchUrl.startsWith('http://127.0.0.1:'))
+
+    const opened = JSON.parse((await client.callTool({
+      name: 'webgis_open_workbench',
+      arguments: { mode: 'desktop', openInBrowser: true, __duckmapHostContext: hostCtx },
+    })).content[0].text)
+    assert.equal(opened.openedInBrowser, false)
+    assert.equal(opened.openInBrowserSuppressed, true)
+    assert.equal(
+      new URL(opened.workbenchUrl).searchParams.get('session'),
+      new URL(created.workbenchUrl).searchParams.get('session'),
+    )
+
+    // Default desktop mode in DSH must not fall back to launching the system browser either.
+    const defaultOpened = JSON.parse((await client.callTool({
+      name: 'webgis_open_workbench',
+      arguments: { __duckmapHostContext: hostCtx },
+    })).content[0].text)
+    assert.equal(defaultOpened.openedInBrowser, false)
+    assert.equal(defaultOpened.openInBrowserSuppressed, true)
+  } finally {
+    await client.close().catch(() => {})
+    await transport.close().catch(() => {})
     rmSync(root, { recursive: true, force: true })
   }
 })

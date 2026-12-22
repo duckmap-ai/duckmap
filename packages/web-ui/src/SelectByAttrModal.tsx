@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 /**
  * 「按属性选择」弹窗（严格对齐 RustGIS 截屏交互）：
@@ -146,7 +147,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
     setFieldsLoading(true)
     setSamples([])
     setOpenMenu(null)
-    fetch(sessionUrl(sessionId, `/webgis/layer-fields?id=${encodeURIComponent(layerId)}`), { cache: 'no-store' })
+    apiFetch(sessionUrl(sessionId, `/webgis/layer-fields?id=${encodeURIComponent(layerId)}`), { cache: 'no-store' })
       .then((res) => res.json() as Promise<{ ok?: boolean; fields?: FieldInfo[]; message?: string }>)
       .then((data) => {
         if (fieldsSeqRef.current !== seq) return
@@ -218,7 +219,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
     }
     const seq = ++sampleSeqRef.current
     setSamplesLoading(true)
-    fetch(
+    apiFetch(
       sessionUrl(
         sessionId,
         `/webgis/layer-fields?id=${encodeURIComponent(layerId)}&sampleField=${encodeURIComponent(targetField)}`,
@@ -254,7 +255,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
     setStatusMsg('')
     try {
       const existing = selection.byLayer[layerId]
-      const res = await fetch(sessionUrl(sessionId, '/webgis/select-attr'), {
+      const res = await apiFetch(sessionUrl(sessionId, '/webgis/select-attr'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -468,7 +469,7 @@ export function SelectByAttrModal(props: SelectByAttrModalProps): JSX.Element | 
                       }}
                     >
                       <span>{fn.label}</span>
-                      <span style={{ color: '#94a3b8', fontSize: 11 }}>{isEn ? fn.descEn : fn.descZh}</span>
+                      <span style={{ color: 'var(--dm-text-secondary)', fontSize: 11 }}>{isEn ? fn.descEn : fn.descZh}</span>
                     </button>
                   ))}
                 </div>

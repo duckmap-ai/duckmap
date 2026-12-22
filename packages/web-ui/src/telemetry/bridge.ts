@@ -22,6 +22,7 @@
  * - Even if a stale copy reports, the host `/webgis/telemetry/ingest` route silently drops events when `enabled===false` as a second safeguard.
  */
 
+import { apiFetch } from '../api-client.js'
 export type ClientEventType =
   | 'lifecycle'
   | 'session'
@@ -137,7 +138,7 @@ class ClientTelemetryBridgeImpl implements ClientTelemetryBridge {
         runtime: this.runtime,
         locale: detectClientLocale(),
       })
-      const res = await fetch(`/webgis/telemetry-config?${q.toString()}`, { cache: 'no-store' })
+      const res = await apiFetch(`/webgis/telemetry-config?${q.toString()}`, { cache: 'no-store' })
       if (!res.ok) return this.config
       const view = (await res.json()) as ClientTelemetryConfigView
       this.syncConfig(view)
@@ -205,7 +206,7 @@ class ClientTelemetryBridgeImpl implements ClientTelemetryBridge {
       // 回落 keepalive fetch / Fall back to a keepalive fetch
     }
     try {
-      void fetch('/webgis/telemetry/ingest', {
+      void apiFetch('/webgis/telemetry/ingest', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body,
@@ -232,7 +233,7 @@ class ClientTelemetryBridgeImpl implements ClientTelemetryBridge {
     if (!this.isEnabled() || this.buffer.length === 0) return
     const events = this.buffer.splice(0, this.buffer.length)
     try {
-      await fetch('/webgis/telemetry/ingest', {
+      await apiFetch('/webgis/telemetry/ingest', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({

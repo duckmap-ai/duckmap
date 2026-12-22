@@ -8,6 +8,8 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch, getApiLocale } from './api-client.js'
+import { catalogServiceDisplayName } from '@duckmap/shared/map-services-catalog'
 import type { JSX } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
@@ -143,7 +145,7 @@ export function OnlineServicesConfigSection({
     setLoading(true)
     setError('')
     try {
-      const res = await fetch('/webgis/map-services', { cache: 'no-store' })
+      const res = await apiFetch('/webgis/map-services', { cache: 'no-store' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const body = (await res.json()) as MapServicesResponse
       setBuiltins(Array.isArray(body.builtinServices) ? body.builtinServices : [])
@@ -183,7 +185,7 @@ export function OnlineServicesConfigSection({
     setTestingKey(key)
     setError('')
     try {
-      const res = await fetch('/webgis/map-services/test', {
+      const res = await apiFetch('/webgis/map-services/test', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ url, kind }),
@@ -210,7 +212,7 @@ export function OnlineServicesConfigSection({
     setError('')
     setNotice('')
     try {
-      const res = await fetch('/webgis/amap-config', {
+      const res = await apiFetch('/webgis/amap-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(clear ? { clear: true } : { key: amapKey }),
@@ -235,7 +237,7 @@ export function OnlineServicesConfigSection({
     setError('')
     setNotice('')
     try {
-      const res = await fetch('/webgis/carto-config', {
+      const res = await apiFetch('/webgis/carto-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(clear ? { clear: true } : { key: cartoKey }),
@@ -261,7 +263,7 @@ export function OnlineServicesConfigSection({
     setError('')
     setNotice('')
     try {
-      const res = await fetch('/webgis/tianditu-config', {
+      const res = await apiFetch('/webgis/tianditu-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ key: tdtKey, vector: tdtVec, imagery: tdtImg }),
@@ -300,7 +302,7 @@ export function OnlineServicesConfigSection({
       }
       if (t3Saved.cesiumIonTokenSet && cesiumToken.trim() === '') payload.clearCesium = true
       if (t3Saved.googleMapsApiKeySet && googleKey.trim() === '') payload.clearGoogle = true
-      const res = await fetch('/webgis/tile3d-config', {
+      const res = await apiFetch('/webgis/tile3d-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
@@ -340,7 +342,7 @@ export function OnlineServicesConfigSection({
         crs: customForm.crs,
         ...(customForm.tileSize.trim() ? { tileSize: Number(customForm.tileSize) } : {}),
       }
-      const res = await fetch('/webgis/map-services/custom', {
+      const res = await apiFetch('/webgis/map-services/custom', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
@@ -362,7 +364,7 @@ export function OnlineServicesConfigSection({
     setCustomSaving(true)
     setError('')
     try {
-      const res = await fetch('/webgis/map-services/custom/remove', {
+      const res = await apiFetch('/webgis/map-services/custom/remove', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id }),
@@ -404,7 +406,7 @@ export function OnlineServicesConfigSection({
           return (
             <div key={svc.id} className={styles.resServiceRow}>
               <div className={styles.resServiceMeta}>
-                <span className={styles.resServiceName}>{svc.name}</span>
+                <span className={styles.resServiceName}>{catalogServiceDisplayName(svc, getApiLocale())}</span>
                 <span className={styles.settingsListRowKind}>
                   {svc.category === '影像' ? t('basemap.groupImagery') : t('basemap.groupVector')}
                 </span>

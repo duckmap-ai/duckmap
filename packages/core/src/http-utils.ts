@@ -156,7 +156,9 @@ export function readBody(req: import('node:http').IncomingMessage, maxBytes: num
     req.on('data', (chunk: Buffer) => {
       size += chunk.length
       if (size > maxBytes) {
-        reject(new Error('请求体过大'))
+        const err = new Error('请求体过大') as Error & { messageEn?: string }
+        err.messageEn = 'Request body too large'
+        reject(err)
         req.destroy()
         return
       }

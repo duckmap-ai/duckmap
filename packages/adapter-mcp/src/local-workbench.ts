@@ -130,6 +130,8 @@ export interface McpWorkbenchOptions {
   spaDir?: string
   /** 是否在首次触发地图图层/导航变化时自动拉起浏览器（未传时读取 `DUCKMAP_AUTO_OPEN`，默认 true；单测/多子 Agent 并发建议 false）。 */
   autoOpen?: boolean
+  /** 可选系统浏览器启动器（测试注入用；默认使用 `openUrlInBrowser`）。 */
+  browserLauncher?: (url: string) => boolean
   /** 可选外部扩展实例列表；环境变量 `DUCKMAP_EXTENSIONS` 指定的模块也会一并加载。 */
   extensions?: DuckMapExtension[]
   /** DuckDB 单进程内存上限（例如 '512MB' / '1GB' / '2GB'；未传时读取 `DUCKMAP_MEMORY_LIMIT`）。 */
@@ -156,8 +158,15 @@ export interface McpWorkbenchHandle {
   getActiveSessionId(): string
   /** 按承载形态生成桌面独立版或内嵌精简版工作台 URL（可指定目标 sessionId）。 */
   getWorkbenchUrl(opts?: { sessionId?: string; mode?: WorkbenchSurfaceMode; topbar?: boolean; theme?: 'light' | 'dark' }): string
-  /** 手动打开本地浏览器工作台（幂等，返回是否已触发系统打开）。 */
+  /** 手动打开本地浏览器工作台（幂等，返回是否已触发系统打开；宿主内置浏览器接管时始终返回 false）。 */
   openBrowser(opts?: { sessionId?: string; mode?: WorkbenchSurfaceMode; topbar?: boolean }): boolean
+  /**
+   * 更新当前调用方宿主类型（如 `dsh`）。宿主自带内置浏览器时抑制所有系统默认浏览器拉起，
+   * 避免与宿主内置浏览器重复弹窗。
+   */
+  setHostKind(host?: string | null): void
+  /** 当前宿主是否由应用内浏览器接管链接打开（true 时系统浏览器拉起被抑制）。 */
+  isSystemBrowserSuppressed(): boolean
   /**
    * 绑定宿主注入的当前工作区（如 DSH 随 MCP 工具调用传入的当前会话工作区）。
    * 同时更新指定会话与全局兜底绑定，使自动保存、数据加载与工作区地图路由落到用户当前工作区。
@@ -195,6 +204,14 @@ export function resolveMcpAutoOpen(explicit?: boolean, env: NodeJS.ProcessEnv = 
   return true
 }
 
+/**
+ * 宿主自带内置浏览器接管链接打开（如 DSH 侧边栏浏览器）时，MCP 不得再拉起系统默认浏览器，
+ * 否则会出现「宿主内置浏览器 + 系统默认浏览器」双开。未识别宿主保持原有系统浏览器行为。
+ */
+export function isHostManagedBrowserHost(host?: string | null): boolean {
+  return host?.trim().toLowerCase() === 'dsh'
+}
+
 export async function startMcpWorkbench(
   opts: McpWorkbenchOptions = {},
 ): Promise<McpWorkbenchHandle> {
@@ -206,6 +223,7 @@ export async function startMcpWorkbench(
   const workdir = opts.workdir === undefined ? process.cwd() : opts.workdir
   const spaDir = opts.spaDir ?? resolveDefaultSpaDir()
   const autoOpen = resolveMcpAutoOpen(opts.autoOpen)
+  const launchInBrowser = opts.browserLauncher ?? openUrlInBrowser
   const memoryLimit =
     opts.memoryLimit?.trim()
     || process.env.DUCKMAP_MEMORY_LIMIT?.trim()
@@ -214,7 +232,9 @@ export async function startMcpWorkbench(
   const logger = createStderrLogger(opts.verbose === true)
 
   let openedOnce = false
+  let hostKind: string | null = null
   let server: StandaloneDuckMapServer | null = null
+  const systemBrowserSuppressed = (): boolean => isHostManagedBrowserHost(hostKind)
   const sessionHostWorkdirs = new Map<string, string>()
   let globalHostWorkdir: string | null = null
 
@@ -251,9 +271,9 @@ export async function startMcpWorkbench(
     workdir,
     logger,
     onActivateMapSurface(sid) {
-      if (autoOpen && !openedOnce && server) {
+      if (autoOpen && !openedOnce && server && !systemBrowserSuppressed()) {
         openedOnce = true
-        openUrlInBrowser(buildUrlFor({ sessionId: sid, mode: 'desktop' }))
+        launchInBrowser(buildUrlFor({ sessionId: sid, mode: 'desktop' }))
       }
     },
   })
@@ -272,6 +292,7 @@ export async function startMcpWorkbench(
         spaDir,
         runtime,
         extensions,
+        defaultLocale: opts.lang ?? 'zh',
         ...(strictSession ? { strictSessionId: initialSessionId } : {}),
         ...(typeof opts.maxSessions === 'number' ? { maxSessions: opts.maxSessions } : {}),
         ...(typeof opts.sessionDehydrateMs === 'number' ? { sessionDehydrateMs: opts.sessionDehydrateMs } : {}),
@@ -310,10 +331,15 @@ export async function startMcpWorkbench(
     getActiveSessionId,
     getWorkbenchUrl: buildUrlFor,
     openBrowser(openOpts) {
+      if (systemBrowserSuppressed()) return false
       openedOnce = true
       const targetUrl = buildUrlFor(openOpts)
-      return openUrlInBrowser(targetUrl)
+      return launchInBrowser(targetUrl)
     },
+    setHostKind(host) {
+      hostKind = host?.trim() || null
+    },
+    isSystemBrowserSuppressed: systemBrowserSuppressed,
     bindHostWorkdir(cwd, sessionId) {
       const dir = cwd?.trim()
       const setter = runtime.workspace.setSessionWorkdir

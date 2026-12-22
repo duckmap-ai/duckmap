@@ -16,6 +16,7 @@
  *   后端仍通过 `SessionCommitQueue` 保证串行无损提交，并在响应中回写最新 `layersRev`；
  * - 任何请求一旦收到 `409 REV_CONFLICT`，立即更新本地版本并通知 `MapView` 清空指纹全量刷新。
  */
+import { apiFetch } from './api-client.js'
 import { sessionUrl } from './sessionUrl.js'
 
 const STRUCTURAL_OPTIMISTIC_ACTIONS = new Set([
@@ -95,7 +96,7 @@ export async function postLayerAction(
     headers['x-webgis-expected-rev'] = String(knownRev)
   }
 
-  const res = await fetch(sessionUrl(sessionId, '/webgis/layer-action'), {
+  const res = await apiFetch(sessionUrl(sessionId, '/webgis/layer-action'), {
     method: 'POST',
     headers,
     body: JSON.stringify(body),

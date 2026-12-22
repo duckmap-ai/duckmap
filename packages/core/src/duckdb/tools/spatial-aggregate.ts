@@ -41,6 +41,8 @@ import { csvLoadError, loadCsvSourceData, loadVectorSourceData } from '../ingest
 import { toCsv, toGeoJSON } from '../../geo-export.js'
 import { effectiveCluster, resolveClusterMode, validateSql, type ClusterParam } from '../../postgis.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 
 export function registerSpatialAggregateTool(ctx: Context, deps: DuckToolDeps): void {
   const { engine, sess } = deps
@@ -89,6 +91,8 @@ export function registerSpatialAggregateTool(ctx: Context, deps: DuckToolDeps): 
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve, pushResult } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       let layer = resolve(args.layer)
       if (typeof layer === 'string') return { ok: false, message: layer }
       let lease: LayerLease | undefined
@@ -108,9 +112,9 @@ export function registerSpatialAggregateTool(ctx: Context, deps: DuckToolDeps): 
 
         if (kind === 'attribute') {
           const gb = typeof args.groupBy === 'string' && args.groupBy ? args.groupBy : ''
-          if (!gb) return { ok: false, message: 'attribute 模式需提供 groupBy 列名' }
+          if (!gb) return { ok: false, message: tr('attribute 模式需提供 groupBy 列名', 'attribute mode requires a groupBy column name') }
           if (!tableCols.includes(gb)) {
-            return { ok: false, message: `分组列 ${gb} 不在图层列里（可用 webgis_layer_info/webgis_layer_stats 核对）` }
+            return { ok: false, message: tr(`分组列 ${gb} 不在图层列里（可用 webgis_layer_info/webgis_layer_stats 核对）`, `Group column ${gb} is not in the layer columns (check with webgis_layer_info/webgis_layer_stats)`) }
           }
           const aggSels = metrics.map((m, i) => `${m.sql} AS __a${i}`)
           const rows = await engine.run(
@@ -127,29 +131,35 @@ export function registerSpatialAggregateTool(ctx: Context, deps: DuckToolDeps): 
             ok: true, kind, scope: 'full_table',
             sourceCount, resultCount: outRows.length, displayedCount: 0, totalGroups, truncated: totalGroups > outRows.length,
             rows: outRows as unknown as JsonValue,
-            note: `全表 ${sourceCount} 行上按 ${gb} 分组聚合，共 ${totalGroups} 组，返回 ${outRows.length} 组${totalGroups > outRows.length ? '（已截断）' : ''}（未上图）。`,
-            message: `按 ${gb} 分组共 ${totalGroups} 组，返回 ${outRows.length} 组（全表 ${sourceCount} 行上计算；where 子集已生效）。`,
+            note: tr(
+              `全表 ${sourceCount} 行上按 ${gb} 分组聚合，共 ${totalGroups} 组，返回 ${outRows.length} 组${totalGroups > outRows.length ? '（已截断）' : ''}（未上图）。`,
+              `Aggregated ${sourceCount} full-table rows by ${gb}: ${totalGroups} groups, returning ${outRows.length} group(s)${totalGroups > outRows.length ? ' (truncated)' : ''} (not mapped).`,
+            ),
+            message: tr(
+              `按 ${gb} 分组共 ${totalGroups} 组，返回 ${outRows.length} 组（全表 ${sourceCount} 行上计算；where 子集已生效）。`,
+              `Grouped by ${gb}: ${totalGroups} groups, returning ${outRows.length} group(s) (computed on ${sourceCount} full-table rows; where subset applied).`,
+            ),
           }
         }
 
         // ---- grid ----
         const expr = await requirePointableLonLat(engine, layer)
         const cellM = num(args.cellSizeMeters) ?? GRID_DEFAULT_CELL_M
-        if (!Number.isFinite(cellM) || cellM <= 0) return { ok: false, message: 'cellSizeMeters 需要 >0 的米数' }
+        if (!Number.isFinite(cellM) || cellM <= 0) return { ok: false, message: tr('cellSizeMeters 需要 >0 的米数', 'cellSizeMeters must be a meter value > 0') }
         const maxCellsRaw = finiteInt(args.maxCells) ?? GRID_DEFAULT_MAX_CELLS
         const maxCells = Math.min(maxCellsRaw, GRID_MAX_CELLS)
         // 参考纬度/原点：优先显式 lat0；否则取数据范围中纬。
         const bb = await tableBBoxOf(engine, table, expr.lon, expr.lat, whereText)
         const lat0Num = num(args.lat0)
         if (bb == null && lat0Num == null) {
-          return { ok: false, message: 'grid 需 lat0（图层无范围数据可推算参考纬度）' }
+          return { ok: false, message: tr('grid 需 lat0（图层无范围数据可推算参考纬度）', 'grid requires lat0 (the layer has no extent to derive a reference latitude)') }
         }
         const lat0 = lat0Num ?? (bb ? (bb.south + bb.north) / 2 : 0)
         const lng0 = bb ? bb.west : -180
         const lat0Rad = (lat0 * Math.PI) / 180
         const dLon = cellM / (111320 * Math.cos(lat0Rad))
         const dLat = cellM / 110540
-        if (!Number.isFinite(dLon) || dLon <= 0) return { ok: false, message: 'cellSizeMeters 换算失败（lat0 非法？）' }
+        if (!Number.isFinite(dLon) || dLon <= 0) return { ok: false, message: tr('cellSizeMeters 换算失败（lat0 非法？）', 'cellSizeMeters conversion failed (invalid lat0?)') }
         // 非 count 指标要携带原始字段列进 __src 以便外层聚合。
         const fieldCols = [...new Set(metrics.filter((m) => m.field).map((m) => m.field as string))]
         const fieldSels = fieldCols.map((f) => `${quoteIdent(f)} AS ${quoteIdent(f)}`)
@@ -175,19 +185,20 @@ export function registerSpatialAggregateTool(ctx: Context, deps: DuckToolDeps): 
           features.push(f)
         }
         const fc: FeatureCollection = { type: 'FeatureCollection', features }
-        const push = await pushResult(`空间聚合 - ${layer.name}`, fc, { cluster: false, totalCount: features.length })
-        const note = `全表 ${sourceCount} 行上按 ${cellM} 米网格聚合（参考纬度 ${lat0.toFixed(4)}°，`
-          + `约 dLon=${dLon.toFixed(6)}° dLat=${dLat.toFixed(6)}°，米制近似），`
-          + `共 ${totalGroups} 格，输出 ${features.length} 格${totalGroups > features.length ? '（已截断）' : ''}（scope=full_table，网格为近似多边形）。`
+        const push = await pushResult(tr(`空间聚合 - ${layer.name}`, `Spatial aggregation - ${layer.name}`), fc, { cluster: false, totalCount: features.length })
+        const note = tr(
+          `全表 ${sourceCount} 行上按 ${cellM} 米网格聚合（参考纬度 ${lat0.toFixed(4)}°，约 dLon=${dLon.toFixed(6)}° dLat=${dLat.toFixed(6)}°，米制近似），共 ${totalGroups} 格，输出 ${features.length} 格${totalGroups > features.length ? '（已截断）' : ''}（scope=full_table，网格为近似多边形）。`,
+          `Aggregated ${sourceCount} full-table rows on a ${cellM}m grid (reference latitude ${lat0.toFixed(4)}°, dLon≈${dLon.toFixed(6)}° dLat≈${dLat.toFixed(6)}°, metric approximation): ${totalGroups} cells, output ${features.length} cells${totalGroups > features.length ? ' (truncated)' : ''} (scope=full_table; grid cells are approximate polygons).`,
+        )
         return {
           ...push,
           ok: true, kind, scope: 'full_table',
           sourceCount, resultCount: features.length, displayedCount: features.length, totalGroups, truncated: totalGroups > features.length,
           note,
-          message: `${push.message}（${note}）`,
+          message: tr(`${push.message}（${note}）`, `Created layer ${push.layerId} (${push.featureCount} features) (${note})`),
         }
       } catch (err) {
-        return { ok: false, message: `空间聚合失败: ${friendlyDuckError(err)}` }
+        return { ok: false, message: tr(`空间聚合失败: ${friendlyDuckError(err)}`, `Spatial aggregation failed: ${localizeRuntimeText(friendlyDuckError(err), 'en')}`) }
       } finally {
         await lease?.release()
       }

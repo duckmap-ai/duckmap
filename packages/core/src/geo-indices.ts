@@ -30,6 +30,7 @@
  *    missing numeric fields, or negative values to prevent misleading results from silent defaults.
  */
 import type { Feature, FeatureCollection } from 'geojson'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 import { MAX_GRID_CELLS, defaultWeightFor, makeWeightMatrix, minMax, type WeightOptions } from './geo-stats.js'
 
 // ---------------------------------------------------------------- 类型 / Types
@@ -98,10 +99,14 @@ export interface IndexParamDoc {
 export interface IndexSpec {
   id: IndexId
   name: string
+  /** 英文名称（可选；未提供时沿用 name）。 */
+  nameEn?: string
   /** 用户口语/别名（模糊匹配用）。 / Colloquial names and aliases for fuzzy matching. */
   aliases: string[]
   family: IndexFamily
   summary: string
+  /** 英文摘要（可选）。 */
+  summaryEn?: string
   needs: IndexNeeds
   params: IndexParamDoc[]
   /** 是否产出新图层（能上图）。 / Whether the computation produces a new map layer. */
@@ -109,10 +114,12 @@ export interface IndexSpec {
   /** 计算工具名（卡片里告诉用户下一步调谁）。 / Name of the computation tool to invoke next. */
   tool: string
   caveats: string[]
+  /** 英文注意事项（可选；未提供时沿用 caveats）。 */
+  caveatsEn?: string[]
   /** 字段级硬性要求：返回排除原因（null = 该字段可用）。 / Field-level hard constraint: returns exclusion reason, or null if usable. */
-  fieldFilter?: (f: FieldStat) => string | null
+  fieldFilter?: (f: FieldStat, locale?: DuckMapLocale) => string | null
   /** 按图层尺度推荐参数（目前只有核密度需要——它的默认值跟范围强相关）。 / Suggest scale-dependent parameters from layer extent (currently used by kernel density). */
-  suggest?: (shape: LayerShape) => { params: Record<string, string | number>; note: string }
+  suggest?: (shape: LayerShape, locale?: DuckMapLocale) => { params: Record<string, string | number>; note: string }
 }
 
 /** 单个图层的可行性判定结果。 / Feasibility verdict for a single layer. */
@@ -175,9 +182,12 @@ function missingDecision(
   field: string,
   missing: number,
   total: number,
-  options: Array<{ id: MissingPolicy; label: string }>,
+  options: Array<{ id: MissingPolicy; label: string; labelEn?: string }>,
   why: string,
+  locale: DuckMapLocale = 'zh',
+  whyEn?: string,
 ): MissingDecision {
+  const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
   return {
     ok: false,
     missingDecision: true,
@@ -185,10 +195,16 @@ function missingDecision(
     missing,
     total,
     options: options.map((o) => o.id),
-    message: `字段 ${field} 有 ${missing} 个空值或非数值（有效 ${total - missing}/${total}）。${why}`
-      + '**请先与用户确认怎么处理，不要替用户决定** —— '
-      + options.map((o) => `${o.label} → 传 missing="${o.id}"`).join('；')
-      + '；或者先让用户把这些要素过滤掉再算。',
+    message: tr(
+      `字段 ${field} 有 ${missing} 个空值或非数值（有效 ${total - missing}/${total}）。${why}`
+        + '**请先与用户确认怎么处理，不要替用户决定** —— '
+        + options.map((o) => `${o.label} → 传 missing="${o.id}"`).join('；')
+        + '；或者先让用户把这些要素过滤掉再算。',
+      `Field ${field} has ${missing} null or non-numeric values (${total - missing}/${total} valid). ${whyEn ?? why} `
+        + '**Ask the user how to handle them first; do not decide on their behalf** — '
+        + options.map((o) => `${o.labelEn ?? o.label} → pass missing="${o.id}"`).join('; ')
+        + '; or have the user filter out those features first.',
+    ),
   }
 }
 
@@ -254,7 +270,7 @@ function collectNumbers(feats: Feature[], field: string): { xs: number[]; skippe
 export function opGini(
   input: FeatureCollection,
   field: string,
-  opts: { missing?: MissingPolicy } = {},
+  opts: { missing?: MissingPolicy; locale?: DuckMapLocale } = {},
 ): GiniResult {
   const feats = input.features.filter((f) => f?.properties)
   if (feats.length < 3) return { ok: false, message: `至少需要 3 个要素（当前 ${feats.length} 个）` }
@@ -271,9 +287,9 @@ export function opGini(
       return { ok: false, message: '基尼系数按数值列计算，「把缺失当成一个类别」（missing="asCategory"）不适用；请改用 missing="drop" 或 missing="zero"。' }
     } else {
       return missingDecision(field, skipped, feats.length, [
-        { id: 'drop', label: '丢弃这些要素后计算（= 认定它们不属于总体）' },
-        { id: 'zero', label: '把它们当 0 参与计算（= 认定它们份额为零）' },
-      ], '基尼系数对这两种处理的答案差别很大，而且含义不同 —— 不是可随便取的默认值。')
+        { id: 'drop', label: '丢弃这些要素后计算（= 认定它们不属于总体）', labelEn: 'drop those features (= treat them as outside the population)' },
+        { id: 'zero', label: '把它们当 0 参与计算（= 认定它们份额为零）', labelEn: 'treat them as 0 (= assume zero share)' },
+      ], '基尼系数对这两种处理的答案差别很大，而且含义不同 —— 不是可随便取的默认值。', opts.locale ?? 'zh', 'Gini answers differ greatly and mean different things under these two treatments — neither is a safe default.')
     }
   }
   if (xs.length < 3) return { ok: false, message: `字段 ${field} 的有效数值不足（${xs.length} 个）` }
@@ -339,7 +355,7 @@ export function opShannon(
   input: FeatureCollection,
   field: string,
   mode: ShannonMode | 'auto' = 'auto',
-  opts: { missing?: MissingPolicy } = {},
+  opts: { missing?: MissingPolicy; locale?: DuckMapLocale } = {},
 ): ShannonResult {
   const feats = input.features.filter((f) => f?.properties)
   if (feats.length < 3) return { ok: false, message: `至少需要 3 个要素（当前 ${feats.length} 个）` }
@@ -399,18 +415,19 @@ export function opShannon(
     }, 0)
     if (blanks > 0 && opts.missing !== 'drop' && opts.missing !== 'asCategory') {
       return missingDecision(field, blanks, feats.length, [
-        { id: 'drop', label: '丢弃这些要素（不把它们算作一个类别）' },
-        { id: 'asCategory', label: `把它们当成一个独立类别「${SHANNON_MISSING_KEY}」` },
-      ], '按类别解读时这两种处理会得到不同的熵值 —— 当成一类会同时抬高 H 和类别数，丢弃则不会。')
+        { id: 'drop', label: '丢弃这些要素（不把它们算作一个类别）', labelEn: 'drop those features (do not count them as a category)' },
+        { id: 'asCategory', label: `把它们当成一个独立类别「${SHANNON_MISSING_KEY}」`, labelEn: 'treat them as a separate category "(null/missing)"' },
+      ], '按类别解读时这两种处理会得到不同的熵值 —— 当成一类会同时抬高 H 和类别数，丢弃则不会。', opts.locale ?? 'zh', 'In category mode these treatments yield different entropy: treating missing as a category raises both H and category count, while dropping does not.')
     }
     const asCategory = blanks > 0 && opts.missing === 'asCategory'
     missingPolicy = blanks > 0 ? (asCategory ? 'asCategory' : 'drop') : 'none'
+    const missingKey = pickLocalized(opts.locale ?? 'zh', SHANNON_MISSING_KEY, '(null/missing)')
     const byVal = new Map<string, number>()
     for (const f of feats) {
       const v = f.properties?.[field]
       if (v == null || v === '') {
         if (!asCategory) { skipped++; continue }
-        byVal.set(SHANNON_MISSING_KEY, (byVal.get(SHANNON_MISSING_KEY) ?? 0) + 1)
+        byVal.set(missingKey, (byVal.get(missingKey) ?? 0) + 1)
         continue
       }
       const key = String(v)
@@ -498,7 +515,7 @@ function bhAdjusted(p: number[]): number[] {
 export function opGetisOrd(
   input: FeatureCollection,
   field: string,
-  opts: WeightOptions & { alpha?: number } = {},
+  opts: WeightOptions & { alpha?: number; locale?: DuckMapLocale } = {},
 ): GetisOrdResult {
   const feats = input.features.filter((f) => f?.geometry)
   if (feats.length < 4) return { ok: false, message: `至少需要 4 个要素（当前 ${feats.length} 个）` }
@@ -580,9 +597,9 @@ export function opGetisOrd(
 // ---------------------------------------------------------------- 注册表 / Registry
 
 /** 核密度带宽/格距推荐：由图层跨度与点数推，避开「默认 5000m 把城区糊成一坨」和「格数超上限」。 / Recommend KDE bandwidth and cell size from layer extent and point count, avoiding oversmoothing or exceeding MAX_GRID_CELLS. */
-function suggestKernel(shape: LayerShape): { params: Record<string, string | number>; note: string } {
+function suggestKernel(shape: LayerShape, locale: DuckMapLocale = 'zh'): { params: Record<string, string | number>; note: string } {
   const b = shape.bbox
-  if (!b) return { params: { radiusMeters: 5000, cellSizeMeters: 500 }, note: '图层没有范围信息，按默认 5000m / 500m 计算' }
+  if (!b) return { params: { radiusMeters: 5000, cellSizeMeters: 500 }, note: pickLocalized(locale, '图层没有范围信息，按默认 5000m / 500m 计算', 'Layer has no extent information; using default 5000m / 500m') }
   const [west, south, east, north] = b
   const latMid = (south + north) / 2
   const widthM = Math.abs(east - west) * 111320 * Math.max(0.01, Math.cos((latMid * Math.PI) / 180))
@@ -607,8 +624,13 @@ function suggestKernel(shape: LayerShape): { params: Record<string, string | num
   const cells = countCells(cell)
   return {
     params: { radiusMeters: radius, cellSizeMeters: cell },
-    note: `范围约 ${km(widthM)}×${km(heightM)}、${shape.featureCount} 个点，预估网格 ${cells} 格`
-      + (bumped ? '（已放大格距以避开 40000 格上限）' : ''),
+    note: pickLocalized(
+      locale,
+      `范围约 ${km(widthM)}×${km(heightM)}、${shape.featureCount} 个点，预估网格 ${cells} 格`
+        + (bumped ? '（已放大格距以避开 40000 格上限）' : ''),
+      `Extent ≈ ${km(widthM)}×${km(heightM)}, ${shape.featureCount} points, estimated grid ${cells} cells`
+        + (bumped ? ' (cell size increased to stay within the 40000-cell limit)' : ''),
+    ),
   }
 }
 
@@ -617,9 +639,11 @@ export const INDEX_SPECS: IndexSpec[] = [
   {
     id: 'gini',
     name: '基尼系数',
+    nameEn: 'Gini coefficient',
     aliases: ['基尼', '基尼系数', 'gini', '不平等', '收入差距', '贫富差距', '分布不均'],
     family: 'field',
     summary: '单个数值列在各要素间分布的不平等程度（0=完全平均，越接近 1 越不平均）',
+    summaryEn: 'Inequality of a numeric column across features (0 = perfectly equal; closer to 1 = less equal)',
     needs: { geometry: null, numericField: true, categoryField: false, minFeatures: 3, fullData: true },
     params: [{ name: 'field', required: true, description: '要统计的数值字段（收入、人口、面积等）' }],
     emitsLayer: false,
@@ -629,14 +653,21 @@ export const INDEX_SPECS: IndexSpec[] = [
       '基于抽样显示的子集计算会失真，必须先物化全量（筛选/空间筛选后再算）',
       '基尼是整体不平等度，看不出「哪里不平等」——那要配合 LISA/Gi* 一起看',
     ],
-    fieldFilter: (f) => (f.min < 0 ? `含负值（最小 ${f.min}）：基尼系数要求非负` : null),
+    caveatsEn: [
+      'Requires non-negative values with a sum > 0 (ratios with negatives do not yield a meaningful Gini)',
+      'Sampled subsets distort results; materialize the full dataset first (filter/spatial filter, then compute)',
+      'Gini measures overall inequality and does not show where inequality occurs — pair with LISA/Gi*',
+    ],
+    fieldFilter: (f, locale = 'zh') => (f.min < 0 ? pickLocalized(locale, `含负值（最小 ${f.min}）：基尼系数要求非负`, `Contains negative values (min ${f.min}): Gini requires non-negative values`) : null),
   },
   {
     id: 'shannon',
     name: '香农熵（多样性 / 集中度）',
+    nameEn: 'Shannon entropy (diversity / concentration)',
     aliases: ['香农', '香农熵', '熵', '多样性', 'shannon', 'diversity', 'shdi', '集中度', '分散度'],
     family: 'field',
     summary: '数值/类别在全体要素间的分散程度：H 越大越均匀，越小越集中（附 Pielou 均匀度）',
+    summaryEn: 'Dispersion of numeric values/categories across features: higher H = more even, lower = more concentrated (with Pielou evenness)',
     needs: { geometry: null, numericField: true, categoryField: false, minFeatures: 3, fullData: true },
     params: [
       { name: 'field', required: true, description: '分类字段（土地利用类型等）或数值字段（人口等丰度）' },
@@ -649,13 +680,20 @@ export const INDEX_SPECS: IndexSpec[] = [
       '数值列默认按「丰度/规模」解读；若它是数值编码的分类列，请显式传 mode=category',
       '数值模式要求非负',
     ],
+    caveatsEn: [
+      'In category mode, category count equals unique values: near-unique identifiers produce meaningless maxima',
+      'Numeric columns default to abundance/scale interpretation; if the column is a numeric-coded category, pass mode=category explicitly',
+      'Numeric mode requires non-negative values',
+    ],
   },
   {
     id: 'getis_ord',
     name: 'Getis-Ord Gi*（热点分析）',
+    nameEn: 'Getis-Ord Gi* (hotspot analysis)',
     aliases: ['getis', 'getis-ord', 'gi', 'gi*', '热点', '冷点', '热点分析', '冷热点', 'hotspot', '高值聚集'],
     family: 'spatial',
     summary: '找出统计显著的高值聚集（热点）/低值聚集（冷点）位置，输出可上图的新图层',
+    summaryEn: 'Identify statistically significant high-value (hot spots) / low-value (cold spots) clusters and output a new mappable layer',
     needs: { geometry: 'any', numericField: true, categoryField: false, minFeatures: 6, fullData: true },
     params: [
       { name: 'field', required: true, description: '要分析的数值字段' },
@@ -671,13 +709,20 @@ export const INDEX_SPECS: IndexSpec[] = [
       '点/线默认 knn k=5 → 至少需要 6 个要素',
       '已做 Benjamini-Hochberg 假发现率校正（gi_q）：要素多时不做校正是假热点的主要来源',
     ],
+    caveatsEn: [
+      'Weights are binary adjacency with no distance decay (farther neighbors have equal influence)',
+      'Point/line layers default to knn k=5 → at least 6 features are required',
+      'Benjamini-Hochberg FDR correction is applied (gi_q); without it, false hot spots are common on many features',
+    ],
   },
   {
     id: 'kernel_density',
     name: '核密度估计',
+    nameEn: 'Kernel density estimation',
     aliases: ['核密度', '密度图', '密度分析', 'kde', 'kernel', '热力图', '热点图'],
     family: 'spatial',
     summary: '把点图层转成规则网格密度图层（可热力图展示），看「哪里密」',
+    summaryEn: 'Convert a point layer into a regular-grid density layer (displayable as a heatmap) to see where points concentrate',
     needs: { geometry: 'point', numericField: false, categoryField: false, minFeatures: 3, fullData: false, warnOnSample: true },
     params: [
       { name: 'radiusMeters', required: false, default: '按范围推荐', description: '核带宽（米）：越小越细碎，越大越平滑' },
@@ -691,14 +736,21 @@ export const INDEX_SPECS: IndexSpec[] = [
       '网格上限 40000 格：范围大时必须放大格距（否则工具直接报错）',
       '抽样显示的大文件算出的密度会偏低，需注意结果说明里的抽样提示',
     ],
+    caveatsEn: [
+      'Bandwidth/cell size determine the scale: too small hides structure, too large blurs it — defaults are suggested from layer extent',
+      'Grid cap is 40,000 cells: enlarge cell size for large extents or the tool will error',
+      'Density computed on sampled big files is underestimated; note the sampling warning in the result',
+    ],
     suggest: suggestKernel,
   },
   {
     id: 'moran_i',
     name: '全局莫兰指数 I',
+    nameEn: "Global Moran's I",
     aliases: ['莫兰', 'moran', '空间自相关', '全局莫兰', '空间聚集', '聚集指数'],
     family: 'spatial',
     summary: '整体空间自相关：I>0 同值聚集、I≈0 随机、I<0 相间分布',
+    summaryEn: 'Overall spatial autocorrelation: I>0 clustered, I≈0 random, I<0 alternating',
     needs: { geometry: 'any', numericField: true, categoryField: false, minFeatures: 3, fullData: true },
     params: [
       { name: 'field', required: true, description: '要分析的数值字段' },
@@ -711,13 +763,16 @@ export const INDEX_SPECS: IndexSpec[] = [
     emitsLayer: false,
     tool: 'webgis_moran_i',
     caveats: ['必须全量数据（抽样子集会改变邻接关系）', '全局 I 只说「有没有聚集」，看不出「哪里聚集」——那要 LISA'],
+    caveatsEn: ['Requires full data (a sampled subset changes adjacency)', 'Global I only says whether clustering exists, not where — use LISA for that'],
   },
   {
     id: 'local_moran',
     name: '局部莫兰 LISA',
+    nameEn: 'Local Moran LISA',
     aliases: ['lisa', '局部莫兰', '局部自相关', '聚集图', '局部聚集'],
     family: 'spatial',
     summary: '逐要素判定 HH/LL/HL/LH 聚集类型，输出可上图的新图层',
+    summaryEn: 'Classify each feature as HH/LL/HL/LH and output a new mappable layer',
     needs: { geometry: 'any', numericField: true, categoryField: false, minFeatures: 3, fullData: true },
     params: [
       { name: 'field', required: true, description: '要分析的数值字段' },
@@ -728,18 +783,22 @@ export const INDEX_SPECS: IndexSpec[] = [
     emitsLayer: true,
     tool: 'webgis_local_moran',
     caveats: ['逐要素检验存在多重比较问题，读图时以成片聚集为准，不要追单个显著要素'],
+    caveatsEn: ['Per-feature tests suffer from multiple comparisons; read contiguous clusters rather than chasing single significant features'],
   },
   {
     id: 'ann',
     name: '平均最近邻指数（ANN）',
+    nameEn: 'Average nearest neighbor (ANN)',
     aliases: ['最近邻', 'ann', '最近邻指数', '点模式', '随机性检验'],
     family: 'spatial',
     summary: '点模式判断：R<1 聚集、R≈1 随机、R>1 分散（不产图层）',
+    summaryEn: 'Point-pattern test: R<1 clustered, R≈1 random, R>1 dispersed (no output layer)',
     needs: { geometry: 'point', numericField: false, categoryField: false, minFeatures: 3, fullData: true },
     params: [{ name: 'layer', required: true, description: '点图层 id' }],
     emitsLayer: false,
     tool: 'webgis_average_nearest_neighbor',
     caveats: ['只对点要素有效', '受研究区范围（凸包面积）影响，边界外的点会被忽略'],
+    caveatsEn: ['Only valid for point features', 'Affected by study-area extent (convex hull area); points outside the boundary are ignored'],
   },
 ]
 
@@ -799,30 +858,40 @@ const FAMILY_LABEL: Record<string, string> = { point: '点', polygon: '面', lin
  * Evaluate whether an index is feasible on a given layer, what is missing, and suggested parameters.
  * Pure judgment from layer metadata and field diagnostics without fetching or computing data.
  */
-export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
+export function judgeIndex(spec: IndexSpec, shape: LayerShape, locale: DuckMapLocale = 'zh'): IndexVerdict {
+  const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
   const reasons: string[] = []
   const warnings: string[] = []
   const n = shape.featureCount
   const types = shape.geometryTypes
   const fam = geometryFamily(types)
 
-  if (n < spec.needs.minFeatures) reasons.push(`要素过少（${n} 个，至少需要 ${spec.needs.minFeatures} 个）`)
+  if (n < spec.needs.minFeatures) reasons.push(tr(`要素过少（${n} 个，至少需要 ${spec.needs.minFeatures} 个）`, `Too few features (${n}; at least ${spec.needs.minFeatures} required)`))
 
   if (spec.needs.geometry !== null) {
-    if (fam === 'none') reasons.push('图层没有几何（纯属性表），无法做空间统计')
-    else if (fam === 'mixed') reasons.push(`几何类型混杂（${types.join('/')}），无法构造统一邻接关系`)
+    if (fam === 'none') reasons.push(tr('图层没有几何（纯属性表），无法做空间统计', 'Layer has no geometry (attribute-only table); cannot run spatial statistics'))
+    else if (fam === 'mixed') reasons.push(tr(`几何类型混杂（${types.join('/')}），无法构造统一邻接关系`, `Mixed geometry types (${types.join('/')}); cannot build a unified adjacency relation`))
     else if (spec.needs.geometry !== 'any' && fam !== spec.needs.geometry) {
-      reasons.push(`需要${FAMILY_LABEL[spec.needs.geometry]}要素，当前是${FAMILY_LABEL[fam]}（${types.join('/')}）`)
+      const famEn: Record<string, string> = { point: 'point', polygon: 'polygon', line: 'line', mixed: 'mixed', none: 'none' }
+      reasons.push(tr(
+        `需要${FAMILY_LABEL[spec.needs.geometry]}要素，当前是${FAMILY_LABEL[fam]}（${types.join('/')}）`,
+        `Requires ${famEn[spec.needs.geometry]} features; current layer is ${famEn[fam]} (${types.join('/')})`,
+      ))
     }
   }
 
   const sampled = shape.materialized === false
   if (sampled) {
     if (spec.needs.fullData) {
-      reasons.push(`当前是大文件的抽样显示（${n}/${shape.totalCount ?? '?'} 行）：本指数必须基于全量数据，`
-        + '请先用 webgis_filter_layer / webgis_spatial_filter 筛出目标范围的全量图层再分析')
+      reasons.push(tr(
+        `当前是大文件的抽样显示（${n}/${shape.totalCount ?? '?'} 行）：本指数必须基于全量数据，请先用 webgis_filter_layer / webgis_spatial_filter 筛出目标范围的全量图层再分析`,
+        `Layer is a sampled preview of a large file (${n}/${shape.totalCount ?? '?'} rows): this index requires full data; first use webgis_filter_layer / webgis_spatial_filter to materialize a full layer for the target extent`,
+      ))
     } else if (spec.needs.warnOnSample) {
-      warnings.push(`基于抽样子集（${n}/${shape.totalCount ?? '?'} 行）计算，密度数值会偏低，仅供形态参考`)
+      warnings.push(tr(
+        `基于抽样子集（${n}/${shape.totalCount ?? '?'} 行）计算，密度数值会偏低，仅供形态参考`,
+        `Computed on a sampled subset (${n}/${shape.totalCount ?? '?'} rows); density values are underestimated and indicative only`,
+      ))
     }
   }
 
@@ -830,14 +899,17 @@ export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
   const candidates: FieldStat[] = []
   const fieldIssues: Array<{ field: string; reason: string }> = []
   for (const f of shape.recommendedFields) {
-    const why = spec.fieldFilter?.(f)
+    const why = spec.fieldFilter?.(f, locale)
     if (why) fieldIssues.push({ field: f.field, reason: why })
     else candidates.push(f)
   }
   if (spec.needs.numericField && candidates.length === 0) {
     reasons.push(shape.recommendedFields.length === 0
-      ? '没有可用的数值字段（见字段体检的排除原因）'
-      : `现有数值字段都不满足本指数的要求（${fieldIssues.map((i) => `${i.field}：${i.reason}`).join('；')}）`)
+      ? tr('没有可用的数值字段（见字段体检的排除原因）', 'No usable numeric fields (see exclusion reasons in the field diagnostics)')
+      : tr(
+        `现有数值字段都不满足本指数的要求（${fieldIssues.map((i) => `${i.field}：${i.reason}`).join('；')}）`,
+        `No existing numeric field satisfies this index (${fieldIssues.map((i) => `${i.field}: ${i.reason}`).join('; ')})`,
+      ))
   }
 
   // 空间类指数对缺失是硬拦（见 missingTolerance）：候选字段全都有缺失 = 当前这个图层做不了，
@@ -846,15 +918,17 @@ export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
   if (missingTolerance(spec) === 'forbidden' && candidates.length > 0) {
     const dirty = candidates.filter((f) => f.missing > 0)
     if (dirty.length === candidates.length) {
-      reasons.push(`候选数值字段都有缺失（${dirty.map((f) => `${f.field} 缺 ${f.missing}`).join('、')}）：`
-        + '本指数的权重矩阵建立在整个要素集上，缺失不是可以「选」的处理方式')
+      reasons.push(tr(
+        `候选数值字段都有缺失（${dirty.map((f) => `${f.field} 缺 ${f.missing}`).join('、')}）：本指数的权重矩阵建立在整个要素集上，缺失不是可以「选」的处理方式`,
+        `All candidate numeric fields have missing values (${dirty.map((f) => `${f.field} missing ${f.missing}`).join(', ')}): the weight matrix spans the entire feature set, so missing values are not an optional choice`,
+      ))
     }
   }
 
   const suggestedParams: Record<string, string | number> = {}
   let suggestNote: string | undefined
   if (spec.suggest) {
-    const s = spec.suggest(shape)
+    const s = spec.suggest(shape, locale)
     Object.assign(suggestedParams, s.params)
     suggestNote = s.note
   } else if (spec.params.some((p) => p.name === 'weight') && fam !== 'none' && fam !== 'mixed') {
@@ -878,8 +952,12 @@ export function judgeIndex(spec: IndexSpec, shape: LayerShape): IndexVerdict {
 }
 
 /** 一行字段摘要（确认卡片用）。**缺值必须显性写出来** —— 用户不该拿总数去减。 / One-line field summary for user confirmation cards (explicitly showing missing counts). */
-export function fieldStatLine(f: FieldStat): string {
-  return `${f.field}（有效 ${f.valid}${f.missing > 0 ? `，**缺 ${f.missing}**` : ''}，均值 ${f.mean}，标准差 ${f.std}，唯一值 ${f.unique}）`
+export function fieldStatLine(f: FieldStat, locale: DuckMapLocale = 'zh'): string {
+  return pickLocalized(
+    locale,
+    `${f.field}（有效 ${f.valid}${f.missing > 0 ? `，**缺 ${f.missing}**` : ''}，均值 ${f.mean}，标准差 ${f.std}，唯一值 ${f.unique}）`,
+    `${f.field} (valid ${f.valid}${f.missing > 0 ? `, **${f.missing} missing**` : ''}, mean ${f.mean}, std ${f.std}, unique ${f.unique})`,
+  )
 }
 
 /** 该指数能不能容忍缺失值；用于在勘察阶段就把「这个字段算不了」说在前面。 / Missing-value tolerance mode of an index, used to warn upfront during inspection. */
@@ -891,48 +969,62 @@ export function missingTolerance(spec: IndexSpec): 'forbidden' | 'choose' | 'equ
 }
 
 /** 判定结果 → 给用户看的可读卡片（纯字符串组装，便于单测）。 / Format feasibility verdict into a human-readable summary card (pure string assembly for unit testing). */
-export function formatVerdict(spec: IndexSpec, v: IndexVerdict): string {
-  const head = `【${spec.name}】图层「${v.layerName}」(${v.layerId})`
+export function formatVerdict(spec: IndexSpec, v: IndexVerdict, locale: DuckMapLocale = 'zh'): string {
+  const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
+  const specName = pickLocalized(locale, spec.name, spec.nameEn ?? spec.name)
+  const head = tr(`【${specName}】图层「${v.layerName}」(${v.layerId})`, `[${specName}] Layer "${v.layerName}" (${v.layerId})`)
   if (!v.feasible) {
     // 候选字段全都有缺失（空间类硬拦）→ 给两条能真正走下去的路，而不是泛泛的"换个图层"。 / All candidate fields have missing values (hard block for spatial indices) -> offer two actionable paths.
     const allDirty = missingTolerance(spec) === 'forbidden'
       && v.candidates.length > 0 && v.candidates.every((f) => f.missing > 0)
     const fix = allDirty
-      ? '建议二选一：①换一个数值完整的字段再做本指数；'
-        + '②先让用户决定怎么处置这些要素（webgis_filter_layer 按属性筛掉缺该字段的要素，'
-        + '或用 webgis_edit_field(action=set) 给它们补上确切的取值），把图层整理干净再做。'
-        + '⚠ 不要用 0 去补 —— 空间统计的邻域关系会被填补值污染。'
+      ? tr(
+        '建议二选一：①换一个数值完整的字段再做本指数；②先让用户决定怎么处置这些要素（webgis_filter_layer 按属性筛掉缺该字段的要素，或用 webgis_edit_field(action=set) 给它们补上确切的取值），把图层整理干净再做。⚠ 不要用 0 去补 —— 空间统计的邻域关系会被填补值污染。',
+        'Choose one: (1) use another field with complete numeric values; or (2) let the user decide how to handle those features (filter out features missing the field with webgis_filter_layer, or fill exact values with webgis_edit_field(action=set)) before computing. ⚠ Do not fill with 0 — filled values contaminate spatial neighborhood relations.',
+      )
       : spec.family === 'field'
-        ? '建议：换一个数值属性完整的图层，或用 webgis_sql_layer 从现有表派生数值列（如密度=数量/面积）。'
-        : '建议：换一个几何一致、有数值属性的图层；抽样图层先筛成全量再分析。'
-    return [`${head}：当前无法计算 —— ${v.reasons.join('；')}。`, fix].join('')
+        ? tr('建议：换一个数值属性完整的图层，或用 webgis_sql_layer 从现有表派生数值列（如密度=数量/面积）。', 'Suggestion: use a layer with complete numeric attributes, or derive a numeric column from the existing table with webgis_sql_layer (e.g. density = count / area).')
+        : tr('建议：换一个几何一致、有数值属性的图层；抽样图层先筛成全量再分析。', 'Suggestion: use a layer with consistent geometry and numeric attributes; for sampled layers, materialize full data before analysis.')
+    return [tr(`${head}：当前无法计算 —— ${v.reasons.join('；')}。`, `${head}: cannot compute — ${v.reasons.join('; ')}.`), fix].join('')
   }
-  const parts = [`${head}：可以计算。`]
+  const parts = [tr(`${head}：可以计算。`, `${head}: available.`)]
   if (v.candidates.length) {
-    parts.push(`候选字段：${v.candidates.slice(0, 5).map(fieldStatLine).join('；')}。`)
+    parts.push(tr(
+      `候选字段：${v.candidates.slice(0, 5).map((f) => fieldStatLine(f, locale)).join('；')}。`,
+      `Candidate fields: ${v.candidates.slice(0, 5).map((f) => fieldStatLine(f, locale)).join('; ')}.`,
+    ))
   }
   // 缺失值：在用户拍板「用这个指数」之前就把后果讲明白，而不是等他提了要求才吃一个错误。 / Missing values: explain consequences before user confirmation rather than failing later.
   const tol = missingTolerance(spec)
   const withMissing = v.candidates.filter((f) => f.missing > 0)
   if (withMissing.length && tol !== 'none') {
-    const list = withMissing.slice(0, 5).map((f) => `${f.field}（缺 ${f.missing}）`).join('、')
+    const list = tr(
+      withMissing.slice(0, 5).map((f) => `${f.field}（缺 ${f.missing}）`).join('、'),
+      withMissing.slice(0, 5).map((f) => `${f.field} (${f.missing} missing)`).join(', '),
+    )
     if (tol === 'forbidden') {
-      parts.push(`⛔ 下列候选字段有缺失，**不能**用于本指数：${list}。`
-        + '空间自相关/热点分析的权重矩阵建立在**整个要素集**上，删掉任何一个单元都会改变全部邻接关系，'
-        + '填 0 则直接污染邻域 —— 所以缺失在这里不是可以「选」的处理方式。'
-        + '请让用户二选一：换一个完整的字段，或先用 webgis_filter_layer / webgis_select_by_value 过滤掉这些要素。')
+      parts.push(tr(
+        `⛔ 下列候选字段有缺失，**不能**用于本指数：${list}。空间自相关/热点分析的权重矩阵建立在**整个要素集**上，删掉任何一个单元都会改变全部邻接关系，填 0 则直接污染邻域 —— 所以缺失在这里不是可以「选」的处理方式。请让用户二选一：换一个完整的字段，或先用 webgis_filter_layer / webgis_select_by_value 过滤掉这些要素。`,
+        `⛔ The following candidate fields have missing values and **cannot** be used for this index: ${list}. Spatial autocorrelation/hotspot weight matrices span the **entire feature set**; removing any unit changes all adjacency relations and filling 0 contaminates neighborhoods. Ask the user to choose: use a complete field, or filter out those features with webgis_filter_layer / webgis_select_by_value first.`,
+      ))
     } else {
-      parts.push(`⚠ 下列候选字段有缺失：${list}。`
-        + '本指数对缺失的处理**会改变结果**，计算时你需要先问用户选哪种（丢弃 / 当 0 / 当成一类），工具会把选择交回给你，不会替用户决定。')
+      parts.push(tr(
+        `⚠ 下列候选字段有缺失：${list}。本指数对缺失的处理**会改变结果**，计算时你需要先问用户选哪种（丢弃 / 当 0 / 当成一类），工具会把选择交回给你，不会替用户决定。`,
+        `⚠ The following candidate fields have missing values: ${list}. Missing-value handling **changes the result** for this index; ask the user to choose (drop / treat as 0 / treat as a category) before computing — the tool will return the choice to you rather than deciding for the user.`,
+      ))
     }
   }
   if (v.fieldIssues.length) {
-    parts.push(`不满足要求：${v.fieldIssues.slice(0, 5).map((i) => `${i.field}（${i.reason}）`).join('、')}。`)
+    parts.push(tr(
+      `不满足要求：${v.fieldIssues.slice(0, 5).map((i) => `${i.field}（${i.reason}）`).join('、')}。`,
+      `Does not meet requirements: ${v.fieldIssues.slice(0, 5).map((i) => `${i.field} (${i.reason})`).join(', ')}.`,
+    ))
   }
   const params = Object.entries(v.suggestedParams)
-  if (params.length) parts.push(`建议参数：${params.map(([k, val]) => `${k}=${val}`).join('、')}。`)
+  if (params.length) parts.push(tr(`建议参数：${params.map(([k, val]) => `${k}=${val}`).join('、')}。`, `Suggested parameters: ${params.map(([k, val]) => `${k}=${val}`).join(', ')}.`))
   if (v.suggestNote) parts.push(`${v.suggestNote}。`)
-  for (const w of v.warnings) parts.push(`⚠ ${w}。`)
-  if (spec.caveats.length) parts.push(`注意：${spec.caveats.slice(0, 2).join('；')}。`)
+  for (const w of v.warnings) parts.push(tr(`⚠ ${w}。`, `⚠ ${w}.`))
+  const caveats = locale === 'en' ? (spec.caveatsEn ?? spec.caveats) : spec.caveats
+  if (caveats.length) parts.push(tr(`注意：${caveats.slice(0, 2).join('；')}。`, `Note: ${caveats.slice(0, 2).join('; ')}.`))
   return parts.join('')
 }

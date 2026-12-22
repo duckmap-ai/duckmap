@@ -8,6 +8,8 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
+import { uiIsEn, uiText } from './ui-locale.js'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature, MapMouseEvent, Point, RasterTileSource } from 'maplibre-gl'
@@ -75,6 +77,7 @@ import type { AttributeDrawerSource } from './attribute-table-utils.js'
 import { SelectionToolbar, type SpatialDragResult } from './SelectionToolbar.js'
 import { CompareLayersModal, type CompareSelectionValue } from './CompareLayersModal.js'
 import { CompareView, type CompareInitialView, type CompareViewHandle } from './CompareView.js'
+import { QuickStartTutor } from './QuickStartTutor.js'
 import { DEFAULT_COMPARE_CONFIG, pruneCompareIds, type CompareMode } from './compare-logic.js'
 import { SelectByAttrModal, type SelectByAttrResult } from './SelectByAttrModal.js'
 import { useOptionalHostBridge } from './bridge/context.js'
@@ -396,7 +399,7 @@ export function MapView({
     const seq = lastExportSeq.current
     exportWasWaitingRef.current = seq > 0
     try {
-      await fetch(sessionUrl(sessionRef.current, '/webgis/export-image'), {
+      await apiFetch(sessionUrl(sessionRef.current, '/webgis/export-image'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -433,7 +436,7 @@ export function MapView({
           }
         : { seq: req.seq, ok: false, message: res.message }
     } catch (err) {
-      payload = { seq: req.seq, ok: false, message: `底图要素提取失败：${err instanceof Error ? err.message : String(err)}` }
+      payload = { seq: req.seq, ok: false, message: uiText(`底图要素提取失败：${err instanceof Error ? err.message : String(err)}`, `Basemap feature extraction failed: ${err instanceof Error ? err.message : String(err)}`) }
     }
     // 回传失败原先只 console.warn：host 侧同样只剩「超时」。改为把原因也送回去 / Previously report failures only console.warn'd, leaving host with just a timeout; now the reason is sent back too
     // （小请求带 seq，见 post-json.ts），等待中的 webgis_export_basemap 立刻拿到真因。 / (the small request carries seq, see post-json.ts), so a waiting webgis_export_basemap gets the real cause immediately.
@@ -462,6 +465,9 @@ export function MapView({
   const clusterLayerIds = useRef<Set<string>>(new Set())
   /** 图层面板数据（轮询 /webgis/state 回填）与全局唯一右侧符号系统抽屉状态。 / Layer panel data (filled by /webgis/state polling) and the single global right-side symbology drawer state. */
   const [layers, setLayers] = useState<LayerSummary[]>([])
+  /** 最新图层摘要 ref：保证防抖回调/异步回调里的乐观更新不会用旧闭包覆盖其它变更。 / Latest layer-summary ref so optimistic updates from debounced/async callbacks never clobber newer changes with a stale closure. */
+  const layersRef = useRef<LayerSummary[]>([])
+  layersRef.current = layers
   const [layerGroups, setLayerGroups] = useState<LayerGroup[]>([])
   const [mapName, setMapName] = useState<string | null>(null)
   const [projectBound, setProjectBound] = useState(false)
@@ -475,7 +481,7 @@ export function MapView({
   const compareViewRef = useRef<CompareViewHandle | null>(null)
   const compareActiveRef = useRef(false)
   compareActiveRef.current = compareState !== null
-  const [rightDrawer, setRightDrawer] = useState<{ kind: 'style'; layerId: string } | null>(null)
+  const [rightDrawer, setRightDrawer] = useState<{ kind: 'style'; layerId: string; minimized?: boolean } | null>(null)
   /** 左侧图层面板当前是否展开（由 LayerPanel 上报，用于画布图例左上角避让）。 / Whether the left layer panel is open (reported by LayerPanel for legend top-left avoidance). */
   const [layerPanelOpen, setLayerPanelOpen] = useState(false)
   /** 画布图例位置/折叠偏好与统一图例模型（画布浮层、导出弹窗与快速导出共用）。 / Legend overlay prefs and unified legend model shared by the overlay, dialog, and quick export. */
@@ -498,12 +504,22 @@ export function MapView({
   const activeDrawerLayer = rightDrawer
     ? (layers.find((l) => l.id === rightDrawer.layerId) ?? null)
     : null
+  const hasIframePanel = iframeSnap.panes.length > 0 || iframeSnap.panelOpen
+  const hasIframeDock = hasIframePanel && !iframeSnap.collapsed
+  const styleDrawerExpanded = rightDrawer?.kind === 'style' && !rightDrawer.minimized && activeDrawerLayer !== null && !hasIframeDock
   // 当前绑定图层被删除或清空时自动关闭抽屉 / Auto-close the drawer when the bound layer is deleted or cleared
   useEffect(() => {
     if (rightDrawer && !layers.some((l) => l.id === rightDrawer.layerId)) {
       setRightDrawer(null)
     }
   }, [rightDrawer, layers])
+  // 看板 / 网页面板展开时自动最小化符号系统（反向互斥：打开符号系统时在 onShowStyle / 恢复胶囊里收起看板） / Auto-minimize symbology when the dashboard/web dock expands (reverse direction collapses the dock when opening symbology)
+  useEffect(() => {
+    if (!hasIframeDock) return
+    const snap = iframePanesStore.getSnapshot()
+    if (snap.collapsed || (snap.panes.length === 0 && !snap.panelOpen)) return
+    setRightDrawer((prev) => (prev && !prev.minimized ? { ...prev, minimized: true } : prev))
+  }, [hasIframeDock, rightDrawer])
   // 让拖拽/对话文件入口共享当前会话与工作区 cwd，发往 /webgis/load-local 时不再丢工作区绑定
   useEffect(() => {
     syncActiveSessionForFileEntry(sessionId, sessionCwd)
@@ -567,6 +583,46 @@ export function MapView({
     setLayers(next)
     if (mapRef.current) void layerSyncRef.current?.syncLayers(mapRef.current, next)
   }
+
+  /** 展示方式（含 3D 参数）乐观切换：立即更新本地图层摘要并驱动 layerSync 用缓存数据重建渲染，不重拉数据。 / Optimistic display-mode (incl. 3D params) switch: update local summary and rebuild rendering from cache without refetching. */
+  const handleOptimisticMode = (layerId: string, mode: DisplayMode, modeParams: Record<string, number>): void => {
+    const current = layersRef.current
+    const target = current.find((l) => l.id === layerId)
+    if (!target) return
+    const nextLayer: LayerSummary = { ...target, mode }
+    if (Object.keys(modeParams).length > 0) nextLayer.modeParams = modeParams
+    else delete nextLayer.modeParams
+    const next = current.map((l) => (l.id === layerId ? nextLayer : l))
+    layersRef.current = next
+    lastLayersRef.current = next
+    setLayers(next)
+    const map = mapRef.current
+    if (map) {
+      void layerSyncRef.current?.syncLayers(map, next)
+      // 与轮询逻辑一致：蜂窝热力图自动俯仰 60°，其它二维模式回落 0°（不打断进行中的飞行） / Match poll behavior: pitch to 60° for visible hex layers and back to 0° for other 2D modes without interrupting flights
+      if (!map.isMoving()) {
+        const anyHexVisible = next.some(
+          (l) => l.visible && (l.mode ?? 'points') === 'hex' && l.geometryTypes.some((gt) => gt.includes('Point')),
+        )
+        const anyTile3DVisible = next.some((l) => l.visible && l.mode === 'tile3d')
+        const pitch = map.getPitch()
+        if (anyHexVisible && pitch !== 60) map.setPitch(60, { duration: 500 })
+        else if (!anyHexVisible && !anyTile3DVisible && pitch !== 0) map.setPitch(0, { duration: 500 })
+      }
+    }
+  }
+  /** 打开/恢复符号系统前收起已展开的看板/网页面板（与符号系统右侧停靠互斥）。 / Collapse an expanded dashboard/web dock before opening or restoring symbology (mutually exclusive right docking). */
+  const collapseIframeForStyle = (): void => {
+    const snap = iframePanesStore.getSnapshot()
+    if ((snap.panes.length > 0 || snap.panelOpen) && !snap.collapsed) {
+      iframePanesStore.setCollapsed(true)
+    }
+  }
+  const restoreStyleDrawer = (): void => {
+    collapseIframeForStyle()
+    setRightDrawer((prev) => (prev ? { ...prev, minimized: false } : prev))
+  }
+
   /** 出图弹窗开关。 / Export dialog open state. */
   const [exportOpen, setExportOpen] = useState(false)
   /** 底部状态条：当前缩放级别 + 中心点（WGS-84），move/zoom 结束后刷新；null = 地图未就绪前不显示。 / Bottom status bar: current zoom + center (WGS-84), refreshed after move/zoom; null hides it until the map is ready. */
@@ -625,7 +681,7 @@ export function MapView({
     const seq = lastExportSeq.current
     if (seq <= 0) return
     lastExportSeq.current = 0
-    void fetch(sessionUrl(sessionRef.current, '/webgis/export-image'), {
+    void apiFetch(sessionUrl(sessionRef.current, '/webgis/export-image'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ cancelSeq: seq }),
@@ -877,7 +933,7 @@ export function MapView({
       openDashboardPane: (filePath, opts) => {
         void (async () => {
           try {
-            const res = await fetch(sessionUrl(sessionRef.current, '/webgis/html-pane/open'), {
+            const res = await apiFetch(sessionUrl(sessionRef.current, '/webgis/html-pane/open'), {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({
@@ -1147,7 +1203,7 @@ export function MapView({
         const [w, s] = isGcj02Ref.current ? gcj02ToWgs84(b.getWest(), b.getSouth()) : [b.getWest(), b.getSouth()]
         const [e, n] = isGcj02Ref.current ? gcj02ToWgs84(b.getEast(), b.getNorth()) : [b.getEast(), b.getNorth()]
         const rect = map.getContainer().getBoundingClientRect()
-        void fetch(sessionUrl(sessionRef.current, '/webgis/viewport'), {
+        void apiFetch(sessionUrl(sessionRef.current, '/webgis/viewport'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -1271,7 +1327,7 @@ export function MapView({
         }
         if (lid && members.length > 0) {
           const qs = `/webgis/layer-attrs?id=${encodeURIComponent(lid)}&rows=${encodeURIComponent(members.slice(0, 100).join(','))}`
-          void fetch(sessionUrl(sessionRef.current, qs), { cache: 'no-store' })
+          void apiFetch(sessionUrl(sessionRef.current, qs), { cache: 'no-store' })
             .then((r) => (r.ok ? (r.json() as Promise<{ keys?: string[]; rows?: Array<Record<string, unknown>>; total?: number }>) : null))
             .then((d) => {
               if (!d) return
@@ -1312,7 +1368,7 @@ export function MapView({
           if (ridChild != null && Number.isFinite(rid)) {
             closePopup()
             const url = sessionUrl(sessionRef.current, `/webgis/arrow-rid?id=${encodeURIComponent(deckRawId)}&rid=${rid}`)
-            void fetch(url, { cache: 'no-store' })
+            void apiFetch(url, { cache: 'no-store' })
               .then((r) => (r.ok ? (r.json() as Promise<{ ok?: boolean; name?: string; message?: string; attrs?: Record<string, unknown>; geometry?: unknown }>) : null))
               .then((d) => {
                 if (!d?.ok || !d.attrs) {
@@ -1349,7 +1405,7 @@ export function MapView({
           const dlat = p?.[1] ?? lat
           closePopup()
           const url = sessionUrl(sessionRef.current, `/webgis/arrow-attr?id=${encodeURIComponent(deckRawId)}&lon=${dlon}&lat=${dlat}`)
-          void fetch(url, { cache: 'no-store' })
+          void apiFetch(url, { cache: 'no-store' })
             .then((r) => (r.ok ? (r.json() as Promise<{ ok?: boolean; name?: string; message?: string; attrs?: Record<string, unknown> }>) : null))
             .then((d) => {
               if (!d?.ok || !d.attrs) {
@@ -1399,7 +1455,7 @@ export function MapView({
               loadingEl.className = styles.popupRoot!
               loadingEl.textContent = tRef.current('attr.loading')
               popup.setLngLat([lng, lat]).setDOMContent(loadingEl).addTo(map)
-              void fetch(
+              void apiFetch(
                 sessionUrl(sessionRef.current, `/webgis/layer-row?id=${encodeURIComponent(lightId)}&row=${lightRow}`),
                 { cache: 'no-store' },
               )
@@ -1559,7 +1615,7 @@ export function MapView({
           loadingEl.className = styles.popupRoot!
           loadingEl.textContent = tRef.current('attr.loading')
           popup.setLngLat([lng, lat]).setDOMContent(loadingEl).addTo(map)
-          void fetch(
+          void apiFetch(
             sessionUrl(sessionRef.current, `/webgis/layer-row?id=${encodeURIComponent(lightId)}&row=${lightRow}`),
             { cache: 'no-store' },
           )
@@ -1905,7 +1961,7 @@ export function MapView({
     ;(window as unknown as Record<string, unknown>).__webgisBasemapCrs = nextGcj ? 'GCJ02' : 'WGS84'
     setBaseMap(def)
     if (opts?.syncToServer) {
-      void fetch(sessionUrl(sessionRef.current, '/webgis/basemap'), {
+      void apiFetch(sessionUrl(sessionRef.current, '/webgis/basemap'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -1964,7 +2020,7 @@ export function MapView({
       const crs: BaseMapCrs = bm.crs ?? (/autonavi\.com|amap\.com/i.test(bm.url) ? 'GCJ02' : 'WGS84')
       target = {
         id: bm.id || 'custom-project',
-        name: bm.name || bm.id || '工程底图',
+        name: bm.name || bm.id || uiText('工程底图', 'Project basemap'),
         category: bm.kind === 'style' ? '矢量' : '矢量',
         kind: bm.kind === 'style' ? 'style' : 'raster',
         url: bm.url,
@@ -2027,7 +2083,7 @@ export function MapView({
         const rid = ridChild == null ? null : Number(ridChild.get(deckHit.index))
         if (rid !== null && Number.isFinite(rid)) {
           try {
-            const r = await fetch(sessionUrl(sessionRef.current, `/webgis/arrow-rid?id=${encodeURIComponent(deckRawId)}&rid=${rid}`), { cache: 'no-store' })
+            const r = await apiFetch(sessionUrl(sessionRef.current, `/webgis/arrow-rid?id=${encodeURIComponent(deckRawId)}&rid=${rid}`), { cache: 'no-store' })
             const d = r.ok ? (await r.json() as { ok?: boolean; name?: string; attrs?: Record<string, unknown>; geometry?: Feature['geometry'] }) : null
             if (d?.ok && d.geometry) {
               const feat: Feature = { type: 'Feature', id: rid, properties: { ...(d.attrs ?? {}), __rid: rid }, geometry: d.geometry }
@@ -2052,7 +2108,7 @@ export function MapView({
           const dlon = pt?.[0] ?? e.lngLat.lng
           const dlat = pt?.[1] ?? e.lngLat.lat
           try {
-            const r = await fetch(
+            const r = await apiFetch(
               sessionUrl(sessionRef.current, `/webgis/arrow-attr?id=${encodeURIComponent(deckRawId)}&lon=${dlon}&lat=${dlat}`),
               { cache: 'no-store' },
             )
@@ -2156,7 +2212,7 @@ export function MapView({
     const lightFeat = renderCache.current[layerId]?.features[rowIndex]
     let preview: Feature | null = lightFeat ? { ...lightFeat, id: rowIndex } : null
     try {
-      const r = await fetch(sessionUrl(sessionRef.current, `/webgis/layer-row?id=${encodeURIComponent(layerId)}&row=${rowIndex}`), { cache: 'no-store' })
+      const r = await apiFetch(sessionUrl(sessionRef.current, `/webgis/layer-row?id=${encodeURIComponent(layerId)}&row=${rowIndex}`), { cache: 'no-store' })
       const d = r.ok ? (await r.json() as { ok?: boolean; attrs?: Record<string, unknown> }) : null
       if (d?.ok && d.attrs && lightFeat) {
         preview = { type: 'Feature', id: rowIndex, geometry: lightFeat.geometry, properties: { ...d.attrs, __i: rowIndex } }
@@ -2311,7 +2367,7 @@ export function MapView({
             }
           }
         }
-        const res = await fetch(sessionUrl(sessionRef.current, '/webgis/select-spatial'), {
+        const res = await apiFetch(sessionUrl(sessionRef.current, '/webgis/select-spatial'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -2401,7 +2457,7 @@ export function MapView({
     mapSel.clearSelection({
       resetMode: true,
       onClearTokens: (serverSelectionIds) => {
-        void fetch(sessionUrl(sessionRef.current, '/webgis/select-clear'), {
+        void apiFetch(sessionUrl(sessionRef.current, '/webgis/select-clear'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ serverSelectionIds }),
@@ -2423,7 +2479,7 @@ export function MapView({
     mapSel.clearLayerSelection(layerId, {
       resetMode: true,
       onClearTokens: (serverSelectionIds) => {
-        void fetch(sessionUrl(sessionRef.current, '/webgis/select-clear'), {
+        void apiFetch(sessionUrl(sessionRef.current, '/webgis/select-clear'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ serverSelectionIds, layerIds: [layerId] }),
@@ -2583,11 +2639,14 @@ export function MapView({
   /** 导出要素完成：预填 `所选空间要素已导出：{图层名}_export.geojson` 到对话输入框，提示并按是否上图决定是否刷新图层列表。 / Export features finished: prefill `Selected spatial features exported: {layerName}_export.geojson` in the chat composer, notify, and refresh the layer list only when layers were added to the map. */
   const handleFeaturesExported = (files: ExportedFeatureFile[]): void => {
     if (files.length === 0) return
-    const names = files.map((f) => f.fileName).join('、')
-    const msg = `所选空间要素已导出：${names}`
+    const sep = uiIsEn() ? ', ' : '、'
+    const names = files.map((f) => f.fileName).join(sep)
+    const msg = uiText(`所选空间要素已导出：${names}`, `Selected spatial features exported: ${names}`)
     prefillComposerDraft(sessionRef.current, msg)
     const addedToMap = files.some((f) => Boolean(f.newLayerId))
-    showFileEntryToast('ok', addedToMap ? `${msg}（已作为新图层加载）` : `${msg}（已保存到工作区）`, 5000)
+    showFileEntryToast('ok', addedToMap
+      ? uiText(`${msg}（已作为新图层加载）`, `${msg} (loaded as a new layer)`)
+      : uiText(`${msg}（已保存到工作区）`, `${msg} (saved to workspace)`), 5000)
     if (addedToMap) {
       // 立即触发一次轮询，使新导出的 GeoJSON 图层马上呈现在地图与图层面板中 / Trigger a poll immediately so the newly exported GeoJSON layer shows up on the map and in the layer panel right away
       pollFpRef.current = ''
@@ -2601,7 +2660,7 @@ export function MapView({
     let inFlight = false
 
     const loadDataset = async (map: MapLibreMap, fit = true): Promise<void> => {
-      const res = await fetch(sessionUrl(sessionRef.current, '/webgis/dataset'), { cache: 'no-store' })
+      const res = await apiFetch(sessionUrl(sessionRef.current, '/webgis/dataset'), { cache: 'no-store' })
       if (!res.ok) throw new Error('dataset fetch failed')
       const geojson = (await res.json()) as FeatureCollection
       // 缓存进 dataCache（始终存纯净 WGS-84）：dataset 切底图或切 plane/hex 时按当前 CRS 动态投影 / Cache in dataCache (always pure WGS-84): reproject dynamically per current CRS when the dataset switches basemap or plane/hex mode
@@ -2678,7 +2737,7 @@ export function MapView({
       if (inFlight || sessionTerminated) return
       inFlight = true
       try {
-        const res = await fetch(sessionUrl(sessionRef.current, '/webgis/state'), {
+        const res = await apiFetch(sessionUrl(sessionRef.current, '/webgis/state'), {
           cache: 'no-store',
           ...(sessionCwdRef.current ? { headers: { 'x-webgis-cwd': sessionCwdRef.current } } : {}),
         })
@@ -2716,7 +2775,7 @@ export function MapView({
           if (lastInstanceId && lastInstanceId !== st.instanceId) {
             // 检测到后端进程重启（同端口新实例）：清空本地状态指纹强制全量重同步
             pollFpRef.current = ''
-            showFileEntryToast('ok', '后端工作台已重启，已重新同步最新地图状态', 4000)
+            showFileEntryToast('ok', uiText('后端工作台已重启，已重新同步最新地图状态', 'The backend workbench restarted; the latest map state has been resynced'), 4000)
           }
           lastInstanceId = st.instanceId
         }
@@ -2820,7 +2879,7 @@ export function MapView({
             if (prevLang !== curLang) {
               effectiveSchemeId = isGlobalLocale(curLang) ? GLOBAL_SCHEME_ID : DEFAULT_SCHEME_ID
               sMaps = baseMapsForLocale(curLang)
-              void fetch(sessionUrl(sessionRef.current, '/webgis/basemap-schemes/activate'), {
+              void apiFetch(sessionUrl(sessionRef.current, '/webgis/basemap-schemes/activate'), {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ id: effectiveSchemeId }),
@@ -3006,7 +3065,7 @@ export function MapView({
           sessionTerminated = true
           eventSource?.close()
           hostBridgeRef.current?.onConnectionStateChange?.('disconnected')
-          showFileEntryToast('fail', '当前地图会话已结束，请重新打开最新工作台链接', 6000)
+          showFileEntryToast('fail', uiText('当前地图会话已结束，请重新打开最新工作台链接', 'This map session has ended. Please reopen the latest workbench link.'), 6000)
         })
         eventSource.addEventListener('error', () => {
           if (sessionTerminated) return
@@ -3021,7 +3080,7 @@ export function MapView({
     const unsubscribeConflict = registerRevConflictHandler(sessionRef.current, () => {
       pollFpRef.current = ''
       void poll()
-      showFileEntryToast('ok', '图层状态刚被更新，已自动同步最新视图', 3000)
+      showFileEntryToast('ok', uiText('图层状态刚被更新，已自动同步最新视图', 'Layer state was updated; the latest view has been synced automatically'), 3000)
     })
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') void poll()
@@ -3083,11 +3142,10 @@ export function MapView({
     }
   }
 
-  const hasIframePanel = iframeSnap.panes.length > 0 || iframeSnap.panelOpen
-  const hasIframeDock = hasIframePanel && !iframeSnap.collapsed
-  const mapViewClass = `${styles.mapView} ${
-    iframeSnap.dock === 'bottom' ? styles.mapViewSplitBottom : styles.mapViewSplitRight
-  }${sqlStudioMode === 'half' ? ` ${styles.mapViewStudioHalf ?? ''}` : ''}`
+  const mapViewClass = `${styles.mapView}${sqlStudioMode === 'half' ? ` ${styles.mapViewStudioHalf ?? ''}` : ''}`
+  const mapWorkspaceClass = `${styles.mapWorkspace} ${
+    hasIframeDock && iframeSnap.dock === 'bottom' ? styles.mapViewSplitBottom : styles.mapViewSplitRight
+  }`
 
   /** 底部工具栏最左侧的底图切换入口。 / Basemap switcher entry at the far left of the bottom toolbar. */
   const basemapSwitcherNode = (
@@ -3108,6 +3166,7 @@ export function MapView({
 
   return (
     <div className={mapViewClass}>
+      <div className={mapWorkspaceClass}>
       <div className={`${styles.mapStage}${sqlStudioMode === 'half' ? ` ${styles.mapStageStudioHalf ?? ''}` : ''}`}>
       <div
         ref={containerRef}
@@ -3127,10 +3186,10 @@ export function MapView({
             gap: 10,
             padding: '8px 12px',
             borderRadius: 8,
-            background: 'rgba(11, 18, 32, 0.94)',
-            border: '1px solid rgba(255, 200, 61, 0.48)',
-            color: '#e8eef7',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
+            background: 'var(--dm-panel-bg-strong)',
+            border: '1px solid var(--dm-amber-border)',
+            color: 'var(--dm-text-strong)',
+            boxShadow: 'var(--dm-shadow)',
             fontSize: 12.5,
             maxWidth: 'calc(100% - 24px)',
             flexWrap: 'wrap',
@@ -3150,8 +3209,8 @@ export function MapView({
                 padding: '4px 10px',
                 borderRadius: 5,
                 border: 'none',
-                background: '#2ed3c6',
-                color: '#0b1220',
+                background: 'var(--dm-accent-bg)',
+                color: 'var(--dm-on-accent, #ffffff)',
                 fontWeight: 600,
                 fontSize: 12,
                 cursor: 'pointer',
@@ -3194,7 +3253,7 @@ export function MapView({
           collapsed={legendPrefs.collapsed}
           onCornerChange={legendPrefs.setCorner}
           onCollapsedChange={legendPrefs.setCollapsed}
-          styleDrawerOpen={rightDrawer !== null || messagesOpen}
+          styleDrawerOpen={messagesOpen}
           bottomDrawerOpen={bottomDrawerOpen}
           layerPanelOpen={layerPanelOpen}
         />
@@ -3436,7 +3495,8 @@ export function MapView({
         onShowStyle={(l) => {
           setMessagesOpen(false)
           if (surface?.exclusiveDrawers) setLayerCollapseSeq((n) => n + 1)
-          setRightDrawer({ kind: 'style', layerId: l.id })
+          collapseIframeForStyle()
+          setRightDrawer({ kind: 'style', layerId: l.id, minimized: false })
         }}
         onZoomToLayer={handleZoomToLayer}
         mapRef={mapRef}
@@ -3596,10 +3656,11 @@ export function MapView({
             gap: 10,
             padding: '8px 14px',
             borderRadius: 6,
-            background: '#202124',
-            color: '#fff',
+            background: 'var(--dm-panel-bg-strong)',
+            border: '1px solid var(--dm-border-strong)',
+            color: 'var(--dm-text)',
             fontSize: 12.5,
-            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)',
+            boxShadow: 'var(--dm-shadow)',
           }}
         >
           <span>{t('workbench.webglLost')}</span>
@@ -3609,9 +3670,9 @@ export function MapView({
             style={{
               padding: '3px 10px',
               borderRadius: 4,
-              border: '1px solid rgba(255,255,255,0.28)',
-              background: 'rgba(255,255,255,0.12)',
-              color: '#fff',
+              border: '1px solid var(--dm-border-strong)',
+              background: 'var(--dm-surface-subtle)',
+              color: 'var(--dm-text-strong)',
               fontSize: 12,
               cursor: 'pointer',
             }}
@@ -3626,8 +3687,8 @@ export function MapView({
                 padding: '3px 10px',
                 borderRadius: 4,
                 border: 'none',
-                background: '#1a73e8',
-                color: '#fff',
+                background: 'var(--dm-accent-bg)',
+                color: 'var(--dm-on-accent, #ffffff)',
                 fontSize: 12,
                 cursor: 'pointer',
               }}
@@ -3636,18 +3697,6 @@ export function MapView({
             </button>
           )}
         </div>
-      )}
-      {rightDrawer?.kind === 'style' && activeDrawerLayer && (
-        <StyleDrawer
-          layer={activeDrawerLayer}
-          sessionId={sessionId}
-          t={t}
-          onClose={() => setRightDrawer(null)}
-          onOptimisticStyle={handleOptimisticStyle}
-          onOptimisticThematic={handleOptimisticThematic}
-          onOptimisticChart={handleOptimisticChart}
-          onOptimisticCluster={handleOptimisticCluster}
-        />
       )}
       {ExportDialogComp && (
         <ExportDialogComp
@@ -3674,7 +3723,7 @@ export function MapView({
           onToast={(kind, msg, dur) => showFileEntryToast(kind, msg, dur ?? 3200)}
         />
       )}
-      {(sqlStudioMode === 'minimized' || (!hasIframeDock && hasIframePanel)) && (
+      {(sqlStudioMode === 'minimized' || (!hasIframeDock && hasIframePanel) || (rightDrawer?.minimized === true && activeDrawerLayer !== null)) && (
         <div
           className={`${styles.collapsedPillsStack}${
             !hasIframeDock && hasIframePanel && iframeSnap.dock === 'bottom'
@@ -3698,12 +3747,67 @@ export function MapView({
               <span>{t('studio.title')}</span>
             </button>
           )}
+          {rightDrawer?.minimized === true && activeDrawerLayer && (
+            <button
+              type="button"
+              className={`${styles.iframeCollapsedPill} ${styles.collapsedPillItem}`}
+              onClick={restoreStyleDrawer}
+              title={t('style.expandTip')}
+              data-style-restore-pill=""
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 14.5 8.5 5l4.5 6 7-8" />
+                <circle cx="8.5" cy="5" r="1.5" fill="currentColor" stroke="none" />
+                <circle cx="20" cy="3" r="1.5" fill="currentColor" stroke="none" />
+              </svg>
+              <span>{t('style.drawerTitle')}</span>
+            </button>
+          )}
           {!hasIframeDock && hasIframePanel && (
             <IframePanesDock sessionId={sessionId} sessionCwd={sessionCwd} t={t} inlinePill />
           )}
         </div>
       )}
+      <QuickStartTutor
+        sessionId={sessionId}
+        sessionCwd={sessionCwd}
+        layers={layers}
+        mapWidth={mapSize.w}
+        t={t}
+        onOpenSqlStudio={(opts) => openSqlStudio(opts?.sql ? { sql: opts.sql } : undefined)}
+        onRefreshState={() => {
+          pollFpRef.current = ''
+          void pollNowRef.current?.()
+        }}
+        onFitBbox={(bbox) => {
+          const m = mapRef.current
+          if (!m) return
+          const [w, s] = isGcj02Ref.current ? wgs84ToGcj02(bbox[0], bbox[1]) : [bbox[0], bbox[1]]
+          const [e, n] = isGcj02Ref.current ? wgs84ToGcj02(bbox[2], bbox[3]) : [bbox[2], bbox[3]]
+          try {
+            m.fitBounds([[w, s], [e, n]], { padding: 64, duration: 650 })
+          } catch { /* ignore */ }
+        }}
+      />
       <SurfaceOverlays t={t} />
+      </div>
+      {styleDrawerExpanded && activeDrawerLayer && (
+        <StyleDrawer
+          layer={activeDrawerLayer}
+          sessionId={sessionId}
+          t={t}
+          onClose={() => setRightDrawer(null)}
+          onMinimize={() => setRightDrawer((prev) => (prev ? { ...prev, minimized: true } : prev))}
+          onOptimisticMode={handleOptimisticMode}
+          onOptimisticStyle={handleOptimisticStyle}
+          onOptimisticThematic={handleOptimisticThematic}
+          onOptimisticChart={handleOptimisticChart}
+          onOptimisticCluster={handleOptimisticCluster}
+        />
+      )}
+      {hasIframeDock && (
+        <IframePanesDock sessionId={sessionId} sessionCwd={sessionCwd} t={t} />
+      )}
       </div>
       {sqlStudioMode !== 'closed' && (
         SqlStudioComp ? (
@@ -3739,9 +3843,6 @@ export function MapView({
             {t('studio.loading')}
           </div>
         ) : null
-      )}
-      {hasIframeDock && (
-        <IframePanesDock sessionId={sessionId} sessionCwd={sessionCwd} t={t} />
       )}
     </div>
   )

@@ -14,6 +14,7 @@
  * - 语言与外观切换收口到设置抽屉；
  * - 完整承载 MapView + LayerPanel + StyleDrawer + SQL Console + Dash + 出版级出图。
  */
+import { apiFetch, setApiSessionCwd } from '../api-client.js'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   createStandaloneBridge,
@@ -31,7 +32,7 @@ import { showFileEntryToast } from '../file-entry.js'
 import { applyDuckmapTheme, getDuckmapTheme, type DuckmapTheme } from '../theme.js'
 import { WebgisConfigCard } from '../WebgisConfigCard.js'
 import styles from '../webgis.module.css'
-import { WorkbenchTopbarSlotProvider, WorkbenchTopbarSlotTarget } from './topbar-slot.js'
+import { WorkbenchTopbarSlotProvider, WorkbenchTopbarSlotTarget, WorkbenchTutorSlotTarget } from './topbar-slot.js'
 
 let esmChunksRegistered = false
 
@@ -69,6 +70,10 @@ export function DuckMapWorkbench({
   initialTheme,
   showTopBar = true,
 }: DuckMapWorkbenchProps) {
+  // 在子组件渲染前同步会话工作区，确保 SQL Console 等模块的 /webgis/* 请求自动携带 x-webgis-cwd。
+  // Sync session workspace before children render so SQL Console and other /webgis/* requests carry x-webgis-cwd.
+  setApiSessionCwd(sessionCwd)
+
   const [resolvedSessionId, setResolvedSessionId] = useState<string>(() => sessionIdProp?.trim() || '')
   const [sessionManaged, setSessionManaged] = useState(false)
   const [activeAgentSessionId, setActiveAgentSessionId] = useState<string | null>(null)
@@ -102,7 +107,7 @@ export function DuckMapWorkbench({
     const apiPrefix = (bridgeOverride?.apiBaseUrl ?? apiBaseUrl).replace(/\/$/, '')
     const syncSessions = async () => {
       try {
-        const res = await fetch(`${apiPrefix}/webgis/sessions`, { cache: 'no-store' })
+        const res = await apiFetch(`${apiPrefix}/webgis/sessions`, { cache: 'no-store' })
         if (!res.ok || cancelled) return
         const data = (await res.json()) as {
           ok?: boolean
@@ -195,7 +200,7 @@ export function DuckMapWorkbench({
     if (!sessionManaged || isActiveAgentSession) return
     try {
       const apiPrefix = (bridgeOverride?.apiBaseUrl ?? apiBaseUrl).replace(/\/$/, '')
-      const res = await fetch(`${apiPrefix}/webgis/sessions`, {
+      const res = await apiFetch(`${apiPrefix}/webgis/sessions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'switch', sessionId: effectiveSessionId }),
@@ -208,10 +213,10 @@ export function DuckMapWorkbench({
   }, [apiBaseUrl, bridgeOverride?.apiBaseUrl, effectiveBridge, effectiveSessionId, isActiveAgentSession, sessionManaged])
 
   const connDotColor = connectionState === 'connected'
-    ? '#188038'
+    ? 'var(--dm-success, #34d399)'
     : connectionState === 'reconnecting'
-      ? '#d97706'
-      : '#c5221f'
+      ? 'var(--dm-amber, #fbbf24)'
+      : 'var(--dm-danger, #f87171)'
   const connLabel = connectionState === 'connected'
     ? effectiveBridge.t('workbench.connConnected')
     : connectionState === 'reconnecting'
@@ -241,8 +246,8 @@ export function DuckMapWorkbench({
             height: '100%',
             display: 'flex',
             flexDirection: 'column',
-            background: isLight ? '#f5f6f8' : '#050607',
-            color: isLight ? '#181a1f' : '#ececee',
+            background: 'var(--dm-app-bg)',
+            color: 'var(--dm-app-text)',
             overflow: 'hidden',
           }}
         >
@@ -311,6 +316,10 @@ export function DuckMapWorkbench({
                 >
                   {effectiveBridge.t('workbench.settings')}
                 </button>
+                <WorkbenchTutorSlotTarget
+                  className={styles.workbenchTutorSlot}
+                  data-workbench-tutor-slot=""
+                />
               </div>
             </header>
           )}

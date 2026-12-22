@@ -30,6 +30,7 @@
  * making zero extra network requests and never fetching across zoom levels.
  */
 import type { Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
+import { uiText } from './ui-locale.js'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 
 /** 几何大族：导出时按它分成点/线/面三组。 / Major geometry family: grouped into point/line/polygon on export. */
@@ -217,8 +218,10 @@ export function extractBasemapFeatures(map: MapLibreMap, rawOpts?: ExtractOption
   if (vectorSources.length === 0) {
     return {
       ok: false,
-      message: '当前底图是光栅瓦片（如高德地图 / 天地图 / 卫星影像），没有可提取的矢量几何数据。请先在左下角底图切换器切换到矢量底图'
-        + '（OpenFreeMap Liberty），再重新导出。',
+      message: uiText(
+        '当前底图是光栅瓦片（如高德地图 / 天地图 / 卫星影像），没有可提取的矢量几何数据。请先在左下角底图切换器切换到矢量底图（OpenFreeMap Liberty），再重新导出。',
+        'The current basemap uses raster tiles (such as Amap, Tianditu, or satellite imagery), so there are no vector geometries to extract. Switch to a vector basemap (OpenFreeMap Liberty) in the basemap switcher at the bottom left, then export again.',
+      ),
     }
   }
 
@@ -249,9 +252,14 @@ export function extractBasemapFeatures(map: MapLibreMap, rawOpts?: ExtractOption
     return {
       ok: false,
       message: opts.sourceLayer
-        ? `当前视野内没有「${opts.sourceLayer}」的矢量要素`
-          + '（可能缩放级别太低该图层未生成，或视野内确实没有这类地物）。可以放大地图后再试，或换一个图层名。'
-        : '当前视野内没有取到任何底图矢量要素。可能缩放级别太低（底图在该级别未生成对应图层），放大地图后再试。',
+        ? uiText(
+          `当前视野内没有「${opts.sourceLayer}」的矢量要素（可能缩放级别太低该图层未生成，或视野内确实没有这类地物）。可以放大地图后再试，或换一个图层名。`,
+          `No vector features from "${opts.sourceLayer}" were found in the current view (the zoom level may be too low for this layer to be generated, or there may be no such features in view). Zoom in and try again, or choose another layer name.`,
+        )
+        : uiText(
+          '当前视野内没有取到任何底图矢量要素。可能缩放级别太低（底图在该级别未生成对应图层），放大地图后再试。',
+          'No basemap vector features were found in the current view. The zoom level may be too low for the basemap to generate them; zoom in and try again.',
+        ),
     }
   }
 
@@ -273,8 +281,10 @@ export function extractBasemapFeatures(map: MapLibreMap, rawOpts?: ExtractOption
     const names = [...new Set(hits.map(nameOf).filter(Boolean))].slice(0, 20)
     return {
       ok: false,
-      message: `按条件筛选后没有匹配的要素（视野内共 ${rawCount} 个要素`
-        + `${names.length ? `，其中有名字的是：${names.join('、')}` : ''}）。`,
+      message: uiText(
+        `按条件筛选后没有匹配的要素（视野内共 ${rawCount} 个要素${names.length ? `，其中有名字的是：${names.join('、')}` : ''}）。`,
+        `No features matched the filter (${rawCount} features in view${names.length ? `; named features: ${names.join(', ')}` : ''}).`,
+      ),
     }
   }
 
@@ -282,7 +292,7 @@ export function extractBasemapFeatures(map: MapLibreMap, rawOpts?: ExtractOption
   const classes: Record<string, number> = {}
   for (const f of filtered) {
     const c = (f.properties as Record<string, unknown> | null)?.class
-    const k = typeof c === 'string' ? c : '未知'
+    const k = typeof c === 'string' ? c : uiText('未知', 'Unknown')
     classes[k] = (classes[k] ?? 0) + 1
   }
 
@@ -320,7 +330,10 @@ export function extractBasemapFeatures(map: MapLibreMap, rawOpts?: ExtractOption
     names,
     classes,
     ...(biggest > 20000
-      ? { note: `单组要素数较大（最大 ${biggest}），图层会比较重；如需精简可指定 layer 只导出某一类。` }
+      ? { note: uiText(
+        `单组要素数较大（最大 ${biggest}），图层会比较重；如需精简可指定 layer 只导出某一类。`,
+        `One group has many features (up to ${biggest}), so the layer may be heavy; specify a layer to export only one feature class for a smaller output.`,
+      ) }
       : {}),
   }
 }

@@ -43,6 +43,15 @@ import {
   type BaseMapDef,
 } from './basemaps.js'
 import type { OverlayService } from './webgis-services.js'
+import { pickLocalized, type DuckMapLocale } from './locale.js'
+
+/** 按 locale 选择内置/自定义服务展示名；英文名缺失时回退原文。 / Pick the localized service display name; falls back when nameEn is absent. */
+export function catalogServiceDisplayName(
+  service: Pick<CatalogMapService, 'name' | 'nameEn'>,
+  locale: DuckMapLocale,
+): string {
+  return locale === 'en' ? (service.nameEn?.trim() || service.name) : service.name
+}
 
 export type MapServiceProvider = 'amap' | 'carto' | 'tianditu' | 'esri' | 'openstreetmap' | 'tile3d' | 'custom'
 export type CatalogProvider = 'amap' | 'carto' | 'tianditu' | 'esri' | 'openstreetmap' | 'openfreemap' | 'custom'
@@ -443,26 +452,27 @@ function isHttpUrl(u: string): boolean {
 /** 校验并归一化一条自定义地图服务。 / Validate and normalize one custom map service. */
 export function validateCustomMapService(
   input: unknown,
+  locale: DuckMapLocale = 'zh',
 ): { ok: true; service: CustomMapService } | { ok: false; message: string } {
   const raw = (input ?? {}) as Record<string, unknown>
   const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 120) : ''
-  if (!name) return { ok: false, message: '服务名称不能为空' }
+  if (!name) return { ok: false, message: pickLocalized(locale, '服务名称不能为空', 'Service name is required') }
 
   const kindRaw = typeof raw.kind === 'string' ? raw.kind.trim().toLowerCase() : 'xyz'
   if (!CUSTOM_KINDS.has(kindRaw)) {
-    return { ok: false, message: '服务类型仅支持 xyz / wmts / wms / style' }
+    return { ok: false, message: pickLocalized(locale, '服务类型仅支持 xyz / wmts / wms / style', 'Service type must be one of xyz / wmts / wms / style') }
   }
   const kind = kindRaw as CustomServiceKind
 
   const url = typeof raw.url === 'string' ? raw.url.trim().slice(0, 2000) : ''
-  if (!url) return { ok: false, message: '服务 URL 不能为空' }
-  if (!isHttpUrl(url)) return { ok: false, message: '服务 URL 必须以 http:// 或 https:// 开头' }
+  if (!url) return { ok: false, message: pickLocalized(locale, '服务 URL 不能为空', 'Service URL is required') }
+  if (!isHttpUrl(url)) return { ok: false, message: pickLocalized(locale, '服务 URL 必须以 http:// 或 https:// 开头', 'Service URL must start with http:// or https://') }
 
   const labelUrl = typeof raw.labelUrl === 'string' && raw.labelUrl.trim()
     ? raw.labelUrl.trim().slice(0, 2000)
     : undefined
   if (labelUrl && !isHttpUrl(labelUrl)) {
-    return { ok: false, message: '注记 URL 必须以 http:// 或 https:// 开头' }
+    return { ok: false, message: pickLocalized(locale, '注记 URL 必须以 http:// 或 https:// 开头', 'Label URL must start with http:// or https://') }
   }
 
   const category: '矢量' | '影像' = raw.category === '影像' ? '影像' : '矢量'
@@ -476,7 +486,7 @@ export function validateCustomMapService(
   if (raw.tileSize !== undefined && raw.tileSize !== '' && raw.tileSize !== null) {
     const n = Number(raw.tileSize)
     if (!Number.isInteger(n) || n < 128 || n > 512) {
-      return { ok: false, message: 'tileSize 需为 128–512 的整数' }
+      return { ok: false, message: pickLocalized(locale, 'tileSize 需为 128–512 的整数', 'tileSize must be an integer between 128 and 512') }
     }
     tileSize = n
   }

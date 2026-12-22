@@ -43,6 +43,8 @@ import { effectiveCluster, resolveClusterMode, validateSql, type ClusterParam } 
 import { detectCoordColumns, detectGeomColumn, detectGeomFormat } from '../geometry.js'
 import type { DuckGeomSource } from '../types.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 
 export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): void {
   const { engine, sess } = deps
@@ -95,6 +97,8 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve, pushResult } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       let layer = resolve(args.layer)
       if (typeof layer === 'string') return { ok: false, message: layer }
       let lease: LayerLease | undefined
@@ -111,18 +115,18 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
         /** 构造 intersects 结果：返回 count 与物化函数。rid 临时表生命周期内管理。 / Build the intersects result: returns count and a materialization function. The rid temp table is managed within its lifetime. */
         const buildIntersects = async (): Promise<{ sourceCount: number; resultCount: number; mkTable: () => Promise<string>; dropRid: () => Promise<void> }> => {
           if (!(await engine.ensureSpatial())) {
-            throw new Error('intersects_layer 需要 DuckDB spatial 扩展（首次需联网 INSTALL spatial，之后本地缓存）；当前无法加载。')
+            throw new Error(tr('intersects_layer 需要 DuckDB spatial 扩展（首次需联网 INSTALL spatial，之后本地缓存）；当前无法加载。', 'intersects_layer requires the DuckDB spatial extension (run INSTALL spatial online once, then cached locally); cannot load now.'))
           }
           const otherId = typeof args.otherLayerId === 'string' && args.otherLayerId ? args.otherLayerId : ''
-          if (!otherId) throw new Error('intersects_layer 模式需提供 otherLayerId')
+          if (!otherId) throw new Error(tr('intersects_layer 模式需提供 otherLayerId', 'intersects_layer mode requires otherLayerId'))
           const other = resolve(otherId)
           if (typeof other === 'string') throw new Error(other)
           // ⚠ 空图层必须先拦：acquireLayer 从 0 要素的 geojson 建表只会得到一列 geom， / ⚠ Empty layers must be rejected first: acquireLayer creating a table from a 0-feature geojson yields only a single geom column,
           // 既探不出经纬度列也探不出几何列 → join 恒为 0 行 → 工具会返回一个**自信的** / so neither lng/lat nor geometry columns can be detected -> join always returns 0 rows -> the tool returns a **confident**
           // `count:0 / scope:full_table`，模型据此向用户断言「两个图层没有任何相交要素」。 / `count:0 / scope:full_table`, and the model then tells the user that "the two layers have no intersecting features".
           // 那是"看着正常的错答案"，本项目最贵的一类 bug。 / That is a "plausible-looking wrong answer", the most expensive class of bug in this project.
-          if (other.featureCount === 0) throw new Error(`对方图层 ${other.id} 没有要素可相交`)
-          if (!other.duckTable && other.featureCount > SPATIAL_TEMP_MAX) throw new Error(`对方图层 ${other.id} 要素 ${other.featureCount} > ${SPATIAL_TEMP_MAX}，过大无法临时灌表`)
+          if (other.featureCount === 0) throw new Error(tr(`对方图层 ${other.id} 没有要素可相交`, `The other layer ${other.id} has no features to intersect`))
+          if (!other.duckTable && other.featureCount > SPATIAL_TEMP_MAX) throw new Error(tr(`对方图层 ${other.id} 要素 ${other.featureCount} > ${SPATIAL_TEMP_MAX}，过大无法临时灌表`, `The other layer ${other.id} has ${other.featureCount} features > ${SPATIAL_TEMP_MAX}; too large to stage temporarily`))
           const otherLease = await acquireLayer(engine, other)
           const otherTable = otherLease.layer.duckTable
           const otherShape = duckGeomSourceOf(otherLease.layer)
@@ -130,7 +134,7 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
           try {
             // 同上：几何源两边都取不到时不能继续（会拼出无意义的 ST_* 表达式）。 / Same as above: if neither side yields a geometry source, do not continue (it would produce meaningless ST_* expressions).
             if (!otherShape.coords && !otherShape.geom) {
-              throw new Error(`对方图层 ${other.id} 没有可识别的几何列或经纬度列，无法相交`)
+              throw new Error(tr(`对方图层 ${other.id} 没有可识别的几何列或经纬度列，无法相交`, `The other layer ${other.id} has no recognizable geometry or longitude/latitude columns; cannot intersect`))
             }
             // 两侧子查询：rid + 几何表达式 + 数值化 bbox（避免触发 DuckDB SPATIAL_JOIN 崩溃/不稳）。 / Two-sided subqueries: rid + geometry expression + numeric bbox (avoids triggering DuckDB SPATIAL_JOIN crashes/instability).
             const bboxSide = (tbl: string, src: DuckGeomSource, whereText: string): string => {
@@ -192,8 +196,8 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
             const p = await requirePointableLonLat(engine, layer)
             const bb = args.bbox as { west?: unknown; south?: unknown; east?: unknown; north?: unknown } | undefined
             const w = num(bb?.west); const s = num(bb?.south); const e = num(bb?.east); const n = num(bb?.north)
-            if (bb == null || w == null || s == null || e == null || n == null) throw new Error('bbox 需提供 west/south/east/north 四个数值')
-            if (w > e || s > n) throw new Error('bbox 需满足 west≤east 且 south≤north')
+            if (bb == null || w == null || s == null || e == null || n == null) throw new Error(tr('bbox 需提供 west/south/east/north 四个数值', 'bbox requires four numeric values: west/south/east/north'))
+            if (w > e || s > n) throw new Error(tr('bbox 需满足 west≤east 且 south≤north', 'bbox must satisfy west≤east and south≤north'))
             spatialText = bboxPredText(p.lon, p.lat, { west: w, south: s, east: e, north: n })
           } else if (mode === 'dwithin') {
             const p = await requirePointableLonLat(engine, layer)
@@ -201,12 +205,12 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
             const clon = num(center?.lon); const clat = num(center?.lat)
             const dist = num(args.distanceMeters)
             if (center == null || clon == null || clat == null || dist == null || dist < 0) {
-              throw new Error('dwithin 需 center={lon,lat} 与 distanceMeters（≥0 的米数）')
+              throw new Error(tr('dwithin 需 center={lon,lat} 与 distanceMeters（≥0 的米数）', 'dwithin requires center={lon,lat} and distanceMeters (a meter value ≥ 0)'))
             }
             spatialText = haversinePredText(p.lon, p.lat, clon, clat, dist)
           } else { // within_polygon
             if (!(await engine.ensureSpatial())) {
-              throw new Error('within_polygon 需要 DuckDB spatial 扩展（首次需联网 INSTALL spatial，之后本地缓存）；当前无法加载。')
+              throw new Error(tr('within_polygon 需要 DuckDB spatial 扩展（首次需联网 INSTALL spatial，之后本地缓存）；当前无法加载。', 'within_polygon requires the DuckDB spatial extension (run INSTALL spatial online once, then cached locally); cannot load now.'))
             }
             const wkt = fenceWktText(args as Record<string, unknown>, resolve)
             spatialText = `ST_Intersects(${rowGeomExprOf(shape)}, ST_GeomFromText(${inlineValue(wkt)})::GEOMETRY)`
@@ -221,27 +225,32 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
 
         const sourceCount = meta.sourceCount
         const resultCount = meta.resultCount
-        const noteBase = `全表 ${sourceCount} 行上计算`
+        const noteBase = tr(`全表 ${sourceCount} 行上计算`, `Computed on ${sourceCount} full-table rows`)
 
         if (isCountOnly) {
           if (meta.kind === 'intersects') await meta.dropRid()
-          const message = `${noteBase}，命中 ${resultCount} 行，未上图（output=count_only）。可加更严 where/空间条件缩小，或用 output=layer 上图（超限会自动建议）。`
+          const message = tr(
+            `${noteBase}，命中 ${resultCount} 行，未上图（output=count_only）。可加更严 where/空间条件缩小，或用 output=layer 上图（超限会自动建议）。`,
+            `${noteBase}; matched ${resultCount} rows, not mapped (output=count_only). Tighten where/spatial conditions or use output=layer to map (over-limit suggestions are returned automatically).`,
+          )
           return {
             ok: true, status: 'ok', output: 'count_only', scope: 'full_table',
             sourceCount, resultCount, displayedCount: 0, count: resultCount,
-            note: `${noteBase}，命中 ${resultCount} 行，未上图（count_only）。`, message,
+            note: tr(`${noteBase}，命中 ${resultCount} 行，未上图（count_only）。`, `${noteBase}; matched ${resultCount} rows, not mapped (count_only).`), message,
           }
         }
 
         const maxLoad = effectiveCluster(undefined).maxLoad
         if (resultCount > maxLoad) {
           if (meta.kind === 'intersects') await meta.dropRid()
-          const message = `命中 ${resultCount} 行，超过地图加载上限 ${maxLoad}，未加载。`
-            + '建议：1) output=count_only 看规模；2) 加更严的 where/空间条件；3) 分区域多次筛选。'
+          const message = tr(
+            `命中 ${resultCount} 行，超过地图加载上限 ${maxLoad}，未加载。建议：1) output=count_only 看规模；2) 加更严的 where/空间条件；3) 分区域多次筛选。`,
+            `Matched ${resultCount} rows, exceeding the map load limit of ${maxLoad}; not loaded. Suggestions: 1) use output=count_only to check the scale; 2) tighten where/spatial conditions; 3) filter in smaller regions.`,
+          )
           return {
             ok: true, status: 'too_many', output: 'layer', scope: 'full_table',
             sourceCount, resultCount, displayedCount: 0, count: resultCount,
-            note: `${noteBase}，命中 ${resultCount} 行，超过上限 ${maxLoad} 未加载。`, message,
+            note: tr(`${noteBase}，命中 ${resultCount} 行，超过上限 ${maxLoad} 未加载。`, `${noteBase}; matched ${resultCount} rows, exceeding the limit of ${maxLoad}; not loaded.`), message,
           }
         }
 
@@ -281,7 +290,7 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
         const fullyDisplayed = displayedCount === resultCount
         const scope = fullyDisplayed ? 'filtered' : 'sample_display'
         const clustered = !!(shape.coords && !small && resultCount <= DECK_FROM)
-        const push = await pushResult(`空间筛选 - ${layer.name}`, fc, {
+        const push = await pushResult(tr(`空间筛选 - ${layer.name}`, `Spatial filter - ${layer.name}`), fc, {
           // 行数阈值命中才显式传 true（supercluster）；否则不传 → 结果图层按重合点检测决定「聚合显示」默认值 / Pass true explicitly only when the row-count threshold is hit (supercluster); otherwise omit it -> the result layer decides its "cluster display" default from coincident-point detection
           ...(clustered ? { cluster: true } : {}),
           duckTable: resTable,
@@ -291,17 +300,17 @@ export function registerSpatialFilterTool(ctx: Context, deps: DuckToolDeps): voi
         })
         resultTable = undefined
         const note = fullyDisplayed
-          ? `${noteBase}，命中 ${resultCount} 行并全量上图（scope=filtered）；结果表 ${resTable} 已建，可继续筛选。`
-          : `${noteBase}，命中 ${resultCount} 行，抽样上图 ${displayedCount} 行（scope=sample_display，显示为抽样非全量）；结果表 ${resTable} 已建，可继续筛选。`
+          ? tr(`${noteBase}，命中 ${resultCount} 行并全量上图（scope=filtered）；结果表 ${resTable} 已建，可继续筛选。`, `${noteBase}; matched ${resultCount} rows and mapped all of them (scope=filtered); result table ${resTable} created and can be filtered further.`)
+          : tr(`${noteBase}，命中 ${resultCount} 行，抽样上图 ${displayedCount} 行（scope=sample_display，显示为抽样非全量）；结果表 ${resTable} 已建，可继续筛选。`, `${noteBase}; matched ${resultCount} rows and mapped a sample of ${displayedCount} rows (scope=sample_display; display is a sample, not full data); result table ${resTable} created and can be filtered further.`)
         return {
           ...push,
           status: 'ok', output: 'layer', scope,
           sourceCount, resultCount, displayedCount, count: resultCount,
           table: resTable, note,
-          message: `${push.message}（${note}）`,
+          message: tr(`${push.message}（${note}）`, `Created layer ${push.layerId} (${push.featureCount} features) (${note})`),
         }
       } catch (err) {
-        return { ok: false, message: `空间筛选失败: ${friendlyDuckError(err)}` }
+        return { ok: false, message: tr(`空间筛选失败: ${friendlyDuckError(err)}`, `Spatial filter failed: ${localizeRuntimeText(friendlyDuckError(err), 'en')}`) }
       } finally {
         if (resultTable) await engine.dropTable(resultTable).catch(() => {})
         await lease?.release()

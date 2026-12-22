@@ -44,6 +44,8 @@ import { csvLoadError, loadCsvSourceData, loadVectorSourceData } from '../ingest
 import { toCsv, toGeoJSON } from '../../geo-export.js'
 import { effectiveCluster, resolveClusterMode, validateSql, type ClusterParam } from '../../postgis.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 import { parseWhereExpr, evaluateWhereExpr, compileWhereToDuckSql } from '../../where-expr.js'
 import {
   countDuckLayerRows, fetchDuckLayerFeatures, hasDuckQueryableTable, isUnmaterializedDuckLayer,
@@ -96,6 +98,8 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve, pushResult } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const original = resolve(args.layer)
       if (typeof original === 'string') return { ok: false, message: original }
       let lease: LayerLease | undefined
@@ -110,10 +114,10 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
         if (args.bbox) {
           const bb = args.bbox as { west?: unknown; south?: unknown; east?: unknown; north?: unknown }
           const w = num(bb.west), south = num(bb.south), east = num(bb.east), n = num(bb.north)
-          if (w == null || south == null || east == null || n == null || w > east || south > n) throw new Error('bbox 需合法 west/south/east/north')
+          if (w == null || south == null || east == null || n == null || w > east || south > n) throw new Error(tr('bbox 需合法 west/south/east/north', 'bbox requires valid west/south/east/north'))
           if (coords) parts.push(bboxPredText(quoteIdent(coords.lon), quoteIdent(coords.lat), { west: w, south, east, north: n }))
           else {
-            if (!(await engine.ensureSpatial())) throw new Error('空间筛选需要 spatial 扩展')
+            if (!(await engine.ensureSpatial())) throw new Error(tr('空间筛选需要 spatial 扩展', 'Spatial filtering requires the spatial extension'))
             parts.push(`ST_Intersects(${rowGeomExprOf(duckGeomSourceOf(layer))}, ST_MakeEnvelope(${w}, ${south}, ${east}, ${n}))`)
           }
         }
@@ -121,11 +125,11 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           const p = await requirePointableLonLat(engine, layer)
           const c = args.center as { lon?: unknown; lat?: unknown } | undefined
           const lon = num(c?.lon), lat = num(c?.lat), radius = num(args.radius)
-          if (lon == null || lat == null || radius == null || radius < 0) throw new Error('radius 需非负米数并配 center={lon,lat}')
+          if (lon == null || lat == null || radius == null || radius < 0) throw new Error(tr('radius 需非负米数并配 center={lon,lat}', 'radius must be a non-negative meter value with center={lon,lat}'))
           parts.push(haversinePredText(p.lon, p.lat, lon, lat, radius))
         }
         if (args.polygon !== undefined || args.polygonLayer !== undefined) {
-          if (!(await engine.ensureSpatial())) throw new Error('围栏筛选需要 spatial 扩展')
+          if (!(await engine.ensureSpatial())) throw new Error(tr('围栏筛选需要 spatial 扩展', 'Polygon filtering requires the spatial extension'))
           const fence = fenceWktText(args as Record<string, unknown>, resolve)
           parts.push(`ST_Within(${rowGeomExprOf(duckGeomSourceOf(layer))}, ST_GeomFromText(${inlineValue(fence)})::GEOMETRY)`)
         }
@@ -143,15 +147,19 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
         if (decision.mode === 'ask') {
           return {
             ok: true, status: 'need_confirm', count, featureCount: 0,
-            message: `筛选命中 ${count} 行（${thr.askFrom}~${thr.autoClusterFrom} 区间）。`
-              + '请先询问用户是否用聚合（supercluster）显示，再携带 cluster 参数（on/off）重跑本工具。',
+            message: tr(
+              `筛选命中 ${count} 行（${thr.askFrom}~${thr.autoClusterFrom} 区间）。请先询问用户是否用聚合（supercluster）显示，再携带 cluster 参数（on/off）重跑本工具。`,
+              `Filter matched ${count} rows (in the ${thr.askFrom}~${thr.autoClusterFrom} range). Ask the user whether to display with clustering (supercluster) first, then rerun this tool with the cluster parameter (on/off).`,
+            ),
           }
         }
         if (count > thr.maxLoad) {
           return {
             ok: true, status: 'too_many', count, featureCount: 0,
-            message: `筛选命中 ${count} 行，超过地图可加载上限 ${thr.maxLoad}，未加载。`
-              + '建议：1) 加更严的 where/bbox/radius 缩小范围；2) 用 LIMIT 只取需要的部分；3) 先 webgis_layer_stats 看分布。',
+            message: tr(
+              `筛选命中 ${count} 行，超过地图可加载上限 ${thr.maxLoad}，未加载。建议：1) 加更严的 where/bbox/radius 缩小范围；2) 用 LIMIT 只取需要的部分；3) 先 webgis_layer_stats 看分布。`,
+              `Filter matched ${count} rows, exceeding the map load limit of ${thr.maxLoad}; not loaded. Suggestions: 1) tighten where/bbox/radius; 2) use LIMIT to fetch only what is needed; 3) check the distribution with webgis_layer_stats first.`,
+            ),
           }
         }
         // 物化结果表（链式筛选用）+ 从上图。 / Materialized result table (for chained filtering) + map it
@@ -171,7 +179,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           fc = rowsToGeoJSON(rows, coords!.lon, coords!.lat)
         }
         const clustered = decision.mode === 'cluster'
-        const push = await pushResult(`筛选 - ${layer.name}`, fc, {
+        const push = await pushResult(tr(`筛选 - ${layer.name}`, `Filter - ${layer.name}`), fc, {
           // 行数阈值命中才显式传 true（supercluster）；否则不传 → 结果图层按重合点检测决定「聚合显示」默认值 / Pass true (supercluster) explicitly only when the row threshold is met; otherwise omit it so the result layer decides its clustering default from coincident-point detection
           ...(clustered && count <= DECK_FROM ? { cluster: true } : {}), // >10 万走 deck 原始点 / Above 100k use raw deck points
           duckTable: resTable,
@@ -185,10 +193,13 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           status: 'ok',
           count,
           table: resTable,
-          message: `${push.message}（命中 ${count} 行，上图 ${fc.features.length} 行${clustered ? '，已聚合显示' : ''}）`,
+          message: tr(
+            `${push.message}（命中 ${count} 行，上图 ${fc.features.length} 行${clustered ? '，已聚合显示' : ''}）`,
+            `Created layer ${push.layerId} (${push.featureCount} features). Matched ${count} rows; ${fc.features.length} rows mapped${clustered ? ', aggregated display enabled' : ''}.`,
+          ),
         }
       } catch (err) {
-        return { ok: false, message: `筛选失败: ${friendlyDuckError(err)}` }
+        return { ok: false, message: tr(`筛选失败: ${friendlyDuckError(err)}`, `Filter failed: ${localizeRuntimeText(friendlyDuckError(err), 'en')}`) }
       } finally {
         if (resultTable) await engine.dropTable(resultTable).catch(() => {})
         await lease?.release()
@@ -221,10 +232,12 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return { ok: false, message: layer }
       const table = layer.duckTable
-      if (layer.materialized === false && !table) return { ok: false, message: '完整数据不可用，请重新加载；不能统计抽样代替全量' }
+      if (layer.materialized === false && !table) return { ok: false, message: tr('完整数据不可用，请重新加载；不能统计抽样代替全量', 'Full data is unavailable; reload the data (sampling cannot substitute for full-data statistics)') }
       const field = typeof args.field === 'string' && args.field ? args.field : null
       try {
         if (layer.materialized !== false) {
@@ -237,7 +250,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
               features = features.filter((f) =>
                 evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined),
               )
-              scopeLabel = 'full_table (定义查询已过滤)'
+              scopeLabel = pickLocalized(locale, 'full_table (定义查询已过滤)', 'full_table (filtered by definition query)')
             } catch {
               // WHERE 解析失败：统计全集 / WHERE failed to parse: count the full set
             }
@@ -248,8 +261,8 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
               // 同 requireField：0 要素时报「图层空」而不是「字段不存在」（后者会让模型 / Same as requireField: with 0 features report "layer empty" rather than "field missing" (the latter makes the model
               // 转告用户"你的数据没有这一列"，而其实有——只是上一层筛空了）。 / tell the user "your data has no such column" when it does — the previous filter just emptied it).
               return { ok: false, message: features.length === 0
-                ? `图层 ${layer.id} 没有要素（0 行），无法按字段 ${field} 统计（请先确认筛选条件是否过窄）`
-                : `字段 ${field} 不存在` }
+                ? tr(`图层 ${layer.id} 没有要素（0 行），无法按字段 ${field} 统计（请先确认筛选条件是否过窄）`, `Layer ${layer.id} has no features (0 rows); cannot compute statistics for field ${field} (check whether the filter is too narrow)`)
+                : tr(`字段 ${field} 不存在`, `Field ${field} does not exist`) }
             }
             const vals = features.map(f => f.properties?.[field] ?? null)
             const present = vals.filter(v => v !== null)
@@ -269,10 +282,13 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
             value.top = [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 10)
           }
           return { ok: true, scope: scopeLabel, stat: field ?? 'count', value: value as JsonValue,
-            message: `图层 ${layer.id} 共 ${features.length} 行（${scopeLabel === 'full_table' ? '完整图层统计' : '定义查询过滤后统计'}）` }
+            message: tr(
+              `图层 ${layer.id} 共 ${features.length} 行（${scopeLabel === 'full_table' ? '完整图层统计' : '定义查询过滤后统计'}）`,
+              `Layer ${layer.id} has ${features.length} rows (${scopeLabel === 'full_table' ? 'full layer statistics' : 'statistics after definition-query filter'})`,
+            ) }
         }
         const info = await engine.tableInfo(table!)
-        if (field && !(await engine.describe(table!)).some(c => c.name === field)) return { ok: false, message: `字段 ${field} 不存在` }
+        if (field && !(await engine.describe(table!)).some(c => c.name === field)) return { ok: false, message: tr(`字段 ${field} 不存在`, `Field ${field} does not exist`) }
         // 定义查询过滤：编译 WHERE 为 DuckDB SQL / Definition-query filtering: compile WHERE into DuckDB SQL
         let defWhereSql: string | null = null
         let duckScope = 'full_table'
@@ -282,7 +298,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
             const desc = await engine.describe(table!)
             const allowed = new Set(desc.map((c) => c.name))
             defWhereSql = compileWhereToDuckSql(ast, allowed, new Map(desc.map((c) => [c.name, c.type])))
-            duckScope = 'full_table (定义查询已过滤)'
+            duckScope = pickLocalized(locale, 'full_table (定义查询已过滤)', 'full_table (filtered by definition query)')
           } catch {
             // WHERE 编译失败：统计全集 / WHERE failed to compile: count the full set
           }
@@ -334,12 +350,17 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
         return {
           ok: true,
           scope: duckScope,
-          stat: field ? `字段 ${field} 统计（图层 ${layer.id}，共 ${totalCount} 行）` : `图层 ${layer.id} 总行数`,
+          stat: field
+            ? tr(`字段 ${field} 统计（图层 ${layer.id}，共 ${totalCount} 行）`, `Field ${field} statistics (layer ${layer.id}, ${totalCount} rows)`)
+            : tr(`图层 ${layer.id} 总行数`, `Layer ${layer.id} total rows`),
           value: value as unknown as JsonValue,
-          message: `图层 ${layer.id} 共 ${totalCount} 行${field ? `；字段 ${field} 统计完成` : ''}${defWhereSql ? '（定义查询已过滤）' : ''}`,
+          message: tr(
+            `图层 ${layer.id} 共 ${totalCount} 行${field ? `；字段 ${field} 统计完成` : ''}${defWhereSql ? '（定义查询已过滤）' : ''}`,
+            `Layer ${layer.id} has ${totalCount} rows${field ? `; statistics computed for field ${field}` : ''}${defWhereSql ? ' (definition-query filtered)' : ''}`,
+          ),
         }
       } catch (err) {
-        return { ok: false, message: `统计失败: ${friendlyDuckError(err)}` }
+        return { ok: false, message: tr(`统计失败: ${friendlyDuckError(err)}`, `Statistics failed: ${localizeRuntimeText(friendlyDuckError(err), 'en')}`) }
       }
     },
   }))
@@ -374,6 +395,8 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve } = sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return { ok: false, message: layer }
       const fmt = args.format === 'geojson' ? 'geojson' : 'csv'
@@ -388,14 +411,14 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           if (ctx) {
             const total = await countDuckLayerRows(ctx)
             if (total > MAX_DUCK_LAYER_EXPORT_FEATURES) {
-              return { ok: false, message: `图层 ${layer.id} 共 ${total} 行，超过单次导出上限 ${MAX_DUCK_LAYER_EXPORT_FEATURES}；请先设置定义查询筛选或筛选子集后再导出` }
+              return { ok: false, message: tr(`图层 ${layer.id} 共 ${total} 行，超过单次导出上限 ${MAX_DUCK_LAYER_EXPORT_FEATURES}；请先设置定义查询筛选或筛选子集后再导出`, `Layer ${layer.id} has ${total} rows, exceeding the single-export limit of ${MAX_DUCK_LAYER_EXPORT_FEATURES}; set a definition query or filter a subset first`) }
             }
             const features = await fetchDuckLayerFeatures(ctx)
             exportFc = { type: 'FeatureCollection', features }
             exportCount = features.length
           }
         } catch (err) {
-          return { ok: false, message: `导出失败: ${friendlyDuckError(err)}` }
+          return { ok: false, message: tr(`导出失败: ${friendlyDuckError(err)}`, `Export failed: ${localizeRuntimeText(friendlyDuckError(err), 'en')}`) }
         }
       } else if (layer.where && layer.where.trim()) {
         try {
@@ -425,10 +448,10 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           path: outPath,
           format: fmt,
           featureCount: exportCount,
-          message: `已导出 ${exportCount} 行 → ${outPath}`,
+          message: tr(`已导出 ${exportCount} 行 → ${outPath}`, `Exported ${exportCount} rows → ${outPath}`),
         }
       } catch (err) {
-        return { ok: false, message: `导出失败: ${err instanceof Error ? err.message : String(err)}` }
+        return { ok: false, message: tr(`导出失败: ${err instanceof Error ? err.message : String(err)}`, `Export failed: ${err instanceof Error ? err.message : String(err)}`) }
       }
     },
   }))

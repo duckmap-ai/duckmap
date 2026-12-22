@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
@@ -318,7 +319,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       const cached = datasetCacheRef.current
       if (cached.data == null || cached.rev !== rev) {
         if (!datasetPromiseRef.current) {
-          datasetPromiseRef.current = fetch(sessionUrl(sessionRef.current, '/webgis/dataset'), { cache: 'no-store' })
+          datasetPromiseRef.current = apiFetch(sessionUrl(sessionRef.current, '/webgis/dataset'), { cache: 'no-store' })
             .then((r) => (r.ok ? r.json() as Promise<FeatureCollection> : null))
             .catch(() => null)
             .finally(() => { datasetPromiseRef.current = null })
@@ -611,7 +612,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
         loading.className = styles.popupRoot ?? ''
         loading.textContent = tRef.current('attr.loading')
         setPopup({ x: e.point.x, y: e.point.y, content: loading, key })
-        void fetch(sessionUrl(sessionRef.current, `/webgis/layer-attrs?id=${encodeURIComponent(lid)}&rows=${encodeURIComponent(members.slice(0, 100).join(','))}`), { cache: 'no-store' })
+        void apiFetch(sessionUrl(sessionRef.current, `/webgis/layer-attrs?id=${encodeURIComponent(lid)}&rows=${encodeURIComponent(members.slice(0, 100).join(','))}`), { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() as Promise<{ keys?: string[]; rows?: Array<Record<string, unknown>>; total?: number }> : null))
           .then((d) => {
             if (!d) { setPopup((prev) => (prev?.key === key ? null : prev)); return }
@@ -634,7 +635,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       loading.className = styles.popupRoot ?? ''
       loading.textContent = tRef.current('attr.loading')
       setPopup({ x: e.point.x, y: e.point.y, content: loading, key })
-      void fetch(sessionUrl(sessionRef.current, `/webgis/layer-row?id=${encodeURIComponent(lightId)}&row=${lightRow}`), { cache: 'no-store' })
+      void apiFetch(sessionUrl(sessionRef.current, `/webgis/layer-row?id=${encodeURIComponent(lightId)}&row=${lightRow}`), { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() as Promise<{ ok?: boolean; name?: string; attrs?: Record<string, unknown> }> : null))
         .then((d) => {
           if (!d?.ok || !d.attrs) { setPopup((prev) => (prev?.key === key ? null : prev)); return }

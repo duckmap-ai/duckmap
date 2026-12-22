@@ -17,6 +17,7 @@ import type {
   ChartSizeMode,
   ChartSymbolSpec,
   ChartSymbolType,
+  DisplayMode,
   LayerSummary,
   LayerVisualStyle,
   StylePresetId,
@@ -40,6 +41,22 @@ import { postLayerAction } from './layers-rev.js'
 import { registerStyleFlush, trackStylePersist } from './style-persist.js'
 import { thematicClassLabels } from './legend-model.js'
 import { DEFAULT_CLUSTER_TOLERANCE_M } from '@duckmap/shared/coincident-cluster'
+import {
+  availableDisplayModes,
+  buildModeParamsFromDraft,
+  filterModeParams,
+  formatModeParamDraft,
+  isModeParamEnabled,
+  isModeParamFlag,
+  MODE_PARAM_KEYS,
+  MODE_PARAM_LABEL_KEYS,
+  MODE_PARAM_LIMITS,
+  SYMBOL_MODE_HINT_KEYS,
+  SYMBOL_MODE_LABEL_KEYS,
+  toSymbolDisplayMode,
+  type ModeParamKey,
+  type SymbolDisplayMode,
+} from './display-modes.js'
 
 const PERSIST_DEBOUNCE_MS = 180
 /** 本地拖动/改色后的回显保护期，防止 1s 轮询在请求落盘前把控件弹回旧值。 / Local guard window after slider/color edits so 1s polling does not snap controls back before persistence completes. */
@@ -47,6 +64,108 @@ const LOCAL_GUARD_MS = 700
 
 type SymbologyMode = 'single' | 'graduated' | 'cluster'
 type GraduatedMethod = 'jenks' | 'quantile' | 'equal'
+
+interface PendingModeEdit {
+  layerId: string
+  mode: SymbolDisplayMode
+  draft: Record<string, string>
+  prevMode: SymbolDisplayMode
+  prevParams: Record<string, number>
+  prevDraft: Record<string, string>
+}
+
+interface ModeRequest {
+  layerId: string
+  mode: SymbolDisplayMode
+  params: Record<string, number>
+  prevMode: SymbolDisplayMode
+  prevParams: Record<string, number>
+  prevDraft: Record<string, string>
+}
+
+/** 展示方式图标（点：points/plane/hex/radial；线：arc/trips；面：wall + 基础要素回退）。 / Display-mode glyphs (point: points/plane/hex/radial; line: arc/trips; polygon: wall + base fallback). */
+function DisplayModeGlyph({ mode, base = false }: { mode: SymbolDisplayMode; base?: boolean }): JSX.Element {
+  const glyph = base ? 'base' : mode
+  const common = {
+    width: 24,
+    height: 18,
+    viewBox: '0 0 24 18',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.6,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  }
+  if (glyph === 'base') {
+    return (
+      <svg {...common}>
+        <path d="M3 14.5 8.5 5l4.5 6 7-8" />
+        <circle cx="8.5" cy="5" r="1.5" fill="currentColor" stroke="none" />
+        <circle cx="20" cy="3" r="1.5" fill="currentColor" stroke="none" />
+      </svg>
+    )
+  }
+  if (glyph === 'points') {
+    return (
+      <svg {...common}>
+        <circle cx="6" cy="9.5" r="1.8" fill="currentColor" stroke="none" />
+        <circle cx="12.5" cy="5" r="1.8" fill="currentColor" stroke="none" />
+        <circle cx="18.5" cy="10" r="1.8" fill="currentColor" stroke="none" />
+        <circle cx="13" cy="14.5" r="1.8" fill="currentColor" stroke="none" />
+      </svg>
+    )
+  }
+  if (glyph === 'plane') {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="9" r="7" fill="currentColor" stroke="none" opacity="0.22" />
+        <circle cx="12" cy="9" r="4.4" fill="currentColor" stroke="none" opacity="0.45" />
+        <circle cx="12" cy="9" r="2.1" fill="currentColor" stroke="none" />
+      </svg>
+    )
+  }
+  if (glyph === 'hex') {
+    return (
+      <svg {...common}>
+        <polygon points="8.5,2.2 13.5,5 13.5,10.6 8.5,13.4 3.5,10.6 3.5,5" />
+        <polygon points="17.5,6.4 22,8.9 22,13.9 17.5,16.4 13,13.9 13,8.9" opacity="0.55" />
+      </svg>
+    )
+  }
+  if (glyph === 'radial') {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="9" r="2" fill="currentColor" stroke="none" />
+        <circle cx="12" cy="9" r="5" opacity="0.65" />
+        <circle cx="12" cy="9" r="8" opacity="0.35" />
+      </svg>
+    )
+  }
+  if (glyph === 'arc') {
+    return (
+      <svg {...common}>
+        <path d="M3 14.5C7 2.5 17 2.5 21 14.5" />
+        <circle cx="3" cy="14.5" r="1.5" fill="currentColor" stroke="none" />
+        <circle cx="21" cy="14.5" r="1.5" fill="currentColor" stroke="none" />
+      </svg>
+    )
+  }
+  if (glyph === 'trips') {
+    return (
+      <svg {...common}>
+        <path d="M2 13.5c3-7 6 3 9-3.2s6 5 11-1.3" />
+        <circle cx="20.5" cy="8.3" r="1.5" fill="currentColor" stroke="none" />
+      </svg>
+    )
+  }
+  return (
+    <svg {...common}>
+      <path d="M4 6 12 2l8 4v6.8l-8 4L4 12.8V6Z" />
+      <path d="m4 6 8 4 8-4M12 10v6.8" />
+    </svg>
+  )
+}
 
 /** 根据标签主色明度自动选对比度高的光晕色（浅字配深晕、深字配白晕）。 / Pick high-contrast halo color automatically from label luminance (dark halo for light text, white halo for dark text). */
 function autoHaloColor(hex: string): string {
@@ -87,6 +206,10 @@ export interface StyleDrawerProps {
   sessionId?: string
   t: WebgisT
   onClose: () => void
+  /** 最小化停靠为右侧胶囊（保留绑定图层，可再次展开）。 / Minimize to a docked pill while keeping the bound layer. */
+  onMinimize: () => void
+  /** 60fps 乐观即时切换展示方式（含 3D 参数）：直接重建图层渲染，不重拉数据。 / 60fps optimistic display-mode switch (incl. 3D params): rebuilds rendering from cache without refetching. */
+  onOptimisticMode: (layerId: string, mode: DisplayMode, modeParams: Record<string, number>) => void
   /** 60fps 乐观即时应用 visualStyle（直接刷新 MapLibre/Deck 画布并同步本地 layers 摘要）。 / 60fps optimistic visualStyle update (refreshes MapLibre/Deck canvas immediately and syncs local layer summary). */
   onOptimisticStyle: (layerId: string, next: LayerVisualStyle, clearThematic: boolean) => void
   /** 60fps 乐观即时应用分级色彩（ThematicSpec 或 undefined）。 / 60fps optimistic graduated color update (ThematicSpec or undefined). */
@@ -98,18 +221,25 @@ export interface StyleDrawerProps {
 }
 
 /**
- * 地图样式 / 符号系统右侧抽屉（全局唯一，与 AttributeDrawer 互斥）：
- * - 主要符号系统切换：单一符号（8 套预设 + 自定义色）/ 分级色彩（选字段、方法、分类数、8 套连续色带、反转色带、单级重改填充色）
+ * 地图样式 / 符号系统右侧停靠面板（全局唯一，与 AttributeDrawer / 看板网页面板互斥，支持最小化与关闭）：
+ * - 展示方式快捷切换（按几何类型自动过滤）：点 points/plane/hex/radial；线 arc/trips；面 wall（非点层保留 2D 原始要素回退）
+ * - 3D 参数：辐射半径、弧线线宽/大圆航线/流动动画、轨迹线宽/速度/拖尾渐隐/完整路径、围墙高度/线宽
+ * - 主要符号系统切换：单一符号（8 套预设 + 自定义色）/ 分级色彩（选字段、方法、分类数、8 套连续色带、反转色带、单级重改填充色）/ 聚合显示
  * - 通用边界、填充透明度、描边宽度（地名标注在图层面板右键菜单的「显示标注」里）
  * - 叠加图表符号（饼形 / 条形、多字段、按总和缩放或固定、4 种标注模式、背景与轮廓）
  *
- * Map Style / Symbology right drawer (singleton):
+ * Map Style / Symbology right-docked panel (singleton, mutually exclusive with AttributeDrawer and the dashboard/web dock; minimizable and closeable):
+ * - Display mode quick switch (auto-filtered by geometry): point points/plane/hex/radial; line arc/trips; polygon wall (non-point layers keep a 2D base fallback)
+ * - 3D params: radial radius; arc width / great-circle / flow; trips width / speed / fade trail / base path; wall height / width
  * - Primary symbology: Single Symbol (8 presets + custom colors) / Graduated Colors (field, method, classes, 8 continuous ramps, reverse, per-class color override) / Cluster (for point layers)
  * - Border toggle, fill opacity, and stroke width (feature labels live in LayerPanel's "Show Labels" context submenu)
  * - Overlay chart symbols (pie / bar, multi-field, sum-scaled or fixed size, 4 label modes, background & outline)
  */
 export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
-  const { layer, sessionId, t, onClose, onOptimisticStyle, onOptimisticThematic, onOptimisticChart, onOptimisticCluster } = props
+  const {
+    layer, sessionId, t, onClose, onMinimize, onOptimisticMode,
+    onOptimisticStyle, onOptimisticThematic, onOptimisticChart, onOptimisticCluster,
+  } = props
   const isEn = t('meta.lang') === 'en'
   const labelFields = layer.labelFields ?? []
   const numericFields = layer.numericFields ?? []
@@ -133,7 +263,27 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     layer.thematic && layer.thematic.method !== 'category' ? 'graduated' : 'single',
   )
   /** 主要符号系统展示态：聚合开启时第三张卡片激活（与单一/分级互斥）。 / Active primary symbology card: 'cluster' overrides single/graduated when clustering is on. */
-  const activeMode: SymbologyMode = clusterOn ? 'cluster' : mode
+  const activeMode: SymbologyMode = clusterOn && canCluster ? 'cluster' : mode
+
+  // ---- 展示方式（按几何类型自动过滤）与 3D 参数 / Display mode (auto-filtered by geometry) & 3D params ----
+  const displayMode = toSymbolDisplayMode(layer.mode)
+  const availableModes = availableDisplayModes(layer.geometryTypes)
+  const onlyPoint = hasPoint && !hasLine && !hasPolygon
+  const modeParamsKey = JSON.stringify(layer.modeParams ?? {})
+  const [paramDraft, setParamDraft] = useState<Record<string, string>>(() => formatModeParamDraft(layer.modeParams))
+  const [modeErr, setModeErr] = useState<string>('')
+  const lastModeEditAtRef = useRef<number>(0)
+  const modeReqSeq = useRef<number>(0)
+  const modeTimerRef = useRef<number | null>(null)
+  const pendingModeRef = useRef<PendingModeEdit | null>(null)
+  const layerRef = useRef<LayerSummary>(layer)
+  layerRef.current = layer
+  const tRef = useRef<WebgisT>(t)
+  tRef.current = t
+  const onOptimisticModeRef = useRef(onOptimisticMode)
+  onOptimisticModeRef.current = onOptimisticMode
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
   // ---- 分级色彩草稿状态 / Graduated colors draft state ----
   const [gradField, setGradField] = useState<string>(() => layer.thematic?.field || numericFields[0] || '')
   const [gradMethod, setGradMethod] = useState<GraduatedMethod>(() =>
@@ -224,6 +374,166 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     }, PERSIST_DEBOUNCE_MS)
   }
 
+  // ---- 展示方式与 3D 参数提交：乐观重建 + 落盘 set-mode（失败回滚并提示） / Display-mode & 3D param submit: optimistic rebuild + persist set-mode (rollback & report on failure) ----
+  const sendModeRequest = (req: ModeRequest): void => {
+    const seq = ++modeReqSeq.current
+    lastModeEditAtRef.current = Date.now()
+    setModeErr('')
+    onOptimisticModeRef.current(req.layerId, req.mode, req.params)
+    const task = postLayerAction(sessionIdRef.current, {
+      id: req.layerId,
+      action: 'set-mode',
+      mode: req.mode,
+      modeParams: req.params,
+    }).then(async (res) => {
+      const body = await res.json().catch(() => ({})) as {
+        ok?: boolean
+        message?: string
+        mode?: DisplayMode
+        modeParams?: Record<string, number> | null
+      }
+      if (seq !== modeReqSeq.current) return
+      if (!res.ok || body.ok === false) {
+        const msg = typeof body.message === 'string' && body.message
+          ? body.message
+          : tRef.current('style.modeSwitchFailed')
+        onOptimisticModeRef.current(req.layerId, req.prevMode, req.prevParams)
+        if (layerRef.current.id === req.layerId) {
+          setModeErr(msg)
+          if (!pendingModeRef.current || pendingModeRef.current.layerId !== req.layerId) {
+            setParamDraft(req.prevDraft)
+          }
+        }
+        return
+      }
+      const normalized = body.modeParams ?? {}
+      if (JSON.stringify(normalized) !== JSON.stringify(req.params) && layerRef.current.id === req.layerId) {
+        onOptimisticModeRef.current(req.layerId, req.mode, normalized)
+        if (!pendingModeRef.current || pendingModeRef.current.layerId !== req.layerId) {
+          setParamDraft(formatModeParamDraft(normalized))
+        }
+      }
+    }).catch((err: unknown) => {
+      if (seq !== modeReqSeq.current) return
+      const msg = err instanceof Error && err.message ? err.message : tRef.current('style.modeSwitchFailed')
+      onOptimisticModeRef.current(req.layerId, req.prevMode, req.prevParams)
+      if (layerRef.current.id === req.layerId) {
+        setModeErr(msg)
+        if (!pendingModeRef.current || pendingModeRef.current.layerId !== req.layerId) {
+          setParamDraft(req.prevDraft)
+        }
+      }
+    })
+    trackStylePersist(task)
+  }
+
+  const clearPendingMode = (): void => {
+    if (modeTimerRef.current !== null) {
+      window.clearTimeout(modeTimerRef.current)
+      modeTimerRef.current = null
+    }
+    pendingModeRef.current = null
+  }
+
+  const flushPendingMode = (): void => {
+    if (modeTimerRef.current !== null) {
+      window.clearTimeout(modeTimerRef.current)
+      modeTimerRef.current = null
+    }
+    const pm = pendingModeRef.current
+    if (!pm) return
+    pendingModeRef.current = null
+    sendModeRequest({
+      layerId: pm.layerId,
+      mode: pm.mode,
+      params: buildModeParamsFromDraft(pm.mode, pm.draft),
+      prevMode: pm.prevMode,
+      prevParams: pm.prevParams,
+      prevDraft: pm.prevDraft,
+    })
+  }
+
+  const switchDisplayMode = (nextMode: SymbolDisplayMode): void => {
+    if (nextMode === displayMode) return
+    clearPendingMode()
+    const committed = filterModeParams(displayMode, layerRef.current.modeParams)
+    const currentDraftParams = buildModeParamsFromDraft(displayMode, paramDraft)
+    const nextParams = filterModeParams(nextMode, { ...committed, ...currentDraftParams })
+    const prevDraft = { ...paramDraft }
+    setParamDraft(formatModeParamDraft(nextParams))
+    sendModeRequest({
+      layerId: layer.id,
+      mode: nextMode,
+      params: nextParams,
+      prevMode: displayMode,
+      prevParams: layerRef.current.modeParams ?? {},
+      prevDraft,
+    })
+  }
+
+  /** 3D 参数连续输入：防抖 180ms 提交；失焦/切层/保存前由 flushPendingMode 立即冲刷。 / Debounce 3D param typing by 180ms; flushed on blur, layer switch, or before save. */
+  const onModeParamInput = (key: ModeParamKey, raw: string): void => {
+    const nextDraft = { ...paramDraft, [key]: raw }
+    setParamDraft(nextDraft)
+    lastModeEditAtRef.current = Date.now()
+    const existing = pendingModeRef.current
+    const base = existing && existing.layerId === layer.id
+      ? { prevMode: existing.prevMode, prevParams: existing.prevParams, prevDraft: existing.prevDraft }
+      : { prevMode: displayMode, prevParams: layerRef.current.modeParams ?? {}, prevDraft: { ...paramDraft } }
+    pendingModeRef.current = {
+      layerId: layer.id,
+      mode: displayMode,
+      draft: nextDraft,
+      ...base,
+    }
+    if (modeTimerRef.current !== null) window.clearTimeout(modeTimerRef.current)
+    modeTimerRef.current = window.setTimeout(() => {
+      modeTimerRef.current = null
+      const pm = pendingModeRef.current
+      if (!pm) return
+      pendingModeRef.current = null
+      sendModeRequest({
+        layerId: pm.layerId,
+        mode: pm.mode,
+        params: buildModeParamsFromDraft(pm.mode, pm.draft),
+        prevMode: pm.prevMode,
+        prevParams: pm.prevParams,
+        prevDraft: pm.prevDraft,
+      })
+    }, PERSIST_DEBOUNCE_MS)
+  }
+
+  const onToggleModeFlag = (key: ModeParamKey): void => {
+    const existing = pendingModeRef.current
+    const base = existing && existing.layerId === layer.id
+      ? { prevMode: existing.prevMode, prevParams: existing.prevParams, prevDraft: existing.prevDraft }
+      : { prevMode: displayMode, prevParams: layerRef.current.modeParams ?? {}, prevDraft: { ...paramDraft } }
+    clearPendingMode()
+    const nextDraft = { ...paramDraft, [key]: isModeParamEnabled(key, paramDraft) ? '0' : '1' }
+    setParamDraft(nextDraft)
+    sendModeRequest({
+      layerId: layer.id,
+      mode: displayMode,
+      params: buildModeParamsFromDraft(displayMode, nextDraft),
+      ...base,
+    })
+  }
+
+  const resetModeParams = (): void => {
+    const existing = pendingModeRef.current
+    const base = existing && existing.layerId === layer.id
+      ? { prevMode: existing.prevMode, prevParams: existing.prevParams, prevDraft: existing.prevDraft }
+      : { prevMode: displayMode, prevParams: layerRef.current.modeParams ?? {}, prevDraft: { ...paramDraft } }
+    clearPendingMode()
+    setParamDraft({})
+    sendModeRequest({
+      layerId: layer.id,
+      mode: displayMode,
+      params: {},
+      ...base,
+    })
+  }
+
   const flushPending = (): void => {
     if (styleTimerRef.current !== null) {
       window.clearTimeout(styleTimerRef.current)
@@ -252,6 +562,7 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       pendingClusterRef.current = null
       sendClusterPersist(pcl.layerId, pcl.patch)
     }
+    flushPendingMode()
   }
 
   // 切换绑定图层时重置草稿并冲刷上一层队列 / Flush pending edits for previous layer and reset drafts when bound layer changes
@@ -262,7 +573,10 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
       lastEditAtRef.current = 0
       lastChartEditAtRef.current = 0
       lastClusterEditAtRef.current = 0
+      lastModeEditAtRef.current = 0
       setDraft(resolveInitialStyle(layer))
+      setParamDraft(formatModeParamDraft(layer.modeParams))
+      setModeErr('')
       const isGrad = !!layer.thematic && layer.thematic.method !== 'category'
       setMode(isGrad ? 'graduated' : 'single')
       setGradSpec(layer.thematic)
@@ -289,7 +603,10 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
     if (Date.now() - lastClusterEditAtRef.current > LOCAL_GUARD_MS) {
       setTolDraft(String(layer.clusterTolerance ?? DEFAULT_CLUSTER_TOLERANCE_M))
     }
-  }, [layer.id, layer.visualStyle, layer.thematic, layer.chartSymbol, layer.color, layer.fillColor, layer.pointStrokeWidth, layer.labelFields, layer.numericFields, layer.clusterTolerance])
+    if (Date.now() - lastModeEditAtRef.current > LOCAL_GUARD_MS) {
+      setParamDraft(formatModeParamDraft(layer.modeParams))
+    }
+  }, [layer.id, layer.mode, modeParamsKey, layer.visualStyle, layer.thematic, layer.chartSymbol, layer.color, layer.fillColor, layer.pointStrokeWidth, layer.labelFields, layer.numericFields, layer.clusterTolerance])
 
   /** 持久化冲刷钩子（保存/另存为工程前由 style-persist 屏障调用）；始终指向最新渲染的 flushPending。 / Flush hook invoked by the persistence barrier before project save/export; always points at the latest flushPending. */
   const flushPendingRef = useRef<() => void>(() => {})
@@ -627,26 +944,161 @@ export function StyleDrawer(props: StyleDrawerProps): JSX.Element {
 
   const atDefault = isDefaultVisualStyle(draft) && !gradSpec && !layer.thematic && !chartDraft
   const opacityPct = Math.round(draft.fillOpacity * 100)
+  const modeParamKeys = MODE_PARAM_KEYS[displayMode].filter((key) => key !== 'trail')
+  const hasModeParams = Object.keys(buildModeParamsFromDraft(displayMode, paramDraft)).length > 0
 
   return (
-    <aside className={styles.styleDrawer} aria-label={t('style.drawerTitle')}>
-      <div className={styles.attrDrawerHead}>
-        <div className={styles.attrDrawerTitle} title={layer.name}>
-          {t('style.headerTitle', { name: layer.name })}
+    <aside className={styles.styleDrawer} aria-label={t('style.drawerTitle')} data-style-drawer="">
+      <div className={`${styles.panelHeader} ${styles.styleDrawerHeader}`}>
+        <div className={styles.panelTitleGroup}>
+          <span className={styles.panelBrand} aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2.5 12.5 6.5 5l3 4 4-5.8" />
+              <circle cx="6.5" cy="5" r="1.2" fill="currentColor" stroke="none" />
+              <circle cx="13.5" cy="3.2" r="1.2" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span className={styles.panelTitle}>{t('style.drawerTitle')}</span>
+          <span className={styles.panelChip} title={layer.name} data-style-layer-chip="">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3 3 7.5 12 12l9-4.5L12 3Z" />
+              <path d="M3 12.5 12 17l9-4.5M3 17 12 21.5 21 17" />
+            </svg>
+            <span>{layer.name}</span>
+          </span>
         </div>
-        <button
-          type="button"
-          className={styles.attrDrawerClose}
-          onClick={onClose}
-          title={t('attr.close')}
-          aria-label={t('attr.close')}
-        >
-          ×
-        </button>
+        <span className={styles.panelHeaderSpacer} />
+        <div className={styles.panelHeaderActions}>
+          <button
+            type="button"
+            className={styles.panelHeaderBtn}
+            onClick={onMinimize}
+            title={t('style.minimizeTip')}
+            aria-label={t('style.minimizeTip')}
+            data-style-minimize=""
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={styles.panelHeaderBtn}
+            onClick={onClose}
+            title={t('style.closeTip')}
+            aria-label={t('style.closeTip')}
+            data-style-close=""
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div className={styles.styleDrawerBody}>
-        {/* 0. 主要符号系统切换：单一符号 | 分级色彩 | 聚合显示（纯点图层） / 0. Primary symbology switcher: Single Symbol | Graduated Colors | Cluster (point layers) */}
+        {/* 0. 展示方式（按几何类型自动过滤）：点 points/plane/hex/radial；线 arc/trips；面 wall / 0. Display mode (auto-filtered by geometry): point points/plane/hex/radial; line arc/trips; polygon wall */}
+        <section className={styles.styleSection} data-style-display-mode="">
+          <div className={styles.styleSectionTitle}>{t('style.displayModeTitle')}</div>
+          <div
+            className={styles.styleModeGrid}
+            style={availableModes.length === 1 ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined}
+          >
+            {availableModes.map((m) => {
+              const active = displayMode === m
+              const isBase = m === 'points' && !onlyPoint
+              const label = t(isBase ? 'style.modeBase' : SYMBOL_MODE_LABEL_KEYS[m])
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  className={`${styles.styleModeCard}${active ? ` ${styles.styleModeCardActive}` : ''}`}
+                  onClick={() => switchDisplayMode(m)}
+                  aria-pressed={active}
+                  data-display-mode={m}
+                >
+                  <DisplayModeGlyph mode={m} base={isBase} />
+                  <span className={styles.styleModeLabel}>{label}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className={styles.styleHint}>{t(SYMBOL_MODE_HINT_KEYS[displayMode])}</div>
+
+          {modeParamKeys.length > 0 && (
+            <div className={styles.styleModeParams} data-mode-params={displayMode}>
+              <div className={styles.styleModeParamsHead}>
+                <span className={styles.styleSubLabel}>{t('style.modeParamsTitle')}</span>
+                {hasModeParams && (
+                  <button
+                    type="button"
+                    className={styles.styleMiniBtn}
+                    onClick={resetModeParams}
+                    data-mode-params-reset=""
+                  >
+                    {t('style.modeParamsReset')}
+                  </button>
+                )}
+              </div>
+              {modeParamKeys.map((key) => {
+                if (isModeParamFlag(key)) {
+                  const enabled = isModeParamEnabled(key, paramDraft)
+                  return (
+                    <div className={styles.styleRow} key={key}>
+                      <span className={styles.styleRowLabel}>{t(MODE_PARAM_LABEL_KEYS[key])}</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        aria-label={t(MODE_PARAM_LABEL_KEYS[key])}
+                        className={`${styles.styleSwitch}${enabled ? ` ${styles.styleSwitchOn}` : ''}`}
+                        onClick={() => onToggleModeFlag(key)}
+                        data-mode-param={key}
+                      >
+                        <span className={styles.styleSwitchThumb} />
+                      </button>
+                    </div>
+                  )
+                }
+                const limit = MODE_PARAM_LIMITS[key]
+                return (
+                  <label className={styles.styleRow} key={key}>
+                    <span className={styles.styleRowLabel}>{t(MODE_PARAM_LABEL_KEYS[key])}</span>
+                    <input
+                      type="number"
+                      className={styles.styleNumInputSm}
+                      min={limit.min}
+                      max={limit.max}
+                      step={limit.step ?? 1}
+                      value={paramDraft[key] ?? ''}
+                      placeholder={t('style.modeParamAuto')}
+                      onChange={(e) => onModeParamInput(key, e.target.value)}
+                      onBlur={() => {
+                        const normalized = formatModeParamDraft(buildModeParamsFromDraft(displayMode, paramDraft))
+                        if (pendingModeRef.current && pendingModeRef.current.layerId === layer.id) {
+                          flushPendingMode()
+                        }
+                        setParamDraft(normalized)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.currentTarget.blur()
+                      }}
+                      data-mode-param={key}
+                    />
+                  </label>
+                )
+              })}
+              <div className={styles.styleHint}>{t('style.modeAutoHint')}</div>
+            </div>
+          )}
+          {modeErr && (
+            <div className={styles.styleError} role="alert" data-mode-error="">
+              {modeErr}
+            </div>
+          )}
+        </section>
+
+        {/* 1. 主要符号系统切换：单一符号 | 分级色彩 | 聚合显示（纯点图层） / 1. Primary symbology switcher: Single Symbol | Graduated Colors | Cluster (point layers) */}
         <section className={styles.styleSection}>
           <div className={styles.styleSectionTitle}>{t('style.symbologyTitle')}</div>
           <div

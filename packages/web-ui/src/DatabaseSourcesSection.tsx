@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
@@ -77,7 +78,7 @@ export function DatabaseSourcesSection({ t }: { t: WebgisT }): JSX.Element {
     setLoading(true)
     setError('')
     try {
-      const res = await fetch('/webgis/datasources', { cache: 'no-store' })
+      const res = await apiFetch('/webgis/datasources', { cache: 'no-store' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const body = (await res.json()) as { sources?: DbDataSourceView[] }
       setSources(Array.isArray(body.sources) ? body.sources : [])
@@ -159,7 +160,7 @@ export function DatabaseSourcesSection({ t }: { t: WebgisT }): JSX.Element {
     setTestedSig(null)
     const sigAtStart = currentSig
     try {
-      const res = await fetch('/webgis/datasources/test', {
+      const res = await apiFetch('/webgis/datasources/test', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(buildPayload()),
@@ -181,7 +182,7 @@ export function DatabaseSourcesSection({ t }: { t: WebgisT }): JSX.Element {
     setError('')
     setNotice('')
     try {
-      const res = await fetch('/webgis/datasources', {
+      const res = await apiFetch('/webgis/datasources', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ...buildPayload(), setDefault: sources.length === 0 }),
@@ -204,7 +205,7 @@ export function DatabaseSourcesSection({ t }: { t: WebgisT }): JSX.Element {
     setError('')
     setNotice('')
     try {
-      const res = await fetch('/webgis/datasources/remove', {
+      const res = await apiFetch('/webgis/datasources/remove', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id }),
@@ -222,7 +223,7 @@ export function DatabaseSourcesSection({ t }: { t: WebgisT }): JSX.Element {
     setError('')
     setNotice('')
     try {
-      const res = await fetch('/webgis/datasources/default', {
+      const res = await apiFetch('/webgis/datasources/default', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id }),

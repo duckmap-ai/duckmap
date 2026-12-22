@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import type { LayerSummary } from './gis-types.js'
@@ -83,7 +84,7 @@ export function LayerExportModal({
     setBusy(true)
     setErr('')
     try {
-      const res = await fetch(sessionUrl(sessionId, '/webgis/export-layer'), {
+      const res = await apiFetch(sessionUrl(sessionId, '/webgis/export-layer'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({

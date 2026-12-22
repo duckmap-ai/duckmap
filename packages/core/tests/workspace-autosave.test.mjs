@@ -12,7 +12,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
   autoSaveWorkspaceMap,
@@ -403,6 +403,17 @@ describe('v0.4 Agent workspace auto-save (<workdir>/maps/, 1 map = 1 .dmap, Stra
       assert.equal(openRes.status, 200)
       assert.equal((await openRes.json()).code, 'NO_WORKSPACE')
 
+      const deleteRes = await fetch(`${srv.url}/webgis/workspace-maps?session=s-none`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'delete' }),
+      })
+      assert.equal(deleteRes.status, 200)
+      const deleteBody = await deleteRes.json()
+      assert.equal(deleteBody.ok, false)
+      assert.equal(deleteBody.code, 'NO_WORKSPACE')
+      assert.equal(deleteBody.workspaceAvailable, false)
+
       // Browser import without workspace is also truthful
       const impRes = await fetch(`${srv.url}/webgis/import?session=s-import-none`, {
         method: 'POST',
@@ -428,6 +439,166 @@ describe('v0.4 Agent workspace auto-save (<workdir>/maps/, 1 map = 1 .dmap, Stra
       assert.equal(existsSync(join(externalDir, '..', 'maps')), false)
 
       // Original file never modified
+      assert.equal((await readFile(extFile)).equals(origBytes), true)
+    } finally {
+      await srv.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('HTTP /webgis/workspace-maps action=delete removes current workspace .dmap + sidecars, resets canvas, blocks other sessions, and never deletes external originals', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'duckmap-ws-delete-'))
+    const workspace = join(root, 'workspace')
+    const externalDir = join(root, 'external')
+    await mkdir(workspace, { recursive: true })
+    await mkdir(externalDir, { recursive: true })
+    const srv = await startStandaloneDuckMapServer({
+      host: '127.0.0.1',
+      port: 0,
+      runtime: createStandaloneRuntime({ dataDir: join(root, '.data-delete'), workdir: workspace }),
+      autoSaveDebounceMs: 60,
+    })
+    const postWorkspace = (session, action, extra = {}) => fetch(`${srv.url}/webgis/workspace-maps?session=${session}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-webgis-cwd': workspace },
+      body: JSON.stringify({ action, ...extra }),
+    })
+    try {
+      const mapsDir = resolveWorkspaceMapsDir(workspace)
+
+      // 1) Create + auto-save a map, then plant hidden artifacts (.data, legacy .dmap.logs)
+      const created = await srv.app.tools.invoke(
+        'webgis_create_point',
+        { name: 'Delete Alpha', coordinates: [121.5, 31.2] },
+        { agent: { id: 's-del' } },
+      )
+      assert.equal(created.ok, true)
+      let stateA = null
+      for (let i = 0; i < 60; i++) {
+        stateA = await (await fetch(`${srv.url}/webgis/state?session=s-del`)).json()
+        if (stateA.autoSave?.status === 'saved') break
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      assert.equal(stateA.autoSave?.status, 'saved')
+      const mapPath = stateA.projectPath
+      assert.ok(mapPath && existsSync(mapPath))
+      const stem = basename(mapPath).replace(/\.dmap$/i, '')
+      const sidecar = messagesSidecarPath(mapPath)
+      assert.ok(sidecar && existsSync(sidecar))
+      const dataDir = join(mapsDir, '.data', stem)
+      await mkdir(dataDir, { recursive: true })
+      await writeFile(join(dataDir, 'layer.geojson'), '{}', 'utf8')
+      const legacyDir = `${mapPath}.logs`
+      await mkdir(legacyDir, { recursive: true })
+      await writeFile(join(legacyDir, 'messages.json'), '{}', 'utf8')
+
+      // 2) Another session opens the same workspace map -> delete is blocked with MAP_IN_USE
+      const opened = await postWorkspace('s-other', 'open', { path: basename(mapPath) })
+      assert.equal(opened.status, 200)
+      const openedBody = await opened.json()
+      assert.equal(openedBody.ok, true)
+      const blockedRes = await postWorkspace('s-del', 'delete')
+      assert.equal(blockedRes.status, 200)
+      const blocked = await blockedRes.json()
+      assert.equal(blocked.ok, false)
+      assert.equal(blocked.code, 'MAP_IN_USE')
+      assert.equal(existsSync(mapPath), true)
+      assert.equal(existsSync(sidecar), true)
+      assert.equal(existsSync(dataDir), true)
+
+      // 3) Release the other session, then add a layer (schedules debounce) and immediately delete:
+      //    pending auto-save must be cancelled / awaited so the file is not recreated afterwards.
+      const released = await postWorkspace('s-other', 'new')
+      assert.equal((await released.json()).ok, true)
+      await srv.app.tools.invoke(
+        'webgis_create_point',
+        { name: 'Pending AutoSave', coordinates: [121.6, 31.3] },
+        { agent: { id: 's-del' } },
+      )
+      const delRes = await postWorkspace('s-del', 'delete')
+      assert.equal(delRes.status, 200)
+      const del = await delRes.json()
+      assert.equal(del.ok, true)
+      assert.equal(del.action, 'delete')
+      assert.equal(del.deleted, true)
+      assert.equal(del.deletedPath, mapPath)
+      assert.equal(del.deletedMapName, stem)
+      assert.match(del.deletedRelativePath, /^maps\/.+\.dmap$/)
+      assert.equal(del.projectPath, null)
+      assert.equal(del.mapName, null)
+      assert.equal(del.autoSave, null)
+      assert.equal(del.maps.some((m) => m.path === mapPath), false)
+      assert.equal(existsSync(mapPath), false)
+      assert.equal(existsSync(sidecar), false)
+      assert.equal(existsSync(dataDir), false)
+      assert.equal(existsSync(legacyDir), false)
+      assert.equal(existsSync(join(mapsDir, '.data')), false)
+      assert.equal(existsSync(join(mapsDir, '.logs')), false)
+
+      const stateAfter = await (await fetch(`${srv.url}/webgis/state?session=s-del`)).json()
+      assert.equal(stateAfter.layers.length, 0)
+      assert.equal(stateAfter.projectPath, null)
+      assert.equal(stateAfter.autoSave, null)
+
+      // Wait past the debounce window: deleted map must NEVER be recreated by a stray timer
+      await new Promise((r) => setTimeout(r, 160))
+      assert.equal(existsSync(mapPath), false)
+      assert.equal(existsSync(mapsDir) ? (await readdir(mapsDir)).filter((e) => !e.startsWith('.')).length : 0, 0)
+
+      // 4) Blank canvas has no workspace file -> NO_DELETABLE_FILE
+      const noFileRes = await postWorkspace('s-del', 'delete')
+      assert.equal(noFileRes.status, 200)
+      const noFile = await noFileRes.json()
+      assert.equal(noFile.ok, false)
+      assert.equal(noFile.code, 'NO_DELETABLE_FILE')
+      assert.equal(noFile.projectPath, null)
+
+      // 5) Externally removed workspace file -> idempotent delete still clears the canvas
+      await srv.app.tools.invoke(
+        'webgis_create_point',
+        { name: 'Missing File', coordinates: [120.1, 30.1] },
+        { agent: { id: 's-miss' } },
+      )
+      const missFlush = await (await postWorkspace('s-miss', 'flush')).json()
+      assert.equal(missFlush.ok, true)
+      assert.equal(missFlush.saved, true)
+      const missPath = missFlush.projectPath
+      assert.ok(missPath && existsSync(missPath))
+      await rm(missPath, { force: true })
+      const missDelRes = await postWorkspace('s-miss', 'delete')
+      assert.equal(missDelRes.status, 200)
+      const missDel = await missDelRes.json()
+      assert.equal(missDel.ok, true)
+      assert.equal(missDel.deleted, false)
+      assert.equal(missDel.projectPath, null)
+      assert.equal(missDel.autoSave, null)
+      const missState = await (await fetch(`${srv.url}/webgis/state?session=s-miss`)).json()
+      assert.equal(missState.layers.length, 0)
+      assert.equal(missState.projectPath, null)
+
+      // 6) External original .dmap: open copies into workspace; delete removes ONLY the workspace copy
+      const seed = emptyWebgisState()
+      seed.layers.push(makeResultLayer({ id: 'ext1', name: '外部保留点', geojson: makePointsFc(2), source: 'test' }))
+      const extFile = join(externalDir, 'external-keep.dmap')
+      await writeDmapProjectFile(seed, extFile, { projectName: '外部保留' })
+      const origBytes = await readFile(extFile)
+      const loadedRes = await fetch(`${srv.url}/webgis/load-map-local?session=s-ext-del`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-webgis-cwd': workspace },
+        body: JSON.stringify({ path: extFile }),
+      })
+      assert.equal(loadedRes.status, 200)
+      const loaded = await loadedRes.json()
+      assert.equal(loaded.ok, true)
+      assert.ok(loaded.projectPath?.startsWith(join(workspace, 'maps')))
+      assert.notEqual(loaded.projectPath, extFile)
+      const delExtRes = await postWorkspace('s-ext-del', 'delete')
+      assert.equal(delExtRes.status, 200)
+      const delExt = await delExtRes.json()
+      assert.equal(delExt.ok, true)
+      assert.equal(delExt.deleted, true)
+      assert.equal(existsSync(loaded.projectPath), false)
+      assert.equal(existsSync(extFile), true)
       assert.equal((await readFile(extFile)).equals(origBytes), true)
     } finally {
       await srv.close()

@@ -18,7 +18,9 @@
  * - POST /webgis/basemap-schemes/activate
  * - POST /webgis/basemap-schemes/remove
  */
-import { json, jsonError, readBody } from './http-utils.js'
+import { json, readBody } from './http-utils.js'
+import { fail, requestLocale, say, sayT } from './i18n.js'
+import { localizedErrorText, localizedErrorTextOr} from './runtime-error-i18n.js'
 import { amapView } from './amap-config.js'
 import { tiandituView } from './tianditu-config.js'
 import { cartoView } from './carto-config.js'
@@ -80,8 +82,8 @@ export const handleMapServicesCustomPost: RouteHandler = (req, res, _url, _pathn
     try {
       const raw = await readBody(req, 32 * 1024)
       const data = JSON.parse(raw) as Record<string, unknown>
-      const v = validateCustomMapService(data)
-      if (!v.ok) return void jsonError(res, 400, v.message)
+      const v = validateCustomMapService(data, requestLocale(req))
+      if (!v.ok) return void fail(req, res, 400, 'online.invalid_service', v.message, v.message)
       const cur = await readCustomMapServices(api.mapServicesFile, api.servicesFile)
       const next = upsertCustomMapService(cur, v.service)
       await writeCustomMapServices(next, api.mapServicesFile)
@@ -94,7 +96,8 @@ export const handleMapServicesCustomPost: RouteHandler = (req, res, _url, _pathn
         catalog: buildFullServiceCatalog(next, { tiandituVector: tdt.vector, tiandituImagery: tdt.imagery }),
       })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -105,7 +108,7 @@ export const handleMapServicesCustomRemove: RouteHandler = (req, res, _url, _pat
       const raw = await readBody(req, 8 * 1024)
       const data = JSON.parse(raw) as { id?: unknown }
       const id = typeof data.id === 'string' ? data.id.trim() : ''
-      if (!id) return void jsonError(res, 400, '缺少服务 id')
+      if (!id) return void fail(req, res, 400, 'BAD_REQUEST', '缺少服务 id', 'Missing service id')
       const cur = await readCustomMapServices(api.mapServicesFile, api.servicesFile)
       const next = removeCustomMapService(cur, id)
       await writeCustomMapServices(next, api.mapServicesFile)
@@ -117,7 +120,8 @@ export const handleMapServicesCustomRemove: RouteHandler = (req, res, _url, _pat
         catalog: buildFullServiceCatalog(next, { tiandituVector: tdt.vector, tiandituImagery: tdt.imagery }),
       })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -129,7 +133,7 @@ export const handleMapServicesTest: RouteHandler = (req, res, _url, _pathname, _
       const data = JSON.parse(raw) as { url?: unknown; kind?: unknown }
       const url = typeof data.url === 'string' ? data.url.trim() : ''
       if (!url || !/^https?:\/\/\S+/i.test(url)) {
-        return void jsonError(res, 400, '请输入合法的 http(s) 服务地址')
+        return void fail(req, res, 400, 'online.invalid_url', '请输入合法的 http(s) 服务地址', 'Please enter a valid http(s) service URL')
       }
       const kindRaw = typeof data.kind === 'string' ? data.kind.trim().toLowerCase() : 'xyz'
       const kind: CustomServiceKind =
@@ -137,10 +141,18 @@ export const handleMapServicesTest: RouteHandler = (req, res, _url, _pathname, _
       const tdtKey = api.effectiveTianditu().key
       const cartoKey = api.effectiveCarto().key
       if (url.includes('{tk}') && !tdtKey) {
-        return void json(res, { ok: false, message: '需先配置天地图密钥（tk）才能测试该服务' })
+        return void json(res, {
+          ok: false,
+          code: 'online.tianditu_key_required',
+          message: say(req, '需先配置天地图密钥（tk）才能测试该服务', 'Configure a Tianditu key (tk) before testing this service'),
+        })
       }
       if (url.includes('{cartoKey}') && !cartoKey) {
-        return void json(res, { ok: false, message: '需先配置 CartoDB API Key 才能测试该服务' })
+        return void json(res, {
+          ok: false,
+          code: 'online.cartodb_key_required',
+          message: say(req, '需先配置 CartoDB API Key 才能测试该服务', 'Configure a CartoDB API Key before testing this service'),
+        })
       }
       const targetUrl = sampleTileUrlForTest(url, kind, tdtKey, cartoKey)
       const ac = new AbortController()
@@ -161,23 +173,50 @@ export const handleMapServicesTest: RouteHandler = (req, res, _url, _pathname, _
             const parsed = JSON.parse(text) as { version?: unknown }
             if (!parsed || typeof parsed !== 'object') throw new Error('非合法样式 JSON')
           } catch {
-            return void json(res, { ok: false, status: resp.status, message: '返回的不是合法 MapLibre 样式 JSON' })
+            return void json(res, {
+              ok: false,
+              status: resp.status,
+              code: 'online.invalid_style_json',
+              message: say(req, '返回的不是合法 MapLibre 样式 JSON', 'Response is not valid MapLibre style JSON'),
+            })
           }
-          return void json(res, { ok: true, status: resp.status, message: '样式服务连通正常' })
+          return void json(res, { ok: true, status: resp.status, message: say(req, '样式服务连通正常', 'Style service is reachable') })
         }
         const okCt = /image\/|octet-stream|x-protobuf|vnd\.mapbox-vector-tile/i.test(ct)
         if (!okCt && /text\/html|xml|json/i.test(ct)) {
-          return void json(res, { ok: false, status: resp.status, message: `响应类型非瓦片图片（${ct || 'unknown'}）` })
+          return void json(res, {
+            ok: false,
+            status: resp.status,
+            code: 'online.not_tile_image',
+            message: sayT(
+              req,
+              '响应类型非瓦片图片（{ct}）',
+              'Response content type is not a tile image ({ct})',
+              { ct: ct || 'unknown' },
+            ),
+          })
         }
-        json(res, { ok: true, status: resp.status, message: `连通正常（HTTP ${resp.status}${ct ? `, ${ct.split(';')[0]}` : ''}）` })
+        const ctShort = ct ? `, ${ct.split(';')[0]}` : ''
+        json(res, {
+          ok: true,
+          status: resp.status,
+          message: sayT(
+            req,
+            '连通正常（HTTP {status}{ct}）',
+            'Connection OK (HTTP {status}{ct})',
+            { status: resp.status, ct: ctShort },
+          ),
+        })
       } finally {
         clearTimeout(timer)
       }
     } catch (err) {
       const msg = err instanceof Error
-        ? (err.name === 'AbortError' ? '连接超时（6.5s）' : err.message)
-        : '测试失败'
-      json(res, { ok: false, message: msg })
+        ? (err.name === 'AbortError'
+            ? say(req, '连接超时（6.5s）', 'Connection timed out (6.5s)')
+            : err.message)
+        : say(req, '测试失败', 'Test failed')
+      json(res, { ok: false, code: err instanceof Error && err.name === 'AbortError' ? 'online.timeout' : 'online.test_failed', message: msg })
     }
   })()
 }
@@ -257,7 +296,7 @@ async function inlineEsriTileJson(style: Record<string, unknown>): Promise<void>
 }
 
 /** 代理并改写 Esri 公开矢量样式，解决其 style JSON 中相对路径与 TileJSON 无法被 MapLibre 直接解析的问题。 / Proxy & rewrite the Esri public vector style so relative assets and TileJSON resolve in MapLibre. */
-export const handleEsriVectorStyle: RouteHandler = async (_req, res, _url, _pathname, _sessionId, _state, _api) => {
+export const handleEsriVectorStyle: RouteHandler = async (req, res, _url, _pathname, _sessionId, _state, _api) => {
   try {
     if (!esriVectorStyleCache || Date.now() - esriVectorStyleCache.at > ESRI_VECTOR_STYLE_TTL_MS) {
       const ac = new AbortController()
@@ -268,9 +307,20 @@ export const handleEsriVectorStyle: RouteHandler = async (_req, res, _url, _path
           signal: ac.signal,
           headers: { 'user-agent': 'DuckMap/0.3' },
         })
-        if (!resp.ok) return void jsonError(res, 502, `Esri 矢量样式加载失败（HTTP ${resp.status}）`)
+        if (!resp.ok) {
+          return void fail(
+            req,
+            res,
+            502,
+            'basemap.esri_style_http',
+            `Esri 矢量样式加载失败（HTTP ${resp.status}）`,
+            `Failed to load Esri vector style (HTTP ${resp.status})`,
+          )
+        }
         const parsed = await resp.json() as Record<string, unknown>
-        if (!parsed || typeof parsed !== 'object') return void jsonError(res, 502, 'Esri 矢量样式格式无效')
+        if (!parsed || typeof parsed !== 'object') {
+          return void fail(req, res, 502, 'basemap.esri_style_invalid', 'Esri 矢量样式格式无效', 'Invalid Esri vector style format')
+        }
         // 丢弃 visibility:none 的隐藏图层（约 579 层），降低 916 层样式在 MapLibre 中的解析/渲染负担。 / Drop hidden (visibility:none) layers (~579) to cut parse/render cost of the 916-layer style.
         if (Array.isArray(parsed.layers)) {
           parsed.layers = parsed.layers.filter((layer) => {
@@ -294,9 +344,9 @@ export const handleEsriVectorStyle: RouteHandler = async (_req, res, _url, _path
     res.end(JSON.stringify(esriVectorStyleCache.data))
   } catch (err) {
     const msg = err instanceof Error && err.name === 'AbortError'
-      ? '连接 Esri 样式服务超时'
-      : (err instanceof Error ? err.message : 'Esri 矢量样式加载失败')
-    jsonError(res, 502, msg)
+      ? say(req, '连接 Esri 样式服务超时', 'Timed out connecting to the Esri style service')
+      : (err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, 'Esri 矢量样式加载失败', 'Failed to load Esri vector style'))
+    fail(req, res, 502, 'basemap.esri_style_failed', msg, msg)
   }
 }
 
@@ -323,8 +373,8 @@ export const handleBasemapSchemesPost: RouteHandler = (req, res, _url, _pathname
         ...BUILTIN_MAP_SERVICES.map((s) => s.id),
         ...catalog.map((s) => s.id),
       ])
-      const v = validateBasemapSchemeInput(data, validIds)
-      if (!v.ok) return void jsonError(res, 400, v.message)
+      const v = validateBasemapSchemeInput(data, validIds, requestLocale(req))
+      if (!v.ok) return void fail(req, res, 400, 'scheme.invalid', v.message, v.message)
       let schemesState = await readBasemapSchemes(api.basemapSchemesFile)
       schemesState = upsertBasemapScheme(schemesState, v.scheme)
       if (data.activate === true) {
@@ -339,7 +389,8 @@ export const handleBasemapSchemesPost: RouteHandler = (req, res, _url, _pathname
         schemes: schemesState.schemes,
       })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -350,17 +401,18 @@ export const handleBasemapSchemesActivate: RouteHandler = (req, res, _url, _path
       const raw = await readBody(req, 8 * 1024)
       const data = JSON.parse(raw) as { id?: unknown }
       const id = typeof data.id === 'string' ? data.id.trim() : ''
-      if (!id) return void jsonError(res, 400, '缺少方案 id')
+      if (!id) return void fail(req, res, 400, 'scheme.missing_id', '缺少方案 id', 'Missing scheme id')
       const cur = await readBasemapSchemes(api.basemapSchemesFile)
       if (!cur.schemes.some((s) => s.id === id)) {
-        return void jsonError(res, 404, '未找到指定底图方案')
+        return void fail(req, res, 404, 'scheme.not_found', '未找到指定底图方案', 'Basemap scheme not found')
       }
       const next = setActiveBasemapScheme(cur, id)
       await writeBasemapSchemes(next, api.basemapSchemesFile)
       api.basemapSchemesCache.set(next)
       json(res, { ok: true, activeSchemeId: next.activeSchemeId, schemes: next.schemes })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -371,15 +423,16 @@ export const handleBasemapSchemesRemove: RouteHandler = (req, res, _url, _pathna
       const raw = await readBody(req, 8 * 1024)
       const data = JSON.parse(raw) as { id?: unknown }
       const id = typeof data.id === 'string' ? data.id.trim() : ''
-      if (!id) return void jsonError(res, 400, '缺少方案 id')
-      if (isPresetSchemeId(id)) return void jsonError(res, 400, '预设方案不可删除')
+      if (!id) return void fail(req, res, 400, 'scheme.missing_id', '缺少方案 id', 'Missing scheme id')
+      if (isPresetSchemeId(id)) return void fail(req, res, 400, 'scheme.preset_readonly', '预设方案不可删除', 'Preset schemes cannot be deleted')
       const cur = await readBasemapSchemes(api.basemapSchemesFile)
       const next = removeBasemapScheme(cur, id)
       await writeBasemapSchemes(next, api.basemapSchemesFile)
       api.basemapSchemesCache.set(next)
       json(res, { ok: true, activeSchemeId: next.activeSchemeId, schemes: next.schemes })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }

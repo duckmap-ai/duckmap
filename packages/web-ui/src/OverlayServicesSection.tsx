@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import { useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
 import type { WebgisT } from './webgis-i18n.js'
@@ -47,7 +48,7 @@ export function OverlayServicesSection({ t }: { t: WebgisT }) {
 
   const refresh = async (): Promise<void> => {
     try {
-      const res = await fetch('/webgis/services', { cache: 'no-store' })
+      const res = await apiFetch('/webgis/services', { cache: 'no-store' })
       const body = (await res.json().catch(() => null)) as { services?: OverlayService[] } | null
       if (res.ok && body?.services) setServices(body.services)
     } catch {
@@ -64,7 +65,7 @@ export function OverlayServicesSection({ t }: { t: WebgisT }) {
   const add = async (): Promise<void> => {
     setError('')
     try {
-      const res = await fetch('/webgis/services', {
+      const res = await apiFetch('/webgis/services', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name, kind, url, tileSize: tileSize ? Number(tileSize) : undefined }),
@@ -81,7 +82,7 @@ export function OverlayServicesSection({ t }: { t: WebgisT }) {
 
   const setVisible = async (id: string, visible: boolean): Promise<void> => {
     try {
-      const res = await fetch('/webgis/services/visibility', {
+      const res = await apiFetch('/webgis/services/visibility', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id, visible }),
@@ -94,7 +95,7 @@ export function OverlayServicesSection({ t }: { t: WebgisT }) {
 
   const remove = async (id: string): Promise<void> => {
     try {
-      const res = await fetch('/webgis/services/remove', {
+      const res = await apiFetch('/webgis/services/remove', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id }),

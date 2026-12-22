@@ -17,13 +17,14 @@ import {
   type DashboardHtmlOptions,
   type ResultLookup,
 } from '@duckmap/shared/studio-docs'
+import { uiLocale } from '../ui-locale.js'
 
 export function renderDashboardHtml(
   doc: DashboardFile,
   results: ResultLookup = {},
   opts: DashboardHtmlOptions = {},
 ): string {
-  return exportDashboardHtml(doc, results, opts)
+  return exportDashboardHtml(doc, results, { locale: uiLocale(), ...opts })
 }
 
 export function dashboardExportFileName(doc: DashboardFile, ext: 'html' | 'ipynb' | 'md' = 'html'): string {

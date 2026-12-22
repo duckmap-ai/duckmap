@@ -23,6 +23,7 @@
  */
 import { readFile, writeFile } from 'node:fs/promises'
 import { Pool } from 'pg'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 import type { DbTableInfo, PostgisConfig } from './postgis.js'
 import {
   configFingerprint,
@@ -55,9 +56,9 @@ export interface DbManager {
   isConfigured(): boolean
   getConfig(): PostgisConfig
   /** 测试连接，返回可读结论。 / Tests the connection and returns a human-readable conclusion. */
-  test(): Promise<{ ok: true; message: string } | { ok: false; message: string }>
+  test(locale?: DuckMapLocale): Promise<{ ok: true; message: string } | { ok: false; message: string }>
   /** 返回库结构；refresh=true 强制重扫更新缓存；首次（无缓存）自动扫描。 / Returns the schema; refresh=true forces a rescan and cache update; the first call (no cache) scans automatically. */
-  ensureSchema(refresh?: boolean): Promise<{ tables: DbTableInfo[]; text: string; fromCache: boolean }>
+  ensureSchema(refresh?: boolean, locale?: DuckMapLocale): Promise<{ tables: DbTableInfo[]; text: string; fromCache: boolean }>
   /** 清除库结构缓存（下次调用自动重扫）。 / Clears the schema cache (the next call rescans automatically). */
   clearSchema(): Promise<void>
 }
@@ -96,17 +97,17 @@ export function createDbManager(deps: DbManagerDeps): DbManager {
     return pool
   }
 
-  async function ensureSchema(refresh = false): Promise<{
+  async function ensureSchema(refresh = false, locale: DuckMapLocale = 'zh'): Promise<{
     tables: DbTableInfo[]; text: string; fromCache: boolean
   }> {
     ensureReady()
     await ready
     if (!refresh && cache?.tables && cache.tables.length > 0) {
-      return { tables: cache.tables, text: formatSchemaText(cache.tables), fromCache: true }
+      return { tables: cache.tables, text: formatSchemaText(cache.tables, { locale }), fromCache: true }
     }
     const cfg = deps.getConfig()
     if (!isConfigured(cfg)) {
-      throw new Error('未配置 PostgreSQL 连接（请在插件设置 → WebGIS 数据库卡片里填写连接信息）')
+      throw new Error(pickLocalized(locale, '未配置 PostgreSQL 连接（请在插件设置 → WebGIS 数据库卡片里填写连接信息）', 'PostgreSQL connection is not configured (enter connection details in Settings → WebGIS Database card)'))
     }
     if (!scanning) {
       scanning = (async () => {
@@ -128,7 +129,7 @@ export function createDbManager(deps: DbManagerDeps): DbManager {
       const cfgNow = deps.getConfig()
       return {
         tables: snap.tables,
-        text: formatSchemaText(snap.tables, { host: cfgNow.host, database: cfgNow.database }),
+        text: formatSchemaText(snap.tables, { host: cfgNow.host, database: cfgNow.database, locale }),
         fromCache: false,
       }
     } finally {
@@ -145,12 +146,12 @@ export function createDbManager(deps: DbManagerDeps): DbManager {
     ).catch(() => {})
   }
 
-  async function test(): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+  async function test(locale: DuckMapLocale = 'zh'): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
     const cfg = deps.getConfig()
-    if (!isConfigured(cfg)) return { ok: false, message: '未配置 PostgreSQL 连接' }
-    const r = await testConnection(getPool())
+    if (!isConfigured(cfg)) return { ok: false, message: pickLocalized(locale, '未配置 PostgreSQL 连接', 'PostgreSQL connection is not configured') }
+    const r = await testConnection(getPool(), locale)
     return r.ok
-      ? { ok: true, message: `连接成功。PostGIS: ${r.postgis}` }
+      ? { ok: true, message: pickLocalized(locale, `连接成功。PostGIS: ${r.postgis}`, `Connected. PostGIS: ${r.postgis}`) }
       : { ok: false, message: r.message }
   }
 

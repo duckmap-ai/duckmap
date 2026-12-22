@@ -20,6 +20,8 @@ import { requireField } from './geo-processing.js'
 import { minMax } from './geo-stats.js'
 import { DEFAULT_LAYER_WHERE, parseWhereExpr, evaluateWhereExpr } from './where-expr.js'
 import type { GeoToolRuntime } from './geo-tools-runtime.js'
+import { MODE_LABEL_EN, modeLabelOf } from './geo-tools-runtime.js'
+import { pickLocalized } from '@duckmap/shared/locale'
 
 export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
   const { sess, MODE_LABEL, LAYER_PARAM, text } = rt
@@ -44,13 +46,19 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
       const { resolve } = sess(exec)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
+      const locale = exec.locale ?? 'zh'
       const fields = layer.mode === 'tile'
         ? [...new Set((layer.tile?.sublayers ?? []).flatMap((sl) => sl.fields ?? []))]
         : [...new Set(layer.geojson.features.flatMap((f) => Object.keys(f?.properties ?? {})))]
       const tile = layer.mode === 'tile' ? layer.tile : undefined
       const tileDesc = tile
-        ? `${tile.provider === 'mbtiles' ? 'MBTiles' : 'PMTiles'} 离线${tile.tileKind === 'vector' ? '矢量' : '栅格'}瓦片`
-          + `（z${tile.minzoom ?? 0}–z${tile.maxzoom ?? 22}，${tile.sublayers?.length ?? 0} 个子图层）`
+        ? pickLocalized(
+            locale,
+            `${tile.provider === 'mbtiles' ? 'MBTiles' : 'PMTiles'} 离线${tile.tileKind === 'vector' ? '矢量' : '栅格'}瓦片`
+              + `（z${tile.minzoom ?? 0}–z${tile.maxzoom ?? 22}，${tile.sublayers?.length ?? 0} 个子图层）`,
+            `${tile.provider === 'mbtiles' ? 'MBTiles' : 'PMTiles'} ${tile.tileKind === 'vector' ? 'vector' : 'raster'} offline tiles`
+              + ` (z${tile.minzoom ?? 0}–z${tile.maxzoom ?? 22}, ${tile.sublayers?.length ?? 0} sublayer(s))`,
+          )
         : ''
       return Promise.resolve({
         ok: true,
@@ -79,12 +87,24 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           ...(layer.opacity != null ? { opacity: layer.opacity } : {}),
         } as unknown as JsonValue,
         message: tile
-          ? `${layer.id}：瓦片图层（${tileDesc}），字段 ${fields.join(', ') || '无'}`
-          : `${layer.id}：${layer.featureCount} 个要素，展示方式「${MODE_LABEL[layer.mode]}」，字段 ${fields.join(', ') || '无'}`
-            + (layer.materialized === false
-              ? `\n⚠ 本层共 ${layer.totalCount ?? '?'} 行，地图上只显示其中 ${layer.featureCount} 行的抽样；筛选和字段统计工具会自动使用完整数据，返回的显示数可能仍是抽样。`
-              : '')
-            + (layer.where ? `\n🔒 定义查询已启用：${layer.where}（渲染、属性表、导出与统计均仅含匹配要素）` : ''),
+          ? pickLocalized(
+              locale,
+              `${layer.id}：瓦片图层（${tileDesc}），字段 ${fields.join(', ') || '无'}`,
+              `${layer.id}: Tile layer (${tileDesc}), fields ${fields.join(', ') || 'none'}`,
+            )
+          : pickLocalized(
+              locale,
+              `${layer.id}：${layer.featureCount} 个要素，展示方式「${MODE_LABEL[layer.mode]}」，字段 ${fields.join(', ') || '无'}`
+                + (layer.materialized === false
+                  ? `\n⚠ 本层共 ${layer.totalCount ?? '?'} 行，地图上只显示其中 ${layer.featureCount} 行的抽样；筛选和字段统计工具会自动使用完整数据，返回的显示数可能仍是抽样。`
+                  : '')
+                + (layer.where ? `\n🔒 定义查询已启用：${layer.where}（渲染、属性表、导出与统计均仅含匹配要素）` : ''),
+              `${layer.id}: ${layer.featureCount} feature(s), display mode "${MODE_LABEL_EN[layer.mode] ?? modeLabelOf(layer.mode, 'en')}", fields ${fields.join(', ') || 'none'}`
+                + (layer.materialized === false
+                  ? `\n⚠ This layer has ${layer.totalCount ?? '?'} rows in total; only ${layer.featureCount} sampled rows are shown on the map. Filtering and field-statistics tools automatically use the full data; displayed counts may still come from the sample.`
+                  : '')
+                + (layer.where ? `\n🔒 Definition query enabled: ${layer.where} (rendering, attribute table, export, and statistics only include matching features)` : ''),
+            ),
       })
     },
   }))
@@ -124,12 +144,15 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
       const { resolve } = sess(exec)
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
+      const locale = exec.locale ?? 'zh'
       if (layer.materialized === false) {
-        if (!rt.summarizeFullField) return { ok: false, message: '完整数据统计不可用，请重新加载；不能用抽样代替全量' }
+        if (!rt.summarizeFullField) {
+          return { ok: false, message: pickLocalized(locale, '完整数据统计不可用，请重新加载；不能用抽样代替全量', 'Full-data statistics are unavailable; reload the data (samples cannot substitute for the full dataset)') }
+        }
         try {
           const value = await rt.summarizeFullField(layer, args.field, args.stat)
           return { ok: true, layer: layer.id, field: args.field, stat: args.stat, value, scope: 'full_table',
-            message: `${layer.id}.${args.field} ${args.stat} = ${JSON.stringify(value)}（完整图层统计）` }
+            message: `${layer.id}.${args.field} ${args.stat} = ${JSON.stringify(value)}${pickLocalized(locale, '（完整图层统计）', ' (full-layer statistics)')}` }
         } catch (err) { return { ok: false, message: err instanceof Error ? err.message : String(err) } }
       }
       const fieldErr = requireField(layer, args.field)
@@ -141,7 +164,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
         try {
           const whereAst = parseWhereExpr(layer.where)
           features = features.filter((f) => evaluateWhereExpr(whereAst, f.properties as Record<string, unknown> | null | undefined))
-          scopeLabel = 'materialized (定义查询已过滤)'
+          scopeLabel = pickLocalized(locale, 'materialized (定义查询已过滤)', 'materialized (filtered by definition query)')
         } catch {
           // WHERE 解析失败：统计全集（与渲染路径一致的降级策略） / WHERE parse failure: fall back to full feature set (consistent with rendering fallback)
         }
@@ -180,7 +203,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
           value = [...new Set(present.map((v) => String(v)))].slice(0, 20)
           break
         default:
-          return Promise.resolve({ ok: false, message: `未知统计方式 ${args.stat}` })
+          return Promise.resolve({ ok: false, message: pickLocalized(locale, `未知统计方式 ${args.stat}`, `Unknown statistic: ${args.stat}`) })
       }
       return Promise.resolve({
         ok: true,
@@ -189,7 +212,7 @@ export function registerInfoTools(ctx: Context, rt: GeoToolRuntime): void {
         stat: args.stat,
         value: value as unknown as JsonValue,
         scope: scopeLabel,
-        message: `${layer.id}.${args.field} ${args.stat} = ${JSON.stringify(value)}（${scopeLabel === 'materialized' ? '完整图层统计' : '定义查询过滤后统计'}）`,
+        message: `${layer.id}.${args.field} ${args.stat} = ${JSON.stringify(value)}${pickLocalized(locale, scopeLabel === 'materialized' ? '（完整图层统计）' : '（定义查询过滤后统计）', scopeLabel === 'materialized' ? ' (full-layer statistics)' : ' (statistics filtered by definition query)')}`,
       })
     },
   }))

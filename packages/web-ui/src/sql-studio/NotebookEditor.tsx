@@ -37,6 +37,7 @@ import {
   type NotebookTabState,
 } from './tabs.js'
 import { studioApi, StudioApiError } from './api.js'
+import { uiLocale } from '../ui-locale.js'
 import { getStudioRuntime } from './runtime.js'
 import { isStudioCancelledError } from './query-queue.js'
 import { DocToolbar } from './DocToolbar.js'
@@ -427,15 +428,15 @@ export function NotebookEditor({
       let ext: 'html' | 'ipynb' | 'md' = 'html'
       let mime = 'text/html;charset=utf-8'
       if (kind === 'htmlFull' || kind === 'htmlReport') {
-        text = exportNotebookHtml(current.doc, lookup, { mode: kind === 'htmlFull' ? 'full' : 'report' })
+        text = exportNotebookHtml(current.doc, lookup, { mode: kind === 'htmlFull' ? 'full' : 'report', locale: uiLocale() })
         ext = 'html'
         mime = 'text/html;charset=utf-8'
       } else if (kind === 'ipynb') {
-        text = exportNotebookIpynb(current.doc, lookup)
+        text = exportNotebookIpynb(current.doc, lookup, undefined, uiLocale())
         ext = 'ipynb'
         mime = 'application/json;charset=utf-8'
       } else {
-        text = exportNotebookMarkdown(current.doc, lookup)
+        text = exportNotebookMarkdown(current.doc, lookup, uiLocale())
         ext = 'md'
         mime = 'text/markdown;charset=utf-8'
       }

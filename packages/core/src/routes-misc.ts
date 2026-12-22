@@ -13,6 +13,8 @@
  * Extracted from src/index.ts monolithic route handler with zero behavior changes.
  */
 import { json, jsonError, notFound, readBody, serveAsset } from './http-utils.js'
+import { fail, requestLocale } from './i18n.js'
+import { localizedErrorTextOr } from './runtime-error-i18n.js'
 import { readServices, writeServices } from './webgis-services-io.js'
 import { removeService, setServiceVisibility, upsertService, validateService } from '@duckmap/shared/webgis-services'
 import type { RouteApi, RouteHandler } from './route-shared.js'
@@ -28,13 +30,14 @@ export const handleServicesPost: RouteHandler = (req, res, _url, _pathname, _ses
     try {
       const raw = await readBody(req, 16 * 1024)
       const data = JSON.parse(raw) as Record<string, unknown>
-      const v = validateService(data)
-      if (!v.ok) return void jsonError(res, 400, v.message)
+      const v = validateService(data, requestLocale(req))
+      if (!v.ok) return void fail(req, res, 400, 'service.invalid', v.message, v.message)
       const list = await readServices(api.servicesFile)
       await writeServices(upsertService(list, v.svc), api.servicesFile)
       json(res, { ok: true, services: await readServices(api.servicesFile) })
     } catch (err) {
-      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -45,11 +48,12 @@ export const handleServicesRemove: RouteHandler = (req, res, _url, _pathname, _s
       const raw = await readBody(req, 4 * 1024)
       const data = JSON.parse(raw) as { id?: unknown }
       const id = typeof data.id === 'string' ? data.id : ''
-      if (!id) return void jsonError(res, 400, '缺少服务 id')
+      if (!id) return void fail(req, res, 400, 'BAD_REQUEST', '缺少服务 id', 'Missing service id')
       await writeServices(removeService(await readServices(api.servicesFile), id), api.servicesFile)
       json(res, { ok: true, services: await readServices(api.servicesFile) })
     } catch (err) {
-      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -60,11 +64,12 @@ export const handleServicesVisibility: RouteHandler = (req, res, _url, _pathname
       const raw = await readBody(req, 4 * 1024)
       const data = JSON.parse(raw) as { id?: unknown; visible?: unknown }
       const id = typeof data.id === 'string' ? data.id : ''
-      if (!id) return void jsonError(res, 400, '缺少服务 id')
+      if (!id) return void fail(req, res, 400, 'BAD_REQUEST', '缺少服务 id', 'Missing service id')
       await writeServices(setServiceVisibility(await readServices(api.servicesFile), id, data.visible === true), api.servicesFile)
       json(res, { ok: true, services: await readServices(api.servicesFile) })
     } catch (err) {
-      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }

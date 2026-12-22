@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from '../api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import type { WebgisT } from '../webgis-i18n.js'
@@ -50,7 +51,7 @@ export function TelemetryFirstRunNotice({ t }: { t: WebgisT }): JSX.Element | nu
   const acknowledge = async (): Promise<void> => {
     setBusy(true)
     try {
-      const res = await fetch('/webgis/telemetry-config', {
+      const res = await apiFetch('/webgis/telemetry-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'ack-notice' }),

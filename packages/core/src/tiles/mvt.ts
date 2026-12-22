@@ -27,9 +27,11 @@ export const MAX_DECOMPRESSED_TILE_BYTES = 32 * 1024 * 1024
 /** 瓦片损坏（坏 gzip / 超限 / PBF 解析失败）。 / Corrupt tile (bad gzip / over limit / PBF parse failure). */
 export class TileCorruptError extends Error {
   readonly code = 'TILE_CORRUPT'
-  constructor(message: string) {
+  readonly messageEn?: string
+  constructor(message: string, messageEn?: string) {
     super(message)
     this.name = 'TileCorruptError'
+    this.messageEn = messageEn
   }
 }
 
@@ -44,26 +46,26 @@ export function isGzipBytes(b: Uint8Array): boolean {
  */
 export function decompressTileBytes(input: Uint8Array): { data: Uint8Array; gzip: boolean } {
   if (input.byteLength > MAX_COMPRESSED_TILE_BYTES) {
-    throw new TileCorruptError(`瓦片体积过大（${input.byteLength} 字节，超过 16MB 上限）`)
+    throw new TileCorruptError(`瓦片体积过大（${input.byteLength} 字节，超过 16MB 上限）`, `Tile is too large (${input.byteLength} bytes; limit 16MB)`)
   }
   if (isGzipBytes(input)) {
     try {
       const out = gunzipSync(input, { maxOutputLength: MAX_DECOMPRESSED_TILE_BYTES })
       if (out.byteLength > MAX_DECOMPRESSED_TILE_BYTES) {
-        throw new TileCorruptError('瓦片解压后超过 32MB 上限')
+        throw new TileCorruptError('瓦片解压后超过 32MB 上限', 'Decompressed tile exceeds the 32MB limit')
       }
       return { data: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), gzip: true }
     } catch (err) {
       if (err instanceof TileCorruptError) throw err
       const msg = err instanceof Error ? err.message : String(err)
       if (/maxOutputLength|buffer|larger than/i.test(msg)) {
-        throw new TileCorruptError('瓦片解压后超过 32MB 上限')
+        throw new TileCorruptError('瓦片解压后超过 32MB 上限', 'Decompressed tile exceeds the 32MB limit')
       }
-      throw new TileCorruptError(`瓦片 gzip 解压失败：${msg}`)
+      throw new TileCorruptError(`瓦片 gzip 解压失败：${msg}`, `Failed to gunzip tile: ${msg}`)
     }
   }
   if (input.byteLength > MAX_DECOMPRESSED_TILE_BYTES) {
-    throw new TileCorruptError('瓦片超过 32MB 上限')
+    throw new TileCorruptError('瓦片超过 32MB 上限', 'Tile exceeds the 32MB limit')
   }
   return { data: input, gzip: false }
 }
@@ -81,7 +83,7 @@ export function parseVectorTile(bytes: Uint8Array): VectorTile {
   try {
     return new VectorTile(new PbfReader(bytes))
   } catch (err) {
-    throw new TileCorruptError(`MVT 解析失败：${err instanceof Error ? err.message : String(err)}`)
+    throw new TileCorruptError(`MVT 解析失败：${err instanceof Error ? err.message : String(err)}`, `Failed to parse MVT: ${err instanceof Error ? err.message : String(err)}`)
   }
 }
 
@@ -102,7 +104,7 @@ export function decodeVectorTileLayers(bytes: Uint8Array): { layers: DecodedMvtL
         for (const k of Object.keys(props)) fields.add(k)
       }
     } catch (err) {
-      throw new TileCorruptError(`MVT 图层「${name}」要素解析失败：${err instanceof Error ? err.message : String(err)}`)
+      throw new TileCorruptError(`MVT 图层「${name}」要素解析失败：${err instanceof Error ? err.message : String(err)}`, `Failed to parse features in MVT layer "${name}": ${err instanceof Error ? err.message : String(err)}`)
     }
     layers.push({
       name,

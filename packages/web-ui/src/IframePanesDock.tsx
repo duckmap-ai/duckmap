@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { ComponentType, JSX } from 'react'
 import {
   useEffect,
@@ -182,7 +183,7 @@ export function IframePanesDock({
   const handleClosePane = (pane: ClientHtmlPane): void => {
     iframePanesStore.removePaneOptimistic(pane.id)
     if (pane.origin === 'server') {
-      void fetch(sessionUrl(sessionId, '/webgis/html-pane/close'), {
+      void apiFetch(sessionUrl(sessionId, '/webgis/html-pane/close'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: pane.id }),
@@ -195,7 +196,7 @@ export function IframePanesDock({
     iframePanesStore.clearAllOptimistic()
     setSettingsOpen(false)
     if (hadServer) {
-      void fetch(sessionUrl(sessionId, '/webgis/html-pane/close'), {
+      void apiFetch(sessionUrl(sessionId, '/webgis/html-pane/close'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ clearAll: true }),
@@ -210,7 +211,7 @@ export function IframePanesDock({
       const hostPath = (file as File & { path?: string }).path
       if (hostPath) {
         try {
-          const res = await fetch(sessionUrl(sessionId, '/webgis/html-pane/open'), {
+          const res = await apiFetch(sessionUrl(sessionId, '/webgis/html-pane/open'), {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ path: hostPath, title: file.name, clientCwd: sessionCwd }),
@@ -317,20 +318,27 @@ export function IframePanesDock({
         onPointerDown={onSplitterDown}
       />
 
-      <div className={styles.iframeDockHeader}>
-        <div className={styles.iframeDockTitleGroup}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="2.5" />
-            <line x1="12" y1="4" x2="12" y2="20" />
-          </svg>
-          <span className={styles.iframeDockTitle}>{t('iframe.title')}</span>
-          <span className={styles.iframeDockCount}>{rangeText}</span>
+      <div className={styles.panelHeader}>
+        <div className={styles.panelTitleGroup}>
+          <span className={styles.panelBrand} aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="3" width="12" height="10" rx="1.8" />
+              <line x1="8" y1="3" x2="8" y2="13" />
+            </svg>
+          </span>
+          <span className={styles.panelTitle}>{t('iframe.title')}</span>
+          <span className={styles.panelChip} data-iframe-count="">{rangeText}</span>
+        </div>
+        <span className={styles.panelHeaderSpacer} />
+
+        <div className={styles.panelHeaderActions}>
           <button
             type="button"
-            className={styles.iframeIconBtn}
+            className={styles.panelHeaderBtn}
             onClick={() => fileInputRef.current?.click()}
             title={t('iframe.addHtmlTip')}
             aria-label={t('iframe.addHtmlTip')}
+            data-iframe-add=""
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true">
               <line x1="12" y1="5" x2="12" y2="19" />
@@ -345,14 +353,11 @@ export function IframePanesDock({
             className={styles.hiddenFileInput}
             onChange={(e) => { void handlePickLocalHtml(e) }}
           />
-        </div>
-
-        <div className={styles.iframeDockActions}>
           {pageInfo.totalPages > 1 && (
             <div className={styles.iframePager} role="group" aria-label={t('iframe.pagerLabel')}>
               <button
                 type="button"
-                className={styles.iframeIconBtn}
+                className={styles.panelHeaderBtn}
                 disabled={pageInfo.page <= 0}
                 onClick={() => iframePanesStore.setPage(pageInfo.page - 1)}
                 title={t('iframe.prevPage')}
@@ -371,7 +376,7 @@ export function IframePanesDock({
               <span className={styles.iframePageNum}>{pageInfo.page + 1}/{pageInfo.totalPages}</span>
               <button
                 type="button"
-                className={styles.iframeIconBtn}
+                className={styles.panelHeaderBtn}
                 disabled={pageInfo.page >= pageInfo.totalPages - 1}
                 onClick={() => iframePanesStore.setPage(pageInfo.page + 1)}
                 title={t('iframe.nextPage')}
@@ -393,7 +398,7 @@ export function IframePanesDock({
           <div className={styles.iframeSettingsWrap} ref={settingsRef}>
             <button
               type="button"
-              className={`${styles.iframeIconBtn}${settingsOpen ? ` ${styles.iframeIconBtnActive}` : ''}`}
+              className={`${styles.panelHeaderBtn}${settingsOpen ? ` ${styles.panelHeaderBtnActive}` : ''}`}
               onClick={() => setSettingsOpen((v) => !v)}
               aria-expanded={settingsOpen}
               title={t('iframe.settingsTip')}
@@ -448,7 +453,7 @@ export function IframePanesDock({
 
           <button
             type="button"
-            className={styles.iframeIconBtn}
+            className={styles.panelHeaderBtn}
             onClick={() => iframePanesStore.setCollapsed(true)}
             title={t('iframe.collapseTip')}
             aria-label={t('iframe.collapseTip')}
@@ -460,7 +465,7 @@ export function IframePanesDock({
 
           <button
             type="button"
-            className={styles.iframeIconBtn}
+            className={styles.panelHeaderBtn}
             onClick={handleCloseAll}
             title={t('iframe.closeAllTip')}
             aria-label={t('iframe.closeAllTip')}

@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
@@ -34,7 +35,7 @@ export function AmapConfigSection({ t }: { t: WebgisT }): JSX.Element {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/webgis/amap-config', { cache: 'no-store' })
+    apiFetch('/webgis/amap-config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((cfg: AmapView) => {
         if (cancelled) return
@@ -63,7 +64,7 @@ export function AmapConfigSection({ t }: { t: WebgisT }): JSX.Element {
     setSaving(true)
     setError('')
     try {
-      const res = await fetch('/webgis/amap-config', {
+      const res = await apiFetch('/webgis/amap-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(clear ? { clear: true } : { key: keyInput }),

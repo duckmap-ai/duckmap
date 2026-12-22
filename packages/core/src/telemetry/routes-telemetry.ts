@@ -15,7 +15,9 @@
  * - POST /webgis/telemetry/ingest         接收前端超轻桥接事件（关闭时双重兜底静默丢弃）
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { json, jsonError, readBody } from '../http-utils.js'
+import { json, readBody } from '../http-utils.js'
+import { fail, requestLocale } from '../i18n.js'
+import { localizedErrorText, localizeRuntimeText } from '../runtime-error-i18n.js'
 import type { TelemetryEngine } from './engine.js'
 import type { ConsentStatus, FeedbackCategory, TelemetryEventStatus, TelemetryEventType } from './types.js'
 
@@ -72,7 +74,7 @@ export function createTelemetryRouteHandlers(engine: TelemetryEngine): Telemetry
           }
 
           if (typeof data.enabled !== 'boolean') {
-            return void jsonError(res, 400, '缺少布尔字段 enabled')
+            return void fail(req, res, 400, 'BAD_REQUEST', '缺少布尔字段 enabled', 'Missing boolean field enabled')
           }
 
           const consentStatus: Exclude<ConsentStatus, 'unset'> =
@@ -85,26 +87,29 @@ export function createTelemetryRouteHandlers(engine: TelemetryEngine): Telemetry
           const view = await engine.setConsent(data.enabled, consentStatus)
           json(res, { ok: true, ...view })
         } catch (err) {
-          jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+          fail(req, res, 400, 'BAD_REQUEST', err instanceof Error ? err.message : '请求体无效', err instanceof Error ? err.message : 'Invalid request body')
         }
       })()
     },
 
-    handlePrivacyDelete(_req, res) {
+    handlePrivacyDelete(req, res) {
       return void (async () => {
         try {
           const result = await engine.requestCloudDeletion()
+          const locale = requestLocale(req)
           if (!result.ok) {
-            return void jsonError(res, 502, result.message ?? '云端删除请求失败')
+            const msg = localizeRuntimeText(result.message ?? '云端删除请求失败', locale)
+            return void fail(req, res, 502, 'TELEMETRY_DELETE_FAILED', msg, msg)
           }
           json(res, {
             ok: true,
             ...(result.jobId ? { jobId: result.jobId } : {}),
-            message: result.message,
+            message: result.message ? localizeRuntimeText(result.message, locale) : result.message,
             config: engine.getConfigView(),
           })
         } catch (err) {
-          jsonError(res, 500, err instanceof Error ? err.message : '删除请求异常')
+          const msg = localizedErrorText(err, requestLocale(req))
+          fail(req, res, 500, 'TELEMETRY_DELETE_FAILED', msg, msg)
         }
       })()
     },
@@ -146,7 +151,7 @@ export function createTelemetryRouteHandlers(engine: TelemetryEngine): Telemetry
           }
           json(res, { ok: true, accepted })
         } catch (err) {
-          jsonError(res, 400, err instanceof Error ? err.message : '埋点请求体无效')
+          fail(req, res, 400, 'BAD_REQUEST', err instanceof Error ? err.message : '埋点请求体无效', err instanceof Error ? err.message : 'Invalid telemetry request body')
         }
       })()
     },
@@ -173,7 +178,8 @@ export function createTelemetryRouteHandlers(engine: TelemetryEngine): Telemetry
               typeof result.httpStatus === 'number' && result.httpStatus >= 400 && result.httpStatus < 600
                 ? result.httpStatus
                 : 400
-            return void jsonError(res, status, result.message ?? '反馈提交失败')
+            const msg = localizeRuntimeText(result.message ?? '反馈提交失败', requestLocale(req))
+            return void fail(req, res, status, 'TELEMETRY_FEEDBACK_FAILED', msg, msg)
           }
           if (result.queued) {
             res.writeHead(202, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -183,13 +189,13 @@ export function createTelemetryRouteHandlers(engine: TelemetryEngine): Telemetry
                 queued: true,
                 feedbackId: result.feedbackId,
                 pendingCount: result.pendingCount,
-                message: result.message,
+                message: result.message ? localizeRuntimeText(result.message, requestLocale(req)) : result.message,
               }),
             )
           }
           json(res, { ok: true, queued: false, feedbackId: result.feedbackId })
         } catch (err) {
-          jsonError(res, 400, err instanceof Error ? err.message : '反馈请求体无效')
+          fail(req, res, 400, 'BAD_REQUEST', err instanceof Error ? err.message : '反馈请求体无效', err instanceof Error ? err.message : 'Invalid feedback request body')
         }
       })()
     },

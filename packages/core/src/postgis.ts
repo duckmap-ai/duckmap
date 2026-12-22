@@ -30,6 +30,7 @@
  * - When EWKB has an SRID other than 4326, a wrapping subquery `SELECT ST_AsGeoJSON(ST_Transform(col,4326)) FROM (original SQL) __w` converts to WGS84 automatically (on failure, the error suggests explicitly converting with ST_AsGeoJSON).
  */
 import { Pool } from 'pg'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 import wkx from 'wkx'
 import type { Feature, FeatureCollection, Geometry as GeoGeometry } from 'geojson'
 
@@ -162,6 +163,7 @@ export function createPool(cfg: PostgisConfig): Pool {
 /** 测试连接：返回版本信息 + PostGIS 版本。 / Test the connection: returns version info + PostGIS version. */
 export async function testConnection(
   pool: Pool,
+  locale: DuckMapLocale = 'zh',
 ): Promise<{ ok: true; version: string; postgis: string } | { ok: false; message: string }> {
   try {
     const v = await pool.query('SELECT version() AS v')
@@ -170,7 +172,7 @@ export async function testConnection(
       const p = await pool.query('SELECT postgis_full_version() AS v')
       postgis = String(p.rows[0]?.v ?? '').slice(0, 120)
     } catch {
-      postgis = '（未安装 PostGIS）'
+      postgis = pickLocalized(locale, '（未安装 PostGIS）', '(PostGIS not installed)')
     }
     return { ok: true, version: String(v.rows[0]?.v ?? '').slice(0, 120), postgis }
   } catch (err) {
@@ -343,12 +345,13 @@ export async function scanSchema(pool: Pool): Promise<DbTableInfo[]> {
 }
 
 /** 几何类型 → 用途语义（帮模型理解点/线/面的业务含义）。 / Geometry type -> usage semantics (helps the model understand the business meaning of points/lines/polygons). */
-function geometryKindLabel(type: string): string {
+function geometryKindLabel(type: string, locale: DuckMapLocale = 'zh'): string {
   const t = type.toLowerCase()
-  if (t.includes('polygon')) return '面要素·区域围栏（小区/行政区等）'
-  if (t.includes('linestring')) return '线要素·道路/边界'
-  if (t.includes('point')) return '点要素·POI'
-  return '几何要素'
+  const en = locale === 'en'
+  if (t.includes('polygon')) return en ? 'polygon feature · area fence (neighborhood/district, etc.)' : '面要素·区域围栏（小区/行政区等）'
+  if (t.includes('linestring')) return en ? 'line feature · road/boundary' : '线要素·道路/边界'
+  if (t.includes('point')) return en ? 'point feature · POI' : '点要素·POI'
+  return en ? 'geometry feature' : '几何要素'
 }
 
 /** schema 文本末尾的使用提示：引导模型在"定位地名"场景选对面表。 / Usage hints appended to the schema text: guide the model to pick the right surface table when "locating a place name". */
@@ -358,56 +361,73 @@ const GEOM_HINTS = [
   '- 同一地名可能同时有 POI 点（点表）与 AOI 围栏（面表）：要围栏查面表，要点位查点表。',
 ]
 
+const GEOM_HINTS_EN = [
+  '- Polygon/MultiPolygon tables = geographic fences for areas/neighborhoods/districts. When the user says "zoom to a neighborhood/place/extent", first look up the fence by name in a polygon table and load it (e.g. SELECT name, geom FROM aoi WHERE name LIKE \'%keyword%\'); loading a fence automatically zooms to its boundary. Point (POI) tables have only points, not fences.',
+  '- Place names may repeat across cities; filter by a city column (cityname/pname/adname, etc.) together with the name, or run a count first before loading.',
+  '- The same place name may exist as both POIs (point table) and an AOI fence (polygon table): query the polygon table for fences and the point table for point locations.',
+]
+
 /** 把结构格式化成给模型参考的文本。 / Format the schema into text for the model to reference. */
-export function formatSchemaText(tables: DbTableInfo[], opts?: { host?: string; database?: string }): string {
-  const kindLabel: Record<string, string> = { r: '表', v: '视图', m: '物化视图', p: '分区表', f: '外部表' }
+export function formatSchemaText(tables: DbTableInfo[], opts?: { host?: string; database?: string; locale?: DuckMapLocale }): string {
+  const locale = opts?.locale ?? 'zh'
+  const en = locale === 'en'
+  const kindLabel: Record<string, string> = en
+    ? { r: 'table', v: 'view', m: 'materialized view', p: 'partitioned table', f: 'foreign table' }
+    : { r: '表', v: '视图', m: '物化视图', p: '分区表', f: '外部表' }
   const lines: string[] = []
-  const where = opts?.database ? `库 ${opts.database}` : ''
-  lines.push(`# 数据库结构（PostgreSQL${opts?.host ? ` @ ${opts.host}` : ''}${where ? `，${where}` : ''}）`)
-  lines.push(
-    `共 ${tables.length} 个表/视图。查询提示：返回几何用 ST_AsGeoJSON(ST_Transform(几何列, 4326)) AS geom；`
-    + '表名/列名含大写、中文或保留字时用双引号包裹；只读查询。',
-  )
+  const where = opts?.database ? (en ? `database ${opts.database}` : `库 ${opts.database}`) : ''
+  lines.push(en
+    ? `# Database schema (PostgreSQL${opts?.host ? ` @ ${opts.host}` : ''}${where ? `, ${where}` : ''})`
+    : `# 数据库结构（PostgreSQL${opts?.host ? ` @ ${opts.host}` : ''}${where ? `，${where}` : ''}）`)
+  lines.push(en
+    ? `Total: ${tables.length} table(s)/view(s). Query hints: return geometry as ST_AsGeoJSON(ST_Transform(geom_col, 4326)) AS geom; `
+      + 'quote identifiers containing uppercase letters, Chinese characters, or reserved words with double quotes; read-only queries only.'
+    : `共 ${tables.length} 个表/视图。查询提示：返回几何用 ST_AsGeoJSON(ST_Transform(几何列, 4326)) AS geom；`
+      + '表名/列名含大写、中文或保留字时用双引号包裹；只读查询。')
   for (const t of tables) {
     const kind = kindLabel[t.kind] ?? t.kind
-    const est = t.estimatedRows > 0 ? `（约 ${t.estimatedRows} 行）` : t.estimatedRows === 0 ? '（行数未统计）' : ''
+    const est = t.estimatedRows > 0
+      ? (en ? ` (approx. ${t.estimatedRows} rows)` : `（约 ${t.estimatedRows} 行）`)
+      : t.estimatedRows === 0
+        ? (en ? ' (row count not estimated)' : '（行数未统计）')
+        : ''
     lines.push(`\n## ${t.schema}.${t.name} [${kind}]${est}`)
     if (t.columns.length === 0) {
-      lines.push('- (无列信息)')
+      lines.push(en ? '- (no column info)' : '- (无列信息)')
       continue
     }
     for (const c of t.columns) {
       const geom = t.geometryColumns.find((g) => g.column === c.name)
-      const pk = c.isPrimaryKey ? '（主键）' : ''
-      const nullable = c.nullable ? '' : ' 非空'
+      const pk = c.isPrimaryKey ? (en ? ' (primary key)' : '（主键）') : ''
+      const nullable = c.nullable ? '' : (en ? ' not null' : ' 非空')
       if (geom) {
-        const srid = geom.srid ? `SRID ${geom.srid}` : 'SRID 未知'
-        lines.push(`- ${c.name}: geometry(${geom.type}, ${srid})${pk} ← ${geometryKindLabel(geom.type)}${nullable}`)
+        const srid = geom.srid ? `SRID ${geom.srid}` : (en ? 'SRID unknown' : 'SRID 未知')
+        lines.push(`- ${c.name}: geometry(${geom.type}, ${srid})${pk} ← ${geometryKindLabel(geom.type, locale)}${nullable}`)
       } else {
         lines.push(`- ${c.name}: ${c.dataType}${pk}${nullable}`)
       }
     }
   }
-  lines.push('', '## 使用提示', ...GEOM_HINTS)
+  lines.push('', en ? '## Usage hints' : '## 使用提示', ...(en ? GEOM_HINTS_EN : GEOM_HINTS))
   return lines.join('\n')
 }
 
 // ---- 只读 SQL 校验 / Read-only SQL validation ----
 
 /** 校验 SQL 只读且为单条查询，返回去掉结尾分号的规范化语句；非法抛错。 / Validate that SQL is read-only and a single query; returns the normalized statement with the trailing semicolon removed; throws on invalid input. */
-export function validateSql(sql: unknown): string {
-  if (typeof sql !== 'string') throw new Error('sql 必须是字符串')
+export function validateSql(sql: unknown, locale: DuckMapLocale = 'zh'): string {
+  if (typeof sql !== 'string') throw new Error(pickLocalized(locale, 'sql 必须是字符串', 'sql must be a string'))
   let s = sql.trim()
-  if (!s) throw new Error('sql 不能为空')
+  if (!s) throw new Error(pickLocalized(locale, 'sql 不能为空', 'sql cannot be empty'))
   s = s.replace(/;+\s*$/, '')
-  if (/;/.test(s)) throw new Error('只允许单条查询（不允许分号分隔的多语句）')
-  if (s.includes('--')) throw new Error('SQL 里不允许使用注释（--）')
-  if (/\/\*/.test(s)) throw new Error('SQL 里不允许使用注释（/* */）')
-  if (!/^\s*(select|with|explain)\b/i.test(s)) throw new Error('只允许只读查询（SELECT / WITH / EXPLAIN）')
+  if (/;/.test(s)) throw new Error(pickLocalized(locale, '只允许单条查询（不允许分号分隔的多语句）', 'Only a single query is allowed (multiple statements separated by semicolons are not allowed)'))
+  if (s.includes('--')) throw new Error(pickLocalized(locale, 'SQL 里不允许使用注释（--）', 'Comments (--) are not allowed in SQL'))
+  if (/\/\*/.test(s)) throw new Error(pickLocalized(locale, 'SQL 里不允许使用注释（/* */）', 'Comments (/* */) are not allowed in SQL'))
+  if (!/^\s*(select|with|explain)\b/i.test(s)) throw new Error(pickLocalized(locale, '只允许只读查询（SELECT / WITH / EXPLAIN）', 'Only read-only queries (SELECT / WITH / EXPLAIN) are allowed'))
   // 禁止访问 SQL Console 挂载的外部数据库别名（ext_<hash>） / Forbid access to SQL Console's hidden external database aliases (ext_<hash>)
   const unquoted = s.replace(/'(?:[^']|'')*'/g, "''")
   if (/(?:^|[^A-Za-z0-9_])"?ext_[A-Za-z0-9_]*"?\s*\./i.test(unquoted)) {
-    throw new Error('禁止访问隐藏的外部数据库对象（ext_*）；请在 SQL Console 中查询已挂载的表格/视图')
+    throw new Error(pickLocalized(locale, '禁止访问隐藏的外部数据库对象（ext_*）；请在 SQL Console 中查询已挂载的表格/视图', 'Access to hidden external database objects (ext_*) is not allowed; query mounted tables/views in SQL Console instead'))
   }
   return s
 }
@@ -522,8 +542,9 @@ export interface RunQueryResult {
  * Execute a read-only query; geometry columns are automatically converted to a FeatureCollection.
  * Count first: compute the number of rows that would be returned, and skip fetching when it exceeds maxLoad (prevents `select * from big_table` from exhausting host memory/the map).
  */
-export async function runQuery(pool: Pool, rawSql: string, opts?: { maxLoad?: number }): Promise<RunQueryResult> {
-  const sql = validateSql(rawSql)
+export async function runQuery(pool: Pool, rawSql: string, opts?: { maxLoad?: number; locale?: DuckMapLocale }): Promise<RunQueryResult> {
+  const locale = opts?.locale ?? 'zh'
+  const sql = validateSql(rawSql, locale)
   const maxLoad = opts?.maxLoad ?? DEFAULT_CLUSTER.maxLoad
   const isExplain = /^\s*explain\b/i.test(sql)
 
@@ -541,7 +562,7 @@ export async function runQuery(pool: Pool, rawSql: string, opts?: { maxLoad?: nu
         rowCount: 0,
         geometry: null,
         features: null,
-        note: `结果 ${count} 行超过加载上限 ${maxLoad}`,
+        note: pickLocalized(locale, `结果 ${count} 行超过加载上限 ${maxLoad}`, `Query returned ${count} rows, exceeding the load limit of ${maxLoad}`),
       }
     }
   }
@@ -562,10 +583,13 @@ export async function runQuery(pool: Pool, rawSql: string, opts?: { maxLoad?: nu
     try {
       sourceRows = await transformToWgs84(pool, sql, fields, geometry.name)
       geometry.mode = 'geojson'
-      note = `几何列 ${geometry.name} 的 SRID=${geometry.srid}，已自动转换到 4326`
+      note = pickLocalized(locale, `几何列 ${geometry.name} 的 SRID=${geometry.srid}，已自动转换到 4326`, `Geometry column ${geometry.name} SRID=${geometry.srid} was automatically transformed to 4326`)
     } catch {
-      note = `几何列 ${geometry.name} 的 SRID=${geometry.srid} 非 4326 且自动转换失败，`
-        + `建议改用 ST_AsGeoJSON(ST_Transform(${geometry.name}, 4326)) 重新查询`
+      note = pickLocalized(
+        locale,
+        `几何列 ${geometry.name} 的 SRID=${geometry.srid} 非 4326 且自动转换失败，建议改用 ST_AsGeoJSON(ST_Transform(${geometry.name}, 4326)) 重新查询`,
+        `Geometry column ${geometry.name} has SRID=${geometry.srid} (not 4326) and automatic transformation failed; query again with ST_AsGeoJSON(ST_Transform(${geometry.name}, 4326))`,
+      )
     }
   }
 

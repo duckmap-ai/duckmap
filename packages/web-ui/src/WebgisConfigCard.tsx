@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import { useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
 import type { WebgisLocale, WebgisT } from './i18n/keys.js'
@@ -72,7 +73,7 @@ export function WebgisConfigCard({
   useEffect(() => {
     if (!showEnableToggle) return
     let cancelled = false
-    fetch('/webgis/status', { cache: 'no-store' })
+    apiFetch('/webgis/status', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((s: { enabled: boolean }) => {
         if (cancelled) return
@@ -95,7 +96,7 @@ export function WebgisConfigCard({
     setError('')
     try {
       const next = !enabled
-      const res = await fetch('/webgis/plugin-config', {
+      const res = await apiFetch('/webgis/plugin-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ enabled: next }),

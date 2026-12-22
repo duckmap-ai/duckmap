@@ -25,6 +25,7 @@ import {
   type NotebookFile,
 } from './schema.js'
 import { escHtml, parseMarkdown, renderMarkdownToHtml } from './markdown.js'
+import { pickLocalized, type DuckMapLocale } from '../locale.js'
 
 export const EXPORT_MAX_BYTES = 8 * 1024 * 1024
 export const EXPORT_CSP =
@@ -103,10 +104,10 @@ th{background:#f1f5f9;font-weight:600;position:sticky;top:0}
 @media print{body{background:#fff;padding:0}.table-wrap{max-height:none}}
 `.trim()
 
-function buildHtmlDocument(title: string, bodyHtml: string): string {
+function buildHtmlDocument(title: string, bodyHtml: string, locale: DuckMapLocale = 'zh'): string {
   return [
     '<!DOCTYPE html>',
-    '<html lang="zh-CN">',
+    `<html lang="${locale === 'en' ? 'en' : 'zh-CN'}">`,
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -229,7 +230,7 @@ function buildScatterSeries(rows: unknown[][], xIdx: number, yIdx: number, limit
   return out
 }
 
-function buildPieSeries(rows: unknown[][], labelIdx: number, valueIdx: number, limit = 10): ChartDatum[] {
+function buildPieSeries(rows: unknown[][], labelIdx: number, valueIdx: number, limit = 10, locale: DuckMapLocale = 'zh'): ChartDatum[] {
   const map = new Map<string, number>()
   for (const row of rows) {
     const label = cellText(row[labelIdx])
@@ -241,7 +242,7 @@ function buildPieSeries(rows: unknown[][], labelIdx: number, valueIdx: number, l
   if (sorted.length <= limit) return sorted.map(([label, value]) => ({ label, value }))
   const head = sorted.slice(0, limit - 1).map(([label, value]) => ({ label, value }))
   const rest = sorted.slice(limit - 1).reduce((s, [, v]) => s + v, 0)
-  head.push({ label: '其他', value: rest })
+  head.push({ label: pickLocalized(locale, '其他', 'Other'), value: rest })
   return head
 }
 
@@ -257,7 +258,7 @@ export function chartSvgString(
   columns: DocResultColumn[],
   rows: unknown[][],
   spec: DocChartSpec,
-  opts: { width?: number; height?: number; ariaLabel?: string } = {},
+  opts: { width?: number; height?: number; ariaLabel?: string; locale?: DuckMapLocale } = {},
 ): string | null {
   if (!Array.isArray(columns) || !Array.isArray(rows) || rows.length === 0) return null
   const xIdx = spec.xField ? columns.findIndex((c) => c.name === spec.xField) : 0
@@ -266,7 +267,7 @@ export function chartSvgString(
   const chartType = spec.kind
   let series: ChartDatum[]
   if (chartType === 'scatter') series = buildScatterSeries(rows, xIdx, yIdx, 800)
-  else if (chartType === 'pie') series = buildPieSeries(rows, xIdx, yIdx, 10)
+  else if (chartType === 'pie') series = buildPieSeries(rows, xIdx, yIdx, 10, opts.locale ?? 'zh')
   else series = buildCategorySeries(rows, xIdx, yIdx, 40)
   if (series.length === 0) return null
   const W = opts.width ?? CHART_W
@@ -379,8 +380,8 @@ export function chartSvgString(
 /* 表格 HTML                                                           */
 /* ------------------------------------------------------------------ */
 
-function resultTableHtml(res: DocCachedResult, maxRows: number): string {
-  if (res.columns.length === 0) return '<div class="note">结果没有列。</div>'
+function resultTableHtml(res: DocCachedResult, maxRows: number, locale: DuckMapLocale = 'zh'): string {
+  if (res.columns.length === 0) return `<div class="note">${pickLocalized(locale, '结果没有列。', 'The result has no columns.')}</div>`
   const total = Math.max(res.rowCount, res.rows.length)
   const shownRows = res.rows.slice(0, maxRows)
   const cells = (row: unknown[]): string =>
@@ -389,7 +390,9 @@ function resultTableHtml(res: DocCachedResult, maxRows: number): string {
     .map((c) => `<th title="${escHtml(`${c.name} · ${c.type}`)}">${escHtml(c.name)}</th>`)
     .join('')}</tr></thead><tbody>${shownRows.map(cells).join('')}</tbody></table></div>`
   if (res.rows.length > shownRows.length || total > shownRows.length) {
-    html += `<div class="note">已截断，仅展示前 ${shownRows.length} 行（共 ${total} 行）</div>`
+    html += locale === 'en'
+      ? `<div class="note">Truncated; showing the first ${shownRows.length} of ${total} rows</div>`
+      : `<div class="note">已截断，仅展示前 ${shownRows.length} 行（共 ${total} 行）</div>`
   }
   return html
 }
@@ -398,22 +401,31 @@ function chartSpecHtml(
   res: DocCachedResult,
   spec: DocChartSpec,
   snapshot: boolean,
+  locale: DuckMapLocale = 'zh',
 ): string {
-  const svg = chartSvgString(res.columns, res.rows, spec)
+  const svg = chartSvgString(res.columns, res.rows, spec, { locale })
   if (!svg) {
-    return `<div class="note">图表无可绘制数据（需配置有效的 X/Y 字段且结果包含数值）。</div>`
+    return locale === 'en'
+      ? '<div class="note">No plottable chart data (configure valid X/Y fields and a numeric result).</div>'
+      : '<div class="note">图表无可绘制数据（需配置有效的 X/Y 字段且结果包含数值）。</div>'
   }
-  const note = snapshot ? '<div class="note">（使用上次保存的快照结果）</div>' : ''
+  const note = snapshot
+    ? `<div class="note">${pickLocalized(locale, '（使用上次保存的快照结果）', '(using the last saved snapshot result)')}</div>`
+    : ''
   return `<div class="chart">${svg}</div>${note}`
 }
 
-function resultStatusLine(res: DocCachedResult, source: ExportResultSource, prefix: string): string {
+function resultStatusLine(res: DocCachedResult, source: ExportResultSource, prefix: string, locale: DuckMapLocale = 'zh'): string {
   if (res.error) {
-    return `<div class="status err">${escHtml(prefix)}查询失败：${escHtml(res.error)}</div>`
+    return locale === 'en'
+      ? `<div class="status err">${escHtml(prefix)}Query failed: ${escHtml(res.error)}</div>`
+      : `<div class="status err">${escHtml(prefix)}查询失败：${escHtml(res.error)}</div>`
   }
-  const trunc = res.truncated ? ` · 已截断${res.truncatedReason === 'byteLimit' ? '（响应字节预算）' : ''}` : ''
-  const snap = source === 'snapshot' ? ' · 使用上次保存的快照结果' : ''
-  return `<div class="status${source === 'snapshot' ? ' snap' : ''}">${escHtml(prefix)}${res.rowCount} 行 · ${Math.round(res.elapsedMs)} ms${escHtml(trunc)}${escHtml(snap)}</div>`
+  const trunc = res.truncated
+    ? pickLocalized(locale, ` · 已截断${res.truncatedReason === 'byteLimit' ? '（响应字节预算）' : ''}`, ` · truncated${res.truncatedReason === 'byteLimit' ? ' (response byte budget)' : ''}`)
+    : ''
+  const snap = source === 'snapshot' ? pickLocalized(locale, ' · 使用上次保存的快照结果', ' · using last saved snapshot') : ''
+  return `<div class="status${source === 'snapshot' ? ' snap' : ''}">${escHtml(prefix)}${res.rowCount} ${pickLocalized(locale, '行', 'rows')} · ${Math.round(res.elapsedMs)} ms${escHtml(trunc)}${escHtml(snap)}</div>`
 }
 
 function resolveFrom(
@@ -435,12 +447,16 @@ function resolveFrom(
 export interface NotebookHtmlOptions {
   mode: 'full' | 'report'
   now?: string
+  locale?: DuckMapLocale
 }
 
-function buildNotebookHtml(doc: NotebookFile, results: ResultLookup, mode: 'full' | 'report', tableRows: number, degraded: boolean): string {
+function buildNotebookHtml(doc: NotebookFile, results: ResultLookup, mode: 'full' | 'report', tableRows: number, degraded: boolean, locale: DuckMapLocale = 'zh'): string {
   const parts: string[] = []
-  parts.push(`<header><h1>${escHtml(doc.meta.title)}</h1><div class="sub">${doc.meta.description ? `${escHtml(doc.meta.description)} · ` : ''}${escHtml(mode === 'report' ? 'HTML 报告（仅结果）' : '笔记本导出（代码和结果）')}</div></header>`)
-  if (degraded) parts.push('<div class="note">内容较大，已缩减表格展示行数以控制导出体积。</div>')
+  const modeLabel = mode === 'report'
+    ? pickLocalized(locale, 'HTML 报告（仅结果）', 'HTML Report (results only)')
+    : pickLocalized(locale, '笔记本导出（代码和结果）', 'Notebook Export (code and results)')
+  parts.push(`<header><h1>${escHtml(doc.meta.title)}</h1><div class="sub">${doc.meta.description ? `${escHtml(doc.meta.description)} · ` : ''}${escHtml(modeLabel)}</div></header>`)
+  if (degraded) parts.push(`<div class="note">${pickLocalized(locale, '内容较大，已缩减表格展示行数以控制导出体积。', 'Large content detected; table preview rows were reduced to keep the export within size limits.')}</div>`)
   if (doc.meta.description && mode === 'report') {
     // 描述已在 header 展示
   }
@@ -459,40 +475,44 @@ function buildNotebookHtml(doc: NotebookFile, results: ResultLookup, mode: 'full
       pieces.push(`<pre><code class="language-sql">${escHtml(cell.source)}</code></pre>`)
     }
     if (resolved) {
-      pieces.push(resultStatusLine(resolved.result, resolved.source, ''))
+      pieces.push(resultStatusLine(resolved.result, resolved.source, '', locale))
       if (resolved.result.error) {
         // 错误已在状态行展示
       } else {
         if (cell.chart && resolved.result.rows.length > 0) {
-          pieces.push(chartSpecHtml(resolved.result, cell.chart, resolved.source === 'snapshot'))
+          pieces.push(chartSpecHtml(resolved.result, cell.chart, resolved.source === 'snapshot', locale))
         }
         const rows = Math.min(tableRows, resolved.result.rows.length)
         if (rows > 0 || resolved.result.columns.length > 0) {
-          pieces.push(resultTableHtml(resolved.result, rows))
+          pieces.push(resultTableHtml(resolved.result, rows, locale))
         }
       }
     } else {
-      pieces.push(`<div class="status">未运行</div>`)
+      pieces.push(`<div class="status">${pickLocalized(locale, '未运行', 'Not run')}</div>`)
     }
     parts.push(`<section class="cell">${pieces.join('')}</section>`)
   })
   const exportedAt = doc.meta.updatedAt || new Date(0).toISOString()
-  parts.push(`<footer>${escHtml(doc.meta.title)} · 导出时间 ${escHtml(exportedAt)}</footer>`)
-  return buildHtmlDocument(doc.meta.title, parts.join('\n'))
+  parts.push(`<footer>${escHtml(doc.meta.title)} · ${pickLocalized(locale, '导出时间', 'Exported at')} ${escHtml(exportedAt)}</footer>`)
+  return buildHtmlDocument(doc.meta.title, parts.join('\n'), locale)
 }
 
-function guardExportSize(build: (tableRows: number, degraded: boolean) => string): string {
+function guardExportSize(build: (tableRows: number, degraded: boolean) => string, locale: DuckMapLocale = 'zh'): string {
   const attempts: Array<[number, boolean]> = [[500, false], [200, true], [100, true]]
   for (const [rows, degraded] of attempts) {
     const html = build(rows, degraded)
     if (utf8ByteLength(html) <= EXPORT_MAX_BYTES) return html
   }
-  throw new ExportError('EXPORT_TOO_LARGE', '导出内容超过 8MB 上限，请减少结果行数或拆分为多个文件')
+  throw new ExportError(
+    'EXPORT_TOO_LARGE',
+    pickLocalized(locale, '导出内容超过 8MB 上限，请减少结果行数或拆分为多个文件', 'Export exceeds the 8MB limit. Reduce result rows or split into multiple files.'),
+  )
 }
 
 /** E1（mode='full'，代码和结果）/ E2（mode='report'，只要结果）。 */
 export function exportNotebookHtml(doc: NotebookFile, results: ResultLookup = {}, opts: NotebookHtmlOptions = { mode: 'full' }): string {
-  return guardExportSize((tableRows, degraded) => buildNotebookHtml(doc, results, opts.mode, tableRows, degraded))
+  const locale = opts.locale ?? 'zh'
+  return guardExportSize((tableRows, degraded) => buildNotebookHtml(doc, results, opts.mode, tableRows, degraded, locale), locale)
 }
 
 function toIpynbSource(text: string): string[] {
@@ -526,7 +546,7 @@ function tsvAligned(res: DocCachedResult, maxRows: number): string {
 }
 
 /** E3：导出 Jupyter 笔记本（nbformat 4.5，零依赖手工构造）。 */
-export function exportNotebookIpynb(doc: NotebookFile, results: ResultLookup = {}, now: string = new Date().toISOString()): string {
+export function exportNotebookIpynb(doc: NotebookFile, results: ResultLookup = {}, now: string = new Date().toISOString(), locale: DuckMapLocale = 'zh'): string {
   const usedIds = new Set<string>()
   const safeCellId = (raw: string, index: number): string => {
     let candidate = /^[a-zA-Z0-9_-]{1,64}$/.test(raw) ? raw : `cell-${index + 1}`
@@ -594,7 +614,9 @@ export function exportNotebookIpynb(doc: NotebookFile, results: ResultLookup = {
     const fitsJson = res.rows.length <= 100 && tableBytes <= 200_000
     const textLines = tsvAligned(res, 100).split('\n')
     if (!fitsJson || res.rows.length > 100) {
-      textLines.push(`… 已截断，仅展示前 ${Math.min(100, res.rows.length)} 行（共 ${res.rowCount} 行）`)
+      textLines.push(locale === 'en'
+        ? `… Truncated; showing the first ${Math.min(100, res.rows.length)} of ${res.rowCount} rows`
+        : `… 已截断，仅展示前 ${Math.min(100, res.rows.length)} 行（共 ${res.rowCount} 行）`)
     }
     const textPlain = toIpynbSource(textLines.join('\n'))
     const data: Record<string, unknown> = { 'text/plain': textPlain }
@@ -630,8 +652,8 @@ function mdCellEscape(v: unknown): string {
   return cellText(v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
 }
 
-function markdownTable(res: DocCachedResult, maxRows: number): string {
-  if (res.columns.length === 0) return '_（结果没有列）_'
+function markdownTable(res: DocCachedResult, maxRows: number, locale: DuckMapLocale = 'zh'): string {
+  if (res.columns.length === 0) return pickLocalized(locale, '_（结果没有列）_', '_(the result has no columns)_')
   const cols = res.columns
   const lines: string[] = []
   lines.push(`| ${cols.map((c) => mdCellEscape(c.name)).join(' | ')} |`)
@@ -643,13 +665,15 @@ function markdownTable(res: DocCachedResult, maxRows: number): string {
   const total = Math.max(res.rowCount, res.rows.length)
   if (res.rows.length > rows.length || total > rows.length) {
     lines.push('')
-    lines.push(`> 已截断，仅展示前 ${rows.length} 行（共 ${total} 行）`)
+    lines.push(locale === 'en'
+      ? `> Truncated; showing the first ${rows.length} of ${total} rows`
+      : `> 已截断，仅展示前 ${rows.length} 行（共 ${total} 行）`)
   }
   return lines.join('\n')
 }
 
 /** E4：导出 Markdown 文本。 */
-export function exportNotebookMarkdown(doc: NotebookFile, results: ResultLookup = {}): string {
+export function exportNotebookMarkdown(doc: NotebookFile, results: ResultLookup = {}, locale: DuckMapLocale = 'zh'): string {
   const parts: string[] = []
   if (doc.meta.description) parts.push(`_${doc.meta.description}_`)
   let sqlIndex = 0
@@ -664,17 +688,19 @@ export function exportNotebookMarkdown(doc: NotebookFile, results: ResultLookup 
     const pieces: string[] = [`### ${title}`, '', '```sql', cell.source.replace(/\n+$/, ''), '```']
     if (resolved) {
       const res = resolved.result
-      if (sourceIsSnapshot(resolved)) pieces.push('', `> 使用上次保存的快照结果（${res.ranAt}）`)
+      if (sourceIsSnapshot(resolved)) pieces.push('', locale === 'en' ? `> Using the last saved snapshot result (${res.ranAt})` : `> 使用上次保存的快照结果（${res.ranAt}）`)
       if (res.error) {
-        pieces.push('', `**查询失败**：${res.error}`)
+        pieces.push('', locale === 'en' ? `**Query failed**: ${res.error}` : `**查询失败**：${res.error}`)
       } else {
         if (cell.chart) {
-          pieces.push('', `> 图表：${cell.chart.kind}${cell.chart.xField ? ` · X=${cell.chart.xField}` : ''}${cell.chart.yField ? ` · Y=${cell.chart.yField}` : ''}（共 ${res.rowCount} 行）`)
+          pieces.push('', locale === 'en'
+            ? `> Chart: ${cell.chart.kind}${cell.chart.xField ? ` · X=${cell.chart.xField}` : ''}${cell.chart.yField ? ` · Y=${cell.chart.yField}` : ''} (${res.rowCount} rows)`
+            : `> 图表：${cell.chart.kind}${cell.chart.xField ? ` · X=${cell.chart.xField}` : ''}${cell.chart.yField ? ` · Y=${cell.chart.yField}` : ''}（共 ${res.rowCount} 行）`)
         }
-        pieces.push('', markdownTable(res, 100))
+        pieces.push('', markdownTable(res, 100, locale))
       }
     } else {
-      pieces.push('', '_未运行_')
+      pieces.push('', pickLocalized(locale, '_未运行_', '_Not run_'))
     }
     parts.push(pieces.join('\n'))
   }
@@ -747,6 +773,7 @@ function dashboardCardHtml(
   results: ResultLookup,
   tableRows: number,
   includeSql: boolean,
+  locale: DuckMapLocale = 'zh',
 ): string {
   const w = Math.max(1, Math.min(12, card.layout.w))
   const style = `grid-column:span ${w}`
@@ -762,35 +789,37 @@ function dashboardCardHtml(
   const live = results[card.id]
   const snapRes = doc.snapshot?.cards[card.id]
   const resolved: ResolvedResult | null = live ? { result: live, source: 'live' } : snapRes ? { result: snapRes, source: 'snapshot' } : null
-  const title = card.title || (card.type === 'kpi' ? 'KPI' : card.type === 'chart' ? '图表' : '表格')
+  const title = card.title || (card.type === 'kpi' ? 'KPI' : card.type === 'chart' ? pickLocalized(locale, '图表', 'Chart') : pickLocalized(locale, '表格', 'Table'))
   parts.push(`<section class="dash-card ${card.type}" style="${style}">`)
   parts.push(`<h3 class="card-title">${escHtml(title)}</h3>`)
   if (!resolved) {
-    parts.push('<div class="unrefreshed">未刷新</div>')
+    parts.push(`<div class="unrefreshed">${pickLocalized(locale, '未刷新', 'Not refreshed')}</div>`)
   } else if (resolved.result.error) {
-    parts.push(`<div class="card-error">查询失败：${escHtml(resolved.result.error)}</div>`)
+    parts.push(locale === 'en'
+      ? `<div class="card-error">Query failed: ${escHtml(resolved.result.error)}</div>`
+      : `<div class="card-error">查询失败：${escHtml(resolved.result.error)}</div>`)
   } else if (card.type === 'kpi') {
     const res = resolved.result
     const firstRow = res.rows[0]
     const valIdx = findColIndex(res.columns, card.valueField)
     const idx = valIdx >= 0 ? valIdx : 0
     const value = firstRow ? firstRow[idx] : null
-    parts.push(`<div class="kpi-value">${escHtml(formatKpiValue(value, card.format))}</div>`)
+    parts.push(`<div class="kpi-value">${escHtml(formatKpiValue(value, card.format, locale, locale === 'en' ? 'en-US' : 'zh-CN'))}</div>`)
     if (card.subtitleField) {
       const sIdx = findColIndex(res.columns, card.subtitleField)
       if (sIdx >= 0 && firstRow) {
         parts.push(`<div class="kpi-sub">${escHtml(cellText(firstRow[sIdx]))}</div>`)
       }
     }
-    if (resolved.source === 'snapshot') parts.push('<div class="note">上次快照</div>')
+    if (resolved.source === 'snapshot') parts.push(`<div class="note">${pickLocalized(locale, '上次快照', 'Last snapshot')}</div>`)
   } else if (card.type === 'chart') {
     const res = resolved.result
-    const svg = chartSvgString(res.columns, res.rows, { kind: card.chart.kind, xField: card.chart.xField, yField: card.chart.yField })
+    const svg = chartSvgString(res.columns, res.rows, { kind: card.chart.kind, xField: card.chart.xField, yField: card.chart.yField }, { locale })
     if (svg) {
       parts.push(`<div class="chart">${svg}</div>`)
-      if (resolved.source === 'snapshot') parts.push('<div class="note">上次快照</div>')
+      if (resolved.source === 'snapshot') parts.push(`<div class="note">${pickLocalized(locale, '上次快照', 'Last snapshot')}</div>`)
     } else {
-      parts.push('<div class="unrefreshed">图表无可绘制数据（请检查 X/Y 字段与结果）。</div>')
+      parts.push(`<div class="unrefreshed">${pickLocalized(locale, '图表无可绘制数据（请检查 X/Y 字段与结果）。', 'No plottable chart data (check the X/Y fields and result).')}</div>`)
     }
   } else {
     const res = resolved.result
@@ -808,7 +837,7 @@ function dashboardCardHtml(
         .map((row) => `<tr>${cols.map(({ i }) => `<td>${escHtml(clipText(cellText(row[i]), 300))}</td>`).join('')}</tr>`)
         .join('')}</tbody></table></div>`
     if (cols.length === 0) {
-      parts.push('<div class="unrefreshed">没有可显示的列</div>')
+      parts.push(`<div class="unrefreshed">${pickLocalized(locale, '没有可显示的列', 'No displayable columns')}</div>`)
     } else if (res.rows.length <= Math.min(200, tableRows)) {
       parts.push(buildTable(res.rows.slice(0, tableRows)))
     } else {
@@ -816,13 +845,17 @@ function dashboardCardHtml(
       parts.push(buildTable(res.rows.slice(0, firstCount)))
       const rest = res.rows.slice(firstCount, Math.min(500, tableRows))
       if (rest.length > 0) {
-        parts.push(`<details><summary>展开其余 ${rest.length} 行</summary>${buildTable(rest)}</details>`)
+        parts.push(locale === 'en'
+          ? `<details><summary>Show ${rest.length} more rows</summary>${buildTable(rest)}</details>`
+          : `<details><summary>展开其余 ${rest.length} 行</summary>${buildTable(rest)}</details>`)
       }
       if (res.rows.length > firstCount + rest.length || total > firstCount + rest.length) {
-        parts.push(`<div class="note">已截断，共 ${total} 行</div>`)
+        parts.push(locale === 'en'
+          ? `<div class="note">Truncated; ${total} rows total</div>`
+          : `<div class="note">已截断，共 ${total} 行</div>`)
       }
     }
-    if (resolved.source === 'snapshot') parts.push('<div class="note">上次快照</div>')
+    if (resolved.source === 'snapshot') parts.push(`<div class="note">${pickLocalized(locale, '上次快照', 'Last snapshot')}</div>`)
   }
   if (includeSql) {
     parts.push(`<details class="dash-sql"><summary>SQL</summary><pre><code>${escHtml(card.sql)}</code></pre></details>`)
@@ -831,33 +864,38 @@ function dashboardCardHtml(
   return parts.join('')
 }
 
-function buildDashboardHtml(doc: DashboardFile, results: ResultLookup, tableRows: number, degraded: boolean, includeSql: boolean): string {
-  const cards = doc.cards.map((c) => dashboardCardHtml(c, doc, results, tableRows, includeSql)).join('\n')
+function buildDashboardHtml(doc: DashboardFile, results: ResultLookup, tableRows: number, degraded: boolean, includeSql: boolean, locale: DuckMapLocale = 'zh'): string {
+  const cards = doc.cards.map((c) => dashboardCardHtml(c, doc, results, tableRows, includeSql, locale)).join('\n')
   const updated = doc.meta.updatedAt || new Date(0).toISOString()
   const ranTimes = new Set<string>()
   for (const res of Object.values(results)) if (res?.ranAt) ranTimes.add(res.ranAt)
   for (const res of Object.values(doc.snapshot?.cards ?? {})) if (res?.ranAt) ranTimes.add(res.ranAt)
   const parts: string[] = [
-    `<header class="dash-head"><h1>${escHtml(doc.meta.title)}</h1><div class="sub">${doc.meta.description ? `${escHtml(doc.meta.description)} · ` : ''}离线看板导出</div></header>`,
+    `<header class="dash-head"><h1>${escHtml(doc.meta.title)}</h1><div class="sub">${doc.meta.description ? `${escHtml(doc.meta.description)} · ` : ''}${pickLocalized(locale, '离线看板导出', 'Offline Dashboard Export')}</div></header>`,
   ]
-  if (degraded) parts.push('<div class="note">内容较大，已缩减表格展示行数以控制导出体积。</div>')
+  if (degraded) parts.push(`<div class="note">${pickLocalized(locale, '内容较大，已缩减表格展示行数以控制导出体积。', 'Large content detected; table preview rows were reduced to keep the export within size limits.')}</div>`)
   if (doc.cards.length === 0) {
-    parts.push('<div class="note">空白看板：暂无卡片。</div>')
+    parts.push(`<div class="note">${pickLocalized(locale, '空白看板：暂无卡片。', 'Empty dashboard: no cards yet.')}</div>`)
   } else {
     parts.push(`<div class="dash-grid">${cards}</div>`)
   }
-  parts.push(`<footer>文档更新：${escHtml(updated)} · 导出时间：${escHtml(new Date().toISOString())}${ranTimes.size > 0 ? ` · 卡片刷新时间：${escHtml([...ranTimes].sort().join(' / '))}` : ''}</footer>`)
-  return buildHtmlDocument(doc.meta.title, parts.join('\n'))
+  const footerPrefix = locale === 'en' ? 'Document updated' : '文档更新'
+  const exportedLabel = locale === 'en' ? 'Exported at' : '导出时间'
+  const refreshedLabel = locale === 'en' ? 'Card refreshed at' : '卡片刷新时间'
+  parts.push(`<footer>${footerPrefix}: ${escHtml(updated)} · ${exportedLabel}: ${escHtml(new Date().toISOString())}${ranTimes.size > 0 ? ` · ${refreshedLabel}: ${escHtml([...ranTimes].sort().join(' / '))}` : ''}</footer>`)
+  return buildHtmlDocument(doc.meta.title, parts.join('\n'), locale)
 }
 
 export interface DashboardHtmlOptions {
   includeSql?: boolean
+  locale?: DuckMapLocale
 }
 
 /** 看板离线 HTML 导出（12 栏 CSS Grid、零脚本、CSP、大表截断）。 */
 export function exportDashboardHtml(doc: DashboardFile, results: ResultLookup = {}, opts: DashboardHtmlOptions = {}): string {
   const includeSql = opts.includeSql === true
-  return guardExportSize((tableRows, degraded) => buildDashboardHtml(doc, results, tableRows, degraded, includeSql))
+  const locale = opts.locale ?? 'zh'
+  return guardExportSize((tableRows, degraded) => buildDashboardHtml(doc, results, tableRows, degraded, includeSql, locale), locale)
 }
 
 /** 导出文件名：标题去非法字符 + 指定扩展名。 */

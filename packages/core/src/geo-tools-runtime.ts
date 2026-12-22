@@ -97,6 +97,7 @@ type PushResultFn = (
 export interface ToolExec {
   agent?: { id?: string }
   signal?: AbortSignal
+  locale?: DuckMapLocale
 }
 
 /** 图层生命周期钩子（index.ts 接线，用于联动释放图层引用的外部资源，如 DuckDB 内存表）。 / Layer lifecycle hooks (wired by index.ts to release external resources referenced by layers, e.g. DuckDB in-memory tables). */
@@ -172,6 +173,9 @@ export const COMMON = ''
 export const ISOLATED_NOTE = '计算在独立任务中执行：大图层不会卡住对话；超时会自动停止且不产生半成品图层。'
 
 /** 展示方式中文名。points/plane/hex=maplibre 原生；arc/trips/wall/radial/tile3d=deck.gl 出图。 / Chinese display names for display modes. points/plane/hex = maplibre native; arc/trips/wall/radial/tile3d = deck.gl rendering. */
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
+import { opLabelEn } from './runtime-error-i18n.js'
+
 export const MODE_LABEL: Record<DisplayMode, string> = {
   points: '原始点',
   plane: '平面热力图',
@@ -187,7 +191,29 @@ export const MODE_LABEL: Record<DisplayMode, string> = {
 /** 切换展示方式后要带给模型的提醒——让模型主动告知用户还有其他展示方式可选。 / Reminder to carry back to the model after switching display mode — so the model proactively tells the user that other display modes are available. */
 export const REMINDER = '请提醒用户：该图层还有其他展示方式（原始点 / 平面热力图 / 蜂窝热力图 / 弧线图 / 轨迹图 / 围墙图 / 辐射图），可随时要求我切换（如"切成轨迹图"）。'
 
+/** 切换展示方式后的英文提醒。 / English reminder after switching display mode. */
+export const REMINDER_EN = 'Remind the user that other display modes are available for this layer (points / plane heatmap / hex heatmap / arc / trips / wall / radial) and can be requested anytime (e.g. "switch to trips").'
+
 /** 图层展示方式对几何类型的要求：不满足则无法切到该展示方式。 / Geometry requirements per display mode: switching is impossible when they are not met. */
+/** 展示方式英文名。 / English display mode labels. */
+export const MODE_LABEL_EN: Record<DisplayMode, string> = {
+  points: 'Raw points',
+  plane: 'Planar heatmap',
+  hex: 'Hexbin heatmap',
+  arc: 'Arc map',
+  trips: 'Trips',
+  wall: 'Wall',
+  radial: 'Radial',
+  tile3d: '3D Tiles',
+  raster: 'Raster service',
+  tile: 'Offline tiles',
+}
+
+/** 按语言返回展示方式显示名。 */
+export function modeLabelOf(mode: DisplayMode, locale: DuckMapLocale = 'zh'): string {
+  return pickLocalized(locale, MODE_LABEL[mode], MODE_LABEL_EN[mode])
+}
+
 export const MODE_GEOMETRY: Record<DisplayMode, string[] | null> = {
   points: null,
   plane: ['Point'],
@@ -202,10 +228,14 @@ export const MODE_GEOMETRY: Record<DisplayMode, string[] | null> = {
 }
 
 /** 共享的展示方式切换：校验几何兼容性后原地改 mode / modeParams，不 bump rev。返回错误消息或 null。 / Shared display-mode switching: validates geometry compatibility, then mutates mode / modeParams in place without bumping rev. Returns an error message or null. */
-export function applyMode(layer: GisLayer, mode: DisplayMode, params?: ModeParams): string | null {
+export function applyMode(layer: GisLayer, mode: DisplayMode, params?: ModeParams, locale: DuckMapLocale = 'zh'): string | null {
   const required = MODE_GEOMETRY[mode]
   if (required && !required.some((t) => layer.geometryTypes.some((g) => g.includes(t)))) {
-    return `图层 ${layer.id} 的几何类型（${layer.geometryTypes.join(' / ')}）不支持「${MODE_LABEL[mode]}」展示`
+    return pickLocalized(
+      locale,
+      `图层 ${layer.id} 的几何类型（${layer.geometryTypes.join(' / ')}）不支持「${MODE_LABEL[mode]}」展示`,
+      `Layer ${layer.id} geometry type (${layer.geometryTypes.join(' / ')}) does not support ${MODE_LABEL_EN[mode]} display`,
+    )
   }
   // 原地改、不 bump rev：纯展示变更，客户端按 mode 字段重渲染、不重拉数据。 / Mutate in place without bumping rev: a pure display change, so the client re-renders from the mode field without refetching data.
   layer.mode = mode
@@ -276,11 +306,13 @@ function pushResultTo(
   mode?: DisplayMode,
   modeParams?: ModeParams,
   extra?: ResultLayerExtra,
+  locale: DuckMapLocale = 'zh',
 ): PushResultOutput {
   const id = `result_${++resultSeq}`
+  const localizedOp = locale === 'en' ? opLabelEn(opLabel) : opLabel
   const layer = makeResultLayer({
     id,
-    name: `${opLabel} - ${inputLabel}`,
+    name: `${localizedOp} - ${inputLabel}`,
     geojson,
     source: 'gis-result',
     color: RESULT_COLORS[resultSeq % RESULT_COLORS.length] ?? '#3b82f6',
@@ -295,7 +327,9 @@ function pushResultTo(
     name: layer.name,
     featureCount: layer.featureCount,
     bbox: layer.bbox,
-    message: `${opLabel}完成：生成图层 ${id}（${layer.featureCount} 个要素）`,
+    message: locale === 'en'
+      ? `${localizedOp} complete: created layer ${id} (${layer.featureCount} features)`
+      : `${opLabel}完成：生成图层 ${id}（${layer.featureCount} 个要素）`,
   }
 }
 
@@ -428,7 +462,7 @@ export interface GeoToolRuntime {
   /** host 侧钩子（图层生命周期 + 底图要素导出请求转发）。 / Host-side hooks (layer lifecycle + forwarding of basemap feature export requests). */
   hooks: LayerLifecycleHooks | undefined
   /** 展示方式切换：校验几何兼容性后原地改 mode/modeParams，不 bump rev。 / Display-mode switching: validates geometry compatibility, then mutates mode/modeParams in place without bumping rev. */
-  applyMode: (layer: GisLayer, mode: DisplayMode, params?: ModeParams) => string | null
+  applyMode: (layer: GisLayer, mode: DisplayMode, params?: ModeParams, locale?: DuckMapLocale) => string | null
   /** 图层样式修改：原地改 color/pointRadius/pointStrokeWidth/fillColor/thematic，不 bump rev。 / Layer style editing: mutates color/pointRadius/pointStrokeWidth/fillColor/thematic in place without bumping rev. */
   applyStyle: (
     layer: GisLayer,
@@ -471,8 +505,9 @@ export function createGeoToolRuntime(
       const s = typeof id === 'string' ? id : ''
       return requireLayer(layers(), s)
     }
+    const locale = exec.locale ?? 'zh'
     const pushResult: PushResultFn = (opLabel, geojson, inputLabel, mode?, modeParams?, extra?) =>
-      pushResultTo(st, layers, opLabel, geojson, inputLabel, mode, modeParams, extra)
+      pushResultTo(st, layers, opLabel, geojson, inputLabel, mode, modeParams, extra, locale)
     return { st, layers, resolve, pushResult }
   }
 
@@ -486,7 +521,7 @@ export function createGeoToolRuntime(
     extra?: ResultLayerExtra,
   ): PushResultOutput => {
     const st = stateFor(exec.agent?.id)
-    return pushResultTo(st, () => st.layers, opLabel, geojson, inputLabel, mode, modeParams, extra)
+    return pushResultTo(st, () => st.layers, opLabel, geojson, inputLabel, mode, modeParams, extra, exec.locale ?? 'zh')
   }
 
   /**

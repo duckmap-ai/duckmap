@@ -20,6 +20,7 @@
  * - `duckdb`: local DuckDB database files (.duckdb / .db, read-only, reuses `@duckdb/node-api`)
  */
 import type { PostgisClusterConfig } from './wire-types.js'
+import { pickLocalized, type DuckMapLocale } from './locale.js'
 
 const DEFAULT_DB_CLUSTER = { askFrom: 50000, autoClusterFrom: 100000, maxLoad: 200000 } as const
 
@@ -119,11 +120,12 @@ export function normalizeCluster(raw: unknown): PostgisClusterConfig | undefined
 
 export function validateDataSourceInput(
   input: unknown,
+  locale: DuckMapLocale = 'zh',
 ): { ok: true; source: DbDataSource; password?: string } | { ok: false; message: string } {
   const raw = (input ?? {}) as Record<string, unknown>
   const typeRaw = typeof raw.type === 'string' ? raw.type.trim().toLowerCase() : 'postgresql'
   if (typeRaw !== 'postgresql' && typeRaw !== 'duckdb') {
-    return { ok: false, message: '数据库类型仅支持 postgresql 或 duckdb' }
+    return { ok: false, message: pickLocalized(locale, '数据库类型仅支持 postgresql 或 duckdb', 'Database type must be postgresql or duckdb') }
   }
   const type: DbSourceType = typeRaw
   const rawId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : ''
@@ -138,7 +140,7 @@ export function validateDataSourceInput(
 
   if (type === 'duckdb') {
     const filePath = typeof raw.filePath === 'string' ? raw.filePath.trim().slice(0, 1000) : ''
-    if (!filePath) return { ok: false, message: '请填写 DuckDB 数据库文件路径' }
+    if (!filePath) return { ok: false, message: pickLocalized(locale, '请填写 DuckDB 数据库文件路径', 'Please enter the DuckDB database file path') }
     const fallbackName = filePath.split(/[\\/]/).pop() || 'DuckDB'
     return {
       ok: true,
@@ -160,7 +162,10 @@ export function validateDataSourceInput(
   const portNum = Number(raw.port)
   const port = Number.isInteger(portNum) && portNum > 0 && portNum <= 65535 ? portNum : 5432
   if (!host || !database) {
-    return { ok: false, message: 'PostgreSQL 至少需要填写主机地址与数据库名' }
+    return {
+      ok: false,
+      message: pickLocalized(locale, 'PostgreSQL 至少需要填写主机地址与数据库名', 'PostgreSQL requires both host and database name'),
+    }
   }
   return {
     ok: true,

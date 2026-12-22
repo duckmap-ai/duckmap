@@ -8,9 +8,10 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch, getApiLocale } from './api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
-import type { CatalogMapService } from '@duckmap/shared/map-services-catalog'
+import { catalogServiceDisplayName, type CatalogMapService } from '@duckmap/shared/map-services-catalog'
 import { sessionUrl } from './sessionUrl.js'
 import { showFileEntryToast } from './file-entry.js'
 import type { WebgisT } from './webgis-i18n.js'
@@ -72,7 +73,7 @@ export function AddOnlineServiceModal({
   useEffect(() => {
     if (!open || tab !== 'wms') return
     let cancelled = false
-    fetch('/webgis/map-services', { cache: 'no-store' })
+    apiFetch('/webgis/map-services', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((body: { catalog?: CatalogMapService[] } | null) => {
         if (cancelled || !Array.isArray(body?.catalog)) return
@@ -105,7 +106,7 @@ export function AddOnlineServiceModal({
         else if (t3Provider === 'cesium-ion') payload.ionAssetId = Number(t3IonId.trim())
         else if (t3Provider === 'local') payload.path = t3Path.trim()
 
-        const res = await fetch(sessionUrl(sessionId, '/webgis/tile3d/add'), {
+        const res = await apiFetch(sessionUrl(sessionId, '/webgis/tile3d/add'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload),
@@ -127,7 +128,7 @@ export function AddOnlineServiceModal({
         ...(layerName.trim() ? { name: layerName.trim() } : {}),
         ...(tab === 'wms' ? { rasterKind, tileSize: Number(tileSize) || 256, opacity: Number(opacity) || 0.9 } : {}),
       }
-      const res = await fetch(sessionUrl(sessionId, '/webgis/online/add'), {
+      const res = await apiFetch(sessionUrl(sessionId, '/webgis/online/add'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
@@ -223,7 +224,7 @@ export function AddOnlineServiceModal({
                     const hit = catalogServices.find((s) => s.id === e.target.value)
                     if (!hit) return
                     setUrlInput(hit.url)
-                    setLayerName(hit.name)
+                    setLayerName(catalogServiceDisplayName(hit, getApiLocale()))
                     setRasterKind(hit.protocol === 'wms' || hit.protocol === 'wmts' ? hit.protocol : 'xyz')
                     setTileSize(String(hit.tileSize ?? 256))
                   }}
@@ -231,7 +232,7 @@ export function AddOnlineServiceModal({
                   <option value="">{t('addOnline.pickCatalogPh')}</option>
                   {catalogServices.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} ({(s.protocol ?? 'xyz').toUpperCase()})
+                      {catalogServiceDisplayName(s, getApiLocale())} ({(s.protocol ?? 'xyz').toUpperCase()})
                     </option>
                   ))}
                 </select>

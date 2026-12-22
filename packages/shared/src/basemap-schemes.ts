@@ -22,6 +22,7 @@ import {
   catalogServiceToBaseMapDef,
   type CatalogMapService,
 } from './map-services-catalog.js'
+import { pickLocalized, type DuckMapLocale } from './locale.js'
 
 export const DEFAULT_SCHEME_ID = 'default'
 export const DEFAULT_SCHEME_NAME = '中文默认方案'
@@ -95,14 +96,22 @@ export function nextSchemeId(): string {
 export function validateBasemapSchemeInput(
   input: unknown,
   validServiceIds?: ReadonlySet<string>,
+  locale: DuckMapLocale = 'zh',
 ): { ok: true; scheme: BasemapScheme } | { ok: false; message: string } {
   const raw = (input ?? {}) as Record<string, unknown>
   const rawId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : ''
   if (isPresetSchemeId(rawId)) {
-    return { ok: false, message: '预设方案不可修改，请复制为新方案后再编辑' }
+    return {
+      ok: false,
+      message: pickLocalized(
+        locale,
+        '预设方案不可修改，请复制为新方案后再编辑',
+        'Preset schemes are read-only. Duplicate this scheme to edit it.',
+      ),
+    }
   }
   const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : ''
-  if (!name) return { ok: false, message: '方案名称不能为空' }
+  if (!name) return { ok: false, message: pickLocalized(locale, '方案名称不能为空', 'Scheme name is required') }
 
   const rawIds = Array.isArray(raw.serviceIds) ? raw.serviceIds : []
   const seen = new Set<string>()
@@ -117,10 +126,24 @@ export function validateBasemapSchemeInput(
   }
 
   if (serviceIds.length < MIN_SCHEME_SERVICES) {
-    return { ok: false, message: `方案至少需要包含 ${MIN_SCHEME_SERVICES} 个地图服务` }
+    return {
+      ok: false,
+      message: pickLocalized(
+        locale,
+        `方案至少需要包含 ${MIN_SCHEME_SERVICES} 个地图服务`,
+        `A scheme must include at least ${MIN_SCHEME_SERVICES} map service(s)`,
+      ),
+    }
   }
   if (serviceIds.length > MAX_SCHEME_SERVICES) {
-    return { ok: false, message: `每个方案最多只能组合 ${MAX_SCHEME_SERVICES} 个地图服务` }
+    return {
+      ok: false,
+      message: pickLocalized(
+        locale,
+        `每个方案最多只能组合 ${MAX_SCHEME_SERVICES} 个地图服务`,
+        `A scheme can include at most ${MAX_SCHEME_SERVICES} map services`,
+      ),
+    }
   }
 
   return {

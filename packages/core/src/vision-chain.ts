@@ -32,6 +32,7 @@
  */
 import type { HostRuntime } from './runtime/host-runtime.js'
 import type { ExportImageRef } from '@duckmap/shared/wire-types'
+import type { DuckMapLocale } from '@duckmap/shared/locale'
 
 /** index.ts 的 PickState 的最小结构（避免与 index.ts 循环依赖）。 / Minimal shape of index.ts's PickState (avoids a circular import of index.ts). */
 interface VisionPick {
@@ -288,20 +289,29 @@ export async function analyzeScreenshotChain(
   pick: VisionPick,
   ref: ExportImageRef,
   shot: VisionShot,
+  locale: DuckMapLocale = 'zh',
 ): Promise<VisionAnalysisResult> {
   // 红点只有用户手动点击底图时才画；捕获当前视野时图上没有任何标记， / The red dot is drawn only when the user clicked the basemap; a viewport capture has no marker on the image,
   // 提示词也必须说清楚，否则模型会把画面中心当成用户指定的位置。 / so the prompt must say so, otherwise the model treats the screen center as the user's intended location.
   // ⚠️ 只给经纬度、**不给像素坐标**：像素↔经纬度换算已停止开放，报像素只会引模型去谈像素精度， / ⚠️ Provide lon/lat only, **never pixel coordinates**: pixel-to-lon/lat conversion is no longer exposed, and reporting pixels only invites talk about pixel accuracy,
   // 而实测视觉模型不具备像素测量能力（16% 图宽 ≈ 234m 误差）。视觉这边只做「识别语义」。 / while measured vision models cannot measure pixels (~234 m error at 16% of image width). This side only identifies semantics.
   const where = shot.pinned
-    ? '图中红色圆点是用户点击的关注位置，'
-    : '这张图是当前视野的捕获，**图上没有任何标记**（不要假设有红点或图钉）；画面中心'
-  const prompt = `这是用户地图的截图（截图上无文字坐标）。${where}`
-    + `对应经纬度 (${pick.lng.toFixed(5)}, ${pick.lat.toFixed(5)})。`
-    + '请用中文描述这张地图截图：这是什么地理区域、图上可见的地名/要素、该位置附近有什么，'
-    + '并综合判断这个位置最可能是什么地方。回答控制在 200 字以内。'
+    ? (locale === 'en'
+      ? 'The red dot marks the location the user clicked; '
+      : '图中红色圆点是用户点击的关注位置，')
+    : (locale === 'en'
+      ? 'This image is a capture of the current viewport with **no markers** (do not assume a red dot or pin); the image center '
+      : '这张图是当前视野的捕获，**图上没有任何标记**（不要假设有红点或图钉）；画面中心')
+  const prompt = locale === 'en'
+    ? `This is a screenshot of the user's map (no coordinate text appears on the image). ${where}corresponds to longitude/latitude (${pick.lng.toFixed(5)}, ${pick.lat.toFixed(5)}). `
+      + 'Describe this map screenshot in English: what geographic area this is, visible place names/features, and what is near this location; '
+      + 'then infer what place this most likely is. Keep the answer within 200 words.'
+    : `这是用户地图的截图（截图上无文字坐标）。${where}`
+      + `对应经纬度 (${pick.lng.toFixed(5)}, ${pick.lat.toFixed(5)})。`
+      + '请用中文描述这张地图截图：这是什么地理区域、图上可见的地名/要素、该位置附近有什么，'
+      + '并综合判断这个位置最可能是什么地方。回答控制在 200 字以内。'
 
-  return requestScreenshotVision(runtime, vision, ref, prompt)
+  return requestScreenshotVision(runtime, vision, ref, prompt, { locale })
 }
 
 /** 单张截图的视觉调用，供地图描述和结构化目标定位共用。 / Vision call for a single screenshot, shared by map description and structured target locating. */
@@ -310,8 +320,9 @@ export async function requestScreenshotVision(
   vision: VisionConfig | null,
   ref: ExportImageRef,
   prompt: string,
-  options: { system?: string; maxTokens?: number; timeoutMs?: number; signal?: AbortSignal } = {},
+  options: { system?: string; maxTokens?: number; timeoutMs?: number; signal?: AbortSignal; locale?: DuckMapLocale } = {},
 ): Promise<VisionAnalysisResult> {
+  const locale = options.locale ?? 'zh'
   const resolveCredential = (env: string) => resolveCredentialValue(runtime, env)
   const deadline = createDeadline(options.timeoutMs ?? DEFAULT_VISION_TASK_TIMEOUT_MS)
   const maxTokens = options.maxTokens ?? VISION_MAX_TOKENS
@@ -322,7 +333,7 @@ export async function requestScreenshotVision(
   const httpCall = (provider: HttpVisionProvider): (signal: AbortSignal) => Promise<string> => {
     return async (signal) => {
       const data = await runtime.workspace.readExportImage?.(ref)
-      if (!data) throw new Error("无法读取截图数据")
+      if (!data) throw Object.assign(new Error('无法读取截图数据'), { messageEn: 'Cannot read screenshot data' })
       const msgs = buildOpenAIVisionMessages(data, ref.mediaType ?? ref.mimeType ?? 'image/png', prompt)
       if (options.system) msgs.unshift({ role: 'system', content: options.system })
       return callOpenAICompatible(provider, msgs, {
@@ -382,7 +393,7 @@ export async function requestScreenshotVision(
     code: failureCodeFor(kinds),
     attempted,
     reason: failures.length > 0
-      ? failures.map((f) => `${f.label}: ${f.kind}`).join('；')
-      : 'no vision backend configured',
+      ? failures.map((f) => `${f.label}: ${f.kind}`).join(locale === 'en' ? '; ' : '；')
+      : (locale === 'en' ? 'no vision backend configured' : '未配置视觉后端'),
   }
 }

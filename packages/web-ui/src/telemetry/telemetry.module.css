@@ -12,8 +12,8 @@
   margin: 8px 0 12px;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(148, 163, 184, 0.06);
+  border: 1px solid var(--dm-border, rgba(148, 163, 184, 0.22));
+  background: var(--dm-surface-subtle, rgba(148, 163, 184, 0.06));
   font-size: 12px;
   line-height: 1.5;
 }
@@ -34,7 +34,7 @@
   gap: 8px;
   flex-wrap: wrap;
   padding: 8px 0;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  border-top: 1px solid var(--dm-divider, rgba(148, 163, 184, 0.16));
 }
 
 .uidCode {
@@ -50,14 +50,14 @@
 }
 
 .dangerBtn {
-  border-color: rgba(239, 68, 68, 0.45) !important;
-  color: #ef4444 !important;
+  border-color: var(--dm-danger-border, rgba(239, 68, 68, 0.45)) !important;
+  color: var(--dm-danger, #ef4444) !important;
 }
 
 .feedbackDivider {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  border-top: 1px solid var(--dm-divider, rgba(148, 163, 184, 0.18));
 }
 
 .feedbackRow {
@@ -72,7 +72,7 @@
   height: 32px;
   padding: 0 8px;
   border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.32);
+  border: 1px solid var(--dm-border-strong, rgba(148, 163, 184, 0.32));
   background: transparent;
   color: inherit;
   font: inherit;
@@ -87,7 +87,7 @@
 
 .ratingBtn {
   appearance: none;
-  border: 1px solid rgba(148, 163, 184, 0.3);
+  border: 1px solid var(--dm-border-strong, rgba(148, 163, 184, 0.3));
   background: transparent;
   color: inherit;
   border-radius: 5px;
@@ -98,9 +98,9 @@
 }
 
 .ratingBtnActive {
-  border-color: #f59e0b;
-  background: rgba(245, 158, 11, 0.18);
-  color: #f59e0b;
+  border-color: var(--dm-amber-border, #f59e0b);
+  background: var(--dm-amber-bg, rgba(245, 158, 11, 0.18));
+  color: var(--dm-amber, #f59e0b);
   font-weight: 600;
 }
 
@@ -111,7 +111,7 @@
   resize: vertical;
   padding: 8px 10px;
   border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.32);
+  border: 1px solid var(--dm-border-strong, rgba(148, 163, 184, 0.32));
   background: transparent;
   color: inherit;
   font: inherit;
@@ -121,15 +121,24 @@
 
 .feedbackOk {
   font-size: 12px;
-  color: #16a34a;
+  color: var(--dm-success, #34d399);
   margin: 4px 0 0;
+}
+
+.dangerBtn:focus-visible,
+.feedbackSelect:focus-visible,
+.ratingBtn:focus-visible,
+.feedbackTextarea:focus-visible,
+.firstRunBtn:focus-visible {
+  outline: 2px solid var(--dm-accent, #0a84ff);
+  outline-offset: 2px;
 }
 
 /* 首次进入 Web 地图窗口的非模态一次性提示条 / One-time non-modal notice on first entry into the Web Map window */
 .firstRunNotice {
   position: absolute;
   left: 50%;
-  bottom: 18px;
+  bottom: 48px;
   transform: translateX(-50%);
   z-index: 25;
   width: min(440px, calc(100% - 32px));
@@ -167,8 +176,8 @@
   appearance: none;
   padding: 5px 12px;
   border-radius: 6px;
-  border: 1px solid var(--dm-accent-bg, #2563eb);
-  background: var(--dm-accent-bg, #2563eb);
+  border: 1px solid var(--dm-accent-bg, #0a84ff);
+  background: var(--dm-accent-bg, #0a84ff);
   color: #ffffff;
   font: inherit;
   font-size: 12px;
@@ -177,7 +186,7 @@
 }
 
 .firstRunBtn:hover:not(:disabled) {
-  background: var(--dm-accent-bg-hover, #1d4ed8);
+  background: var(--dm-accent-bg-hover, #2997ff);
 }
 
 .firstRunBtn:disabled {

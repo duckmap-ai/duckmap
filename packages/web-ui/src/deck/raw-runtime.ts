@@ -23,6 +23,7 @@
  * 网络拉取、setTimeout、map.getZoom 等副作用仍留在 controller。
  * Boundary: imports only types and pure helpers; network fetches, timers, and map access stay in DeckController.
  */
+import { apiFetch } from '../api-client.js'
 import type { Table } from 'apache-arrow'
 import type { GeoArrowSpec } from '../geoarrow-charts.js'
 import type { LayerSummary } from '../gis-types.js'
@@ -101,7 +102,7 @@ export function layerBboxOf(s: LayerSummary): Bbox | null {
   return { west, south, east, north }
 }
 
-/** 收益门控：true = 本层值得走视口裁剪；false = 走旧全档位（bbox=null，与 v1 之前一致）。 / Benefit gate: true to apply viewport culling, false to use full-tier fetch (`bbox=null`). */
+/** 收益门控：true = 本层值得走视口裁剪；false = 走旧全档位（bbox=null，与 v1 之前一致）。 / Benefit gate: true to apply viewport culling, false to use full-tier apiFetch (`bbox=null`). */
 export function shouldCull(s: LayerSummary, view: Bbox, zoom: number): boolean {
   return shouldViewportCull(view, layerBboxOf(s), zoom)
 }

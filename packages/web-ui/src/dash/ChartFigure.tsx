@@ -12,6 +12,7 @@
  */
 import type { JSX, ReactNode } from 'react'
 import { useMemo } from 'react'
+import { uiText } from '../ui-locale.js'
 import styles from './dash.module.css'
 
 export type ChartFigureKind = 'bar' | 'line' | 'scatter' | 'pie'
@@ -111,7 +112,7 @@ function buildPieSeries(rows: unknown[][], labelIdx: number, valueIdx: number, l
   if (sorted.length <= limit) return sorted.map(([label, value]) => ({ label, value }))
   const head = sorted.slice(0, limit - 1).map(([label, value]) => ({ label, value }))
   const rest = sorted.slice(limit - 1).reduce((s, [, v]) => s + v, 0)
-  head.push({ label: '其他', value: rest })
+  head.push({ label: uiText('其他', 'Other'), value: rest })
   return head
 }
 

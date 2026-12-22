@@ -47,7 +47,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_open_workbench',
     description:
-      'Open or return the live local DuckMap WebGIS Workbench URL (MapLibre + Deck.gl + SQL Console + Symbology + Map Export). Use mode="desktop" (default) to launch in the full system browser, or mode="embedded" to get a compact embed-ready URL (?embed=1) for Agent/Harness sidebars or WebViews without popping a separate browser window.',
+      'Open or return the live local DuckMap WebGIS Workbench URL (MapLibre + Deck.gl + SQL Console + Symbology + Map Export). Use mode="desktop" (default) for a full-page workbench, or mode="embedded" to get a compact embed-ready URL (?embed=1) for Agent/Harness sidebars or WebViews. In DSH host sessions the system browser is never launched because DSH handles the URL in its built-in sidebar browser; share the returned workbenchUrl with the user instead of retrying a system-browser launch.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -62,7 +62,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
         },
         openInBrowser: {
           type: 'boolean',
-          description: 'Whether to launch the URL in the system browser (defaults to true for desktop mode, false for embedded mode).',
+          description: 'Whether to launch the URL in the system browser (defaults to true for desktop mode, false for embedded mode). Ignored in DSH host sessions, where the built-in sidebar browser is used instead.',
         },
         topbar: {
           type: 'boolean',
@@ -133,7 +133,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
         },
         openInBrowser: {
           type: 'boolean',
-          description: 'Whether to launch the target canvas URL in the system browser.',
+          description: 'Whether to launch the target canvas URL in the system browser. Ignored in DSH host sessions, where the built-in sidebar browser is used instead.',
         },
       },
       required: ['action'],
@@ -178,8 +178,8 @@ export function extractHostContext(rawArgs: Record<string, unknown>): {
   const rec = raw as Record<string, unknown>
   const cwd = typeof rec.cwd === 'string' ? rec.cwd.trim() : ''
   const workspaceUnavailable = rec.workspaceAvailable === false
-  if (!cwd && !workspaceUnavailable) return { hostContext: null, cleanArgs }
   const host = typeof rec.host === 'string' && rec.host.trim() ? rec.host.trim() : undefined
+  if (!cwd && !workspaceUnavailable && !host) return { hostContext: null, cleanArgs }
   const sessionId = typeof rec.sessionId === 'string' && rec.sessionId.trim() ? rec.sessionId.trim() : undefined
   const workspaceId = typeof rec.workspaceId === 'string' && rec.workspaceId.trim() ? rec.workspaceId.trim() : undefined
   return {
@@ -296,6 +296,13 @@ export async function createDuckMapMcpServer(
     if (!lastHostWorkdir) return
     workbench.bindHostWorkdir(lastHostWorkdir, sessionId)
   }
+  const hostBrowserResultFields = (): Record<string, unknown> =>
+    workbench.isSystemBrowserSuppressed()
+      ? {
+          openInBrowserSuppressed: true,
+          browserHint: 'This host uses its built-in sidebar browser; system browser launch was suppressed. Return workbenchUrl to the user as a clickable link instead of retrying a system-browser launch.',
+        }
+      : {}
 
   const mcpServer = new Server(
     {
@@ -329,6 +336,7 @@ export async function createDuckMapMcpServer(
       })
       const { hostContext, cleanArgs } = extractHostContext(argsWithoutIdem)
       if (hostContext) {
+        if (hostContext.host) workbench.setHostKind(hostContext.host)
         if (hostContext.cwd) {
           lastHostWorkdir = hostContext.cwd
           workbench.bindHostWorkdir(hostContext.cwd)
@@ -410,6 +418,7 @@ export async function createDuckMapMcpServer(
                   activeSessionId: workbench.sessionId,
                   workbenchUrl: targetUrl,
                   openedInBrowser: launched,
+                  ...hostBrowserResultFields(),
                 }),
               },
             ],
@@ -438,6 +447,7 @@ export async function createDuckMapMcpServer(
                   activeSessionId: workbench.sessionId,
                   workbenchUrl: targetUrl,
                   openedInBrowser: launched,
+                  ...hostBrowserResultFields(),
                 }),
               },
             ],
@@ -469,6 +479,7 @@ export async function createDuckMapMcpServer(
                   activeSessionId: workbench.sessionId,
                   workbenchUrl: targetUrl,
                   openedInBrowser: launched,
+                  ...hostBrowserResultFields(),
                 }),
               },
             ],
@@ -559,6 +570,7 @@ export async function createDuckMapMcpServer(
               desktopUrl: workbench.getWorkbenchUrl({ sessionId: targetSid, mode: 'desktop' }),
               embeddedUrl: workbench.getWorkbenchUrl({ sessionId: targetSid, mode: 'embedded', topbar }),
               openedInBrowser: launched,
+              ...hostBrowserResultFields(),
               sessionId: targetSid,
               activeSessionId: workbench.sessionId,
             }),
@@ -667,6 +679,7 @@ export async function createDuckMapMcpServer(
       await ensureSessionHydrated(workbench.sessionId)
       const result = await coreTool.execute(args, {
         agent: { id: workbench.sessionId },
+        locale: opts.lang ?? 'zh',
       })
       return formatCoreToolOutput(coreTool, args, result)
     } catch (err) {

@@ -12,6 +12,7 @@
  */
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { ColumnMeta, StudioJsonValue, StudioQueryColumn } from './types.js'
+import { uiIsEn, uiText } from '../ui-locale.js'
 
 const NUMERIC_TYPE_RE = /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i
 const GEOMETRY_NAME_RE = /^(geom|geometry|the_geom|geojson|shape|wkb_geometry)$/i
@@ -328,7 +329,7 @@ export function buildPieSeries(rows: StudioJsonValue[][], labelIdx: number, valu
   if (sorted.length <= limit) return sorted.map(([label, value]) => ({ label, value }))
   const head = sorted.slice(0, limit - 1).map(([label, value]) => ({ label, value }))
   const rest = sorted.slice(limit - 1).reduce((s, [, v]) => s + v, 0)
-  head.push({ label: '其他', value: rest })
+  head.push({ label: uiText('其他', 'Other'), value: rest })
   return head
 }
 
@@ -500,12 +501,13 @@ export function buildTableInfoText(info: {
   columns?: Array<{ name: string; type: string }>
   source?: string
 }): string {
-  const lines: string[] = [`名称: ${info.sqlName}`]
-  if (info.kindLabel) lines.push(`类型: ${info.kindLabel}`)
-  if (info.source) lines.push(`来源: ${info.source}`)
-  if (info.rowCount !== undefined) lines.push(`行数: ${info.rowCount}`)
+  const en = uiIsEn()
+  const lines: string[] = [en ? `Name: ${info.sqlName}` : `名称: ${info.sqlName}`]
+  if (info.kindLabel) lines.push(en ? `Type: ${info.kindLabel}` : `类型: ${info.kindLabel}`)
+  if (info.source) lines.push(en ? `Source: ${info.source}` : `来源: ${info.source}`)
+  if (info.rowCount !== undefined) lines.push(en ? `Rows: ${info.rowCount}` : `行数: ${info.rowCount}`)
   if (info.columns && info.columns.length > 0) {
-    lines.push(`列 (${info.columns.length}):`)
+    lines.push(en ? `Columns (${info.columns.length}):` : `列 (${info.columns.length}):`)
     for (const c of info.columns) lines.push(`  - ${c.name} ${c.type}`)
   }
   return lines.join('\n')

@@ -22,6 +22,7 @@ import { copyFile, readFile } from 'node:fs/promises'
 import { isAbsolute, resolve as resolvePath } from 'node:path'
 import { writeFileAtomic } from './fs-atomic.js'
 import type { CredentialStore } from './runtime/host-runtime.js'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 import { DuckDBInstance } from '@duckdb/node-api'
 import { buildSpatialSampleQuery } from './duckdb/spatial-sampling.js'
 import wkx from 'wkx'
@@ -124,11 +125,11 @@ export interface DataSourcesManager {
   listViews(): Promise<{ defaultSourceId: string; sources: DbDataSourceView[] }>
   getSource(idOrName?: string): Promise<DbDataSource | null>
   resolvePgConfig(src: DbDataSource, overridePassword?: string): Promise<PostgisConfig>
-  testDraft(draft: DbDataSource, overridePassword?: string): Promise<{ ok: boolean; message: string }>
+  testDraft(draft: DbDataSource, overridePassword?: string, locale?: DuckMapLocale): Promise<{ ok: boolean; message: string }>
   saveSource(src: DbDataSource, opts?: { password?: string; setDefault?: boolean }): Promise<{ defaultSourceId: string; sources: DbDataSourceView[]; saved: DbDataSourceView }>
   deleteSource(id: string): Promise<{ defaultSourceId: string; sources: DbDataSourceView[] }>
   setDefault(id: string): Promise<{ defaultSourceId: string; sources: DbDataSourceView[] }>
-  listTables(sourceId?: string, refresh?: boolean): Promise<{ source: DbDataSource; tables: DbTableSummary[]; rawPgTables?: DbTableInfo[]; schemaText: string }>
+  listTables(sourceId?: string, refresh?: boolean, locale?: DuckMapLocale): Promise<{ source: DbDataSource; tables: DbTableSummary[]; rawPgTables?: DbTableInfo[]; schemaText: string }>
   queryToLayer(
     sourceId: string | undefined,
     tableFullName: string,
@@ -138,6 +139,7 @@ export interface DataSourcesManager {
       where?: string
       layerName?: string
       colorIdx?: number
+      locale?: DuckMapLocale
     },
   ): Promise<{ layer: GisLayer; rowCount: number; cluster: boolean; truncated?: boolean }>
 }
@@ -233,35 +235,35 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
       ?? null
   }
 
-  async function openDuckReadOnly(rawPath: string): Promise<{ absPath: string; db: DuckDBInstance; conn: Awaited<ReturnType<DuckDBInstance['connect']>> }> {
+  async function openDuckReadOnly(rawPath: string, locale: DuckMapLocale = 'zh'): Promise<{ absPath: string; db: DuckDBInstance; conn: Awaited<ReturnType<DuckDBInstance['connect']>> }> {
     const absPath = isAbsolute(rawPath) ? rawPath : resolvePath(process.cwd(), rawPath)
     if (!existsSync(absPath)) {
-      throw new Error(`DuckDB 文件不存在：${absPath}`)
+      throw new Error(pickLocalized(locale, `DuckDB 文件不存在：${absPath}`, `DuckDB file not found: ${absPath}`))
     }
     const db = await DuckDBInstance.create(absPath, { access_mode: 'READ_ONLY' })
     const conn = await db.connect()
     return { absPath, db, conn }
   }
 
-  async function testDraft(draft: DbDataSource, overridePassword?: string): Promise<{ ok: boolean; message: string }> {
+  async function testDraft(draft: DbDataSource, overridePassword?: string, locale: DuckMapLocale = 'zh'): Promise<{ ok: boolean; message: string }> {
     if (draft.type === 'postgresql') {
       const cfg = await resolvePgConfig(draft, overridePassword)
       const pool = createPool(cfg)
       try {
-        const res = await testConnection(pool)
+        const res = await testConnection(pool, locale)
         if (res.ok) {
-          return { ok: true, message: `连接成功：${res.version} · ${res.postgis}` }
+          return { ok: true, message: pickLocalized(locale, `连接成功：${res.version} · ${res.postgis}`, `Connected: ${res.version} · ${res.postgis}`) }
         }
         return { ok: false, message: res.message }
       } finally {
         await pool.end().catch(() => {})
       }
     }
-    if (!draft.filePath) return { ok: false, message: '缺少 DuckDB 文件路径' }
+    if (!draft.filePath) return { ok: false, message: pickLocalized(locale, '缺少 DuckDB 文件路径', 'Missing DuckDB file path') }
     let conn: Awaited<ReturnType<DuckDBInstance['connect']>> | null = null
     let db: DuckDBInstance | null = null
     try {
-      const opened = await openDuckReadOnly(draft.filePath)
+      const opened = await openDuckReadOnly(draft.filePath, locale)
       db = opened.db
       conn = opened.conn
       const reader = await conn.runAndReadAll(
@@ -269,9 +271,9 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
       )
       const rows = reader.getRowObjects() as Array<{ cnt?: number }>
       const cnt = Number(rows[0]?.cnt ?? 0)
-      return { ok: true, message: `DuckDB 连接成功（只读模式，发现 ${cnt} 张表/视图）` }
+      return { ok: true, message: pickLocalized(locale, `DuckDB 连接成功（只读模式，发现 ${cnt} 张表/视图）`, `DuckDB connected (read-only; ${cnt} table(s)/view(s) found)`) }
     } catch (err) {
-      return { ok: false, message: `DuckDB 打开失败：${err instanceof Error ? err.message : String(err)}` }
+      return { ok: false, message: pickLocalized(locale, `DuckDB 打开失败：${err instanceof Error ? err.message : String(err)}`, `Failed to open DuckDB: ${err instanceof Error ? err.message : String(err)}`) }
     } finally {
       try { conn?.closeSync() } catch { /* ignore */ }
       try { db?.closeSync() } catch { /* ignore */ }
@@ -328,9 +330,10 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
   async function listTables(
     sourceId?: string,
     refresh = false,
+    locale: DuckMapLocale = 'zh',
   ): Promise<{ source: DbDataSource; tables: DbTableSummary[]; rawPgTables?: DbTableInfo[]; schemaText: string }> {
     const src = await getSource(sourceId)
-    if (!src) throw new Error('尚未配置任何数据库源，请先在插件设置 → 「数据库源」中添加')
+    if (!src) throw new Error(pickLocalized(locale, '尚未配置任何数据库源，请先在插件设置 → 「数据库源」中添加', 'No data source is configured; add one in Settings → Data Sources'))
 
     if (src.type === 'postgresql') {
       const cached = !refresh ? pgSchemaCache.get(src.id) : undefined
@@ -369,7 +372,7 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
           columns: cols,
         }
       })
-      const schemaText = formatSchemaText(pgTables, { host: src.host, database: src.database })
+      const schemaText = formatSchemaText(pgTables, { host: src.host, database: src.database, locale })
       return { source: src, tables, rawPgTables: pgTables, schemaText }
     }
 
@@ -377,7 +380,7 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
     let conn: Awaited<ReturnType<DuckDBInstance['connect']>> | null = null
     let db: DuckDBInstance | null = null
     try {
-      const opened = await openDuckReadOnly(src.filePath ?? '')
+      const opened = await openDuckReadOnly(src.filePath ?? '', locale)
       db = opened.db
       conn = opened.conn
       // 尽量静默加载已缓存的 spatial 扩展以识别 GEOMETRY 列；离线未装时继续走基础列扫描 / Silently load the cached spatial extension when possible to recognize GEOMETRY columns; if it is not installed offline, continue with the basic column scan
@@ -521,12 +524,14 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
       where?: string
       layerName?: string
       colorIdx?: number
+      locale?: DuckMapLocale
     },
   ): Promise<{ layer: GisLayer; rowCount: number; cluster: boolean; truncated?: boolean }> {
-    const { source, tables } = await listTables(sourceId, false)
+    const locale = opts?.locale ?? 'zh'
+    const { source, tables } = await listTables(sourceId, false, locale)
     const target = tables.find((t) => t.fullName === tableFullName || `${t.schema}.${t.name}` === tableFullName || t.name === tableFullName)
-    if (!target) throw new Error(`未在数据源「${source.name}」中找到表：${tableFullName}`)
-    if (!target.hasGeometry) throw new Error(`表「${target.fullName}」不包含几何或经纬度字段`)
+    if (!target) throw new Error(pickLocalized(locale, `未在数据源「${source.name}」中找到表：${tableFullName}`, `Table not found in data source "${source.name}": ${tableFullName}`))
+    if (!target.hasGeometry) throw new Error(pickLocalized(locale, `表「${target.fullName}」不包含几何或经纬度字段`, `Table "${target.fullName}" has no geometry or longitude/latitude columns`))
 
     // 若用户配置了 WHERE 查询条件，先做严格 AST 校验与安全 SQL 编译（防止 SQL 注入）。 / When the user supplied a WHERE condition, validate it strictly against the AST and compile safe SQL first (prevents SQL injection).
     // 条件同时记为图层的「查询条件」元数据（全选条件 1=1 等同于不设条件），之后可在图层属性里查看和修改。 / The condition is also stored as the layer's "query condition" metadata (select-all 1=1 counts as no condition) and can be viewed or edited in layer properties later.
@@ -556,7 +561,7 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
     if (opts?.geometryColumn && opts.geometryColumn.trim()) {
       const want = opts.geometryColumn.trim()
       const hit = target.geometryColumns.find((g) => g.column === want)
-      if (!hit) throw new Error(`表「${target.fullName}」中未找到几何字段「${want}」`)
+      if (!hit) throw new Error(pickLocalized(locale, `表「${target.fullName}」中未找到几何字段「${want}」`, `Geometry column "${want}" not found in table "${target.fullName}"`))
       chosenGeomCol = hit
     }
 
@@ -595,7 +600,7 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
           const sel = nonGeomCols.join(', ')
           sql = `SELECT ${sel} FROM ${fq} WHERE ${lonI} IS NOT NULL AND ${latI} IS NOT NULL${extraWhere} LIMIT ${maxLoad + 1}`
         } else {
-          throw new Error(`表「${target.fullName}」无可用空间列`)
+          throw new Error(pickLocalized(locale, `表「${target.fullName}」无可用空间列`, `Table "${target.fullName}" has no usable spatial column`))
         }
 
         const qRes = await pool.query(sql)
@@ -619,7 +624,7 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
           }
           fc = { type: 'FeatureCollection', features }
         }
-        if (fc.features.length === 0) throw new Error(`表「${target.fullName}」未读取到有效空间要素`)
+        if (fc.features.length === 0) throw new Error(pickLocalized(locale, `表「${target.fullName}」未读取到有效空间要素`, `No valid spatial features were read from table "${target.fullName}"`))
         return withLayerWhere(await finalizeDbLayer(
           fc,
           opts?.layerName?.trim() || `${target.name}`,
@@ -637,7 +642,7 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
     let conn: Awaited<ReturnType<DuckDBInstance['connect']>> | null = null
     let db: DuckDBInstance | null = null
     try {
-      const opened = await openDuckReadOnly(source.filePath ?? '')
+      const opened = await openDuckReadOnly(source.filePath ?? '', locale)
       db = opened.db
       conn = opened.conn
       let spatialOk = false
@@ -727,7 +732,7 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
         }
       }
 
-      if (features.length === 0) throw new Error(`表「${target.fullName}」未读取到有效空间要素`)
+      if (features.length === 0) throw new Error(pickLocalized(locale, `表「${target.fullName}」未读取到有效空间要素`, `No valid spatial features were read from table "${target.fullName}"`))
       const fc: FeatureCollection = { type: 'FeatureCollection', features }
       return withLayerWhere(await finalizeDbLayer(
         fc,

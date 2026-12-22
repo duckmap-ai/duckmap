@@ -36,6 +36,8 @@
  * - Safe scalar function allowlist: LOWER, UPPER, LENGTH, ABS, ROUND, TRIM, COALESCE
  */
 
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
+
 const MAX_EXPR_LENGTH = 4096
 const MAX_AST_DEPTH = 64
 
@@ -87,6 +89,58 @@ export class WhereExprError extends Error {
     this.name = 'WhereExprError'
     this.pos = pos
   }
+}
+
+const WHERE_ERROR_EXACT_EN: Record<string, string> = {
+  '不支持多条语句（禁止使用分号 ";"）': 'Multiple statements are not supported (semicolon ";" is forbidden)',
+  '不支持 SQL 行注释（禁止使用 "--"）': 'SQL line comments are not supported ("--" is forbidden)',
+  '不支持 SQL 块注释（禁止使用 "/*"）': 'SQL block comments are not supported ("/*" is forbidden)',
+  '非法符号 "*/"': 'Invalid symbol "*/"',
+  '字符串字面量缺少闭合单引号 "\'"': 'String literal is missing a closing single quote "\'"',
+  '字段名缺少闭合双引号 "\\""': 'Field name is missing a closing double quote "\\""',
+  '双引号字段名不能为空': 'Quoted field name cannot be empty',
+  'IN 后必须使用括号列出取值，例如 IN (1, 2, 3)': 'IN must be followed by parenthesized values, e.g. IN (1, 2, 3)',
+  '不支持子查询（IN 中仅支持常量或表达式列表）': 'Subqueries are not supported (IN only accepts a list of constants or expressions)',
+  'IN (...) 列表不能为空': 'IN (...) list cannot be empty',
+  'BETWEEN 条件缺少 AND': 'BETWEEN condition is missing AND',
+  '不支持子查询（禁止使用 SELECT）': 'Subqueries are not supported (SELECT is forbidden)',
+  '条件表达式不完整，缺少操作数': 'Incomplete condition expression: missing operand',
+  '条件表达式不能为空': 'Condition expression cannot be empty',
+  '非法数字常量': 'Invalid numeric constant',
+  '条件表达式语法错误': 'Syntax error in the condition expression',
+  '条件表达式编译失败': 'Failed to compile the condition expression',
+}
+
+const WHERE_ERROR_PATTERNS: Array<[RegExp, (...args: string[]) => string]> = [
+  [/^数字科学计数格式错误：(.*)$/, (raw) => `Invalid scientific notation number: ${raw}`],
+  [/^非法数字字面量：(.*)$/, (raw) => `Invalid numeric literal: ${raw}`],
+  [/^存在无法识别的字符 "(.*?)"（位置 (\d+)）$/, (ch, pos) => `Unrecognized character "${ch}" (position ${pos})`],
+  [/^条件表达式嵌套层数过多（最多 (\d+) 层）$/, (n) => `Condition expression is nested too deeply (max ${n} levels)`],
+  [/^表达式末尾存在多余内容 "(.*?)"（位置 (\d+)）$/, (val, pos) => `Unexpected trailing content "${val}" (position ${pos})`],
+  [/^IS( NOT)? 后期望 NULL，实际为 "(.*?)"$/, (not, got) => `Expected NULL after IS${not ?? ''}, got "${got}"`],
+  [/^IN \(\.\.\.\) 缺少闭合右括号 "\)"（位置 (\d+)）$/, (pos) => `IN (...) is missing a closing ")" (position ${pos})`],
+  [/^缺少闭合右括号 "\)"（位置 (\d+)）$/, (pos) => `Missing closing ")" (position ${pos})`],
+  [/^不允许使用 SQL 关键字 "(.*?)"（如为字段名请用双引号包裹，例如 "(.*?)"）$/, (kw) => `SQL keyword "${kw}" is not allowed (wrap it in double quotes if it is a field name, e.g. "${kw}")`],
+  [/^不支持的函数 "(.*?)"（支持：(.*?)）$/, (fn, allowed) => `Unsupported function "${fn}" (supported: ${allowed})`],
+  [/^函数 (.*?)\(\.\.\.\) 缺少闭合右括号 "\)"$/, (fn) => `Function ${fn}(...) is missing a closing ")"`],
+  [/^函数 (.*?) 需要 (.*?) 个参数，实际传入 (\d+) 个$/, (fn, range, got) => `Function ${fn} expects ${range} arguments, got ${got}`],
+  [/^意外的关键字 "(.*?)"（位置 (\d+)）$/, (kw, pos) => `Unexpected keyword "${kw}" (position ${pos})`],
+  [/^意外的符号 "(.*?)"（位置 (\d+)）$/, (sym, pos) => `Unexpected symbol "${sym}" (position ${pos})`],
+  [/^条件表达式过长（上限 (\d+) 字符）$/, (n) => `Condition expression is too long (max ${n} characters)`],
+  [/^不支持的函数 "(.*?)"$/, (fn) => `Unsupported function "${fn}"`],
+  [/^未知字段："(.*?)"$/, (name) => `Unknown field: "${name}"`],
+]
+
+/** 将 WHERE 条件解析/编译错误本地化（英文界面使用，原始未命中保留原文）。 */
+export function localizeWhereExprMessage(message: string, locale: DuckMapLocale): string {
+  if (locale !== 'en' || !message) return message
+  const exact = WHERE_ERROR_EXACT_EN[message]
+  if (exact) return exact
+  for (const [re, fn] of WHERE_ERROR_PATTERNS) {
+    const m = re.exec(message)
+    if (m) return fn(...m.slice(1).map((x) => x ?? ''))
+  }
+  return message
 }
 
 // ---- 词法分析器 ---- / ---- Lexer ----

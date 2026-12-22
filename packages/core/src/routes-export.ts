@@ -16,6 +16,8 @@ import {
   download, exportName, json, jsonError, MAX_PICK_BODY, notFound, readBody,
 } from './http-utils.js'
 import { decodeDataUrl } from './screenshot-utils.js'
+import { fail, pickText, requestLocale, say } from './i18n.js'
+import { localizedErrorTextOr } from './runtime-error-i18n.js'
 import type { RouteApi, RouteHandler } from './route-shared.js'
 
 export const handleExportImage: RouteHandler = (req, res, _url, _pathname, _sessionId, state, api) => {
@@ -32,14 +34,14 @@ export const handleExportImage: RouteHandler = (req, res, _url, _pathname, _sess
       if (Number.isInteger(cancelSeq) && cancelSeq > 0) {
         if (state.exportRequest && state.exportRequest.seq === cancelSeq) {
           state.exportRequest = null
-          state.exportError = '用户关闭了出图弹窗，本次出图已取消'
+          state.exportError = pickText(requestLocale(req), '用户关闭了出图弹窗，本次出图已取消', 'Export dialog was closed; the export was cancelled')
         }
         return void json(res, { ok: true })
       }
       const b64 = typeof data.dataUrl === 'string' ? data.dataUrl : ''
-      if (!b64) return void jsonError(res, 400, '缺少 dataUrl')
+      if (!b64) return void fail(req, res, 400, 'EXPORT_IMAGE_INVALID', '缺少 dataUrl', 'Missing dataUrl')
       const decoded = decodeDataUrl(b64)
-      if (!decoded) return void jsonError(res, 400, 'dataUrl 需为 image/png|jpeg|webp')
+      if (!decoded) return void fail(req, res, 400, 'EXPORT_IMAGE_INVALID', 'dataUrl 需为 image/png|jpeg|webp', 'dataUrl must be image/png|jpeg|webp')
       const title = typeof data.title === 'string' ? data.title.slice(0, 120) : undefined
       const seqNum = Number(data.seq)
       const seq = Number.isInteger(seqNum) && seqNum > 0 ? seqNum : ++api.seqs.exportSeq
@@ -51,12 +53,13 @@ export const handleExportImage: RouteHandler = (req, res, _url, _pathname, _sess
         { width, height, mimeType: decoded.mediaType, title: 'webgis-export' },
       )
       const ref = delivered.ref
-      if (!ref) return void jsonError(res, 500, '导出图片存储失败')
+      if (!ref) return void fail(req, res, 500, 'EXPORT_IMAGE_FAILED', '导出图片存储失败', 'Failed to store exported image')
       state.exportImage = { id: seq, ref, width, height, title }
       if (state.exportRequest && state.exportRequest.seq === seq) state.exportRequest = null
       json(res, { ok: true, id: seq })
     } catch (err) {
-      return void jsonError(res, 400, err instanceof Error ? err.message : '出图上传失败')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '出图上传失败', 'Export upload failed')
+      fail(req, res, 400, 'EXPORT_IMAGE_FAILED', msg, msg)
     }
   })()
 }
@@ -66,14 +69,15 @@ export const handleAttachment: RouteHandler = (req, res, _url, _pathname, _sessi
   return void (async () => {
     try {
       const img = state.exportImage
-      if (!img) return void notFound(res, '还没有出图')
+      if (!img) return void notFound(res, say(req, '还没有出图', 'No exported image yet'))
       const dataBuf = await api.runtime.workspace.readExportImage?.(img.ref)
-      if (!dataBuf) return void notFound(res, '出图图片已失效')
+      if (!dataBuf) return void notFound(res, say(req, '出图图片已失效', 'Exported image is no longer available'))
       const bytes = dataBuf
       const fn = exportName(img.title && img.title.trim() ? img.title.trim() : 'webgis-export', 'png')
       download(res, bytes, fn.ascii, fn.utf8enc, 'image/png')
     } catch (err) {
-      return void jsonError(res, 500, err instanceof Error ? err.message : '读取出图失败')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '读取出图失败', 'Failed to read exported image')
+      fail(req, res, 500, 'EXPORT_IMAGE_READ_FAILED', msg, msg)
     }
   })()
 }

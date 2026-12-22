@@ -28,6 +28,19 @@ export {
   readBody,
 } from './http-utils.js'
 export {
+  fail,
+  pickText,
+  requestLocale,
+  say,
+  sayT,
+} from './i18n.js'
+export {
+  localizedErrorText,
+  localizedErrorTextOr,
+  localizeRuntimeList,
+  localizeRuntimeText,
+} from './runtime-error-i18n.js'
+export {
   resolveSessionWorkDirDetailed,
 } from './host-workdir.js'
 export {

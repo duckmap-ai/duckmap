@@ -14,6 +14,8 @@
  * Node/DOM/React dependencies, shared between server write validation and client read/write.
  */
 
+import { type DuckMapLocale } from '../locale.js'
+
 export const NB_FORMAT = 'duckmap-notebook' as const
 export const DASH_FORMAT = 'duckmap-dashboard' as const
 export const DOC_SCHEMA_VERSION = 1 as const
@@ -249,11 +251,93 @@ function isInt(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v)
 }
 
+const DOC_MESSAGE_RULES: Array<[RegExp, (...args: string[]) => string]> = [
+  [/^extensions 键名不合法$/, () => 'Invalid extensions key'],
+  [/^extensions 字符串值不合法或过长$/, () => 'Invalid or overly long extensions string value'],
+  [/^extensions 数值必须有限$/, () => 'extensions numbers must be finite'],
+  [/^extensions 仅允许 string\/number\/boolean\/null$/, () => 'extensions only allow string/number/boolean/null'],
+  [/^extensions 序列化超过 (\d+) 字节上限$/, (n) => `Serialized extensions exceed the ${n}-byte limit`],
+  [/^标题不能全为空白$/, () => 'Title cannot be blank'],
+  [/^(createdAt|updatedAt|capturedAt|ranAt) 必须是可解析的 ISO 时间$/, (n) => `${n} must be a valid ISO time`],
+  [/^列数超过 (\d+) 上限$/, (n) => `Column count exceeds the limit of ${n}`],
+  [/^列定义必须是对象$/, () => 'Column definition must be an object'],
+  [/^快照行必须是数组$/, () => 'Snapshot row must be an array'],
+  [/^快照行列数应与 columns 一致（(\d+)）$/, (n) => `Snapshot row length must match columns (${n})`],
+  [/^快照单元格字符串不合法或过长$/, () => 'Snapshot cell string is invalid or too long'],
+  [/^快照数值必须有限$/, () => 'Snapshot number must be finite'],
+  [/^快照单元格仅允许 string\/number\/boolean\/null$/, () => 'Snapshot cells only allow string/number/boolean/null'],
+  [/^elapsedMs 必须是非负有限数值$/, () => 'elapsedMs must be a non-negative finite number'],
+  [/^truncatedReason 仅支持 maxRows\/byteLimit$/, () => 'truncatedReason only supports maxRows/byteLimit'],
+  [/^快照超过 (\d+) 字节上限$/, (n) => `Snapshot exceeds the ${n}-byte limit`],
+  [/^快照总大小超过 (\d+) 字节上限$/, (n) => `Total snapshot size exceeds the ${n}-byte limit`],
+  [/^快照键名不合法$/, () => 'Invalid snapshot key'],
+  [/^快照引用了不存在的 ID：(.+)$/, (id) => `Snapshot references a missing ID: ${id}`],
+  [/^文档顶层必须是 JSON 对象$/, () => 'Document root must be a JSON object'],
+  [/^format 必须为 "(.+)"$/, (f) => `format must be "${f}"`],
+  [/^此文件由更新版本的 DuckMap 创建（schemaVersion=(.+?)）$/, (v) => `This file was created by a newer DuckMap version (schemaVersion=${v})`],
+  [/^不支持的 schemaVersion：(.+)$/, (v) => `Unsupported schemaVersion: ${v}`],
+  [/^cells 数量超过 (\d+) 上限$/, (n) => `Number of cells exceeds the limit of ${n}`],
+  [/^cell 必须是对象$/, () => 'Cell must be an object'],
+  [/^cell id 只能包含字母\/数字\/下划线\/连字符（1\.\.64）$/, () => 'cell id may only contain letters/digits/underscores/hyphens (1..64)'],
+  [/^cell id 重复：(.+)$/, (id) => `Duplicate cell id: ${id}`],
+  [/^chart 必须是对象或 null$/, () => 'chart must be an object or null'],
+  [/^chart 必须是对象$/, () => 'chart must be an object'],
+  [/^chart\.kind 仅支持 bar\/line\/scatter\/pie$/, () => 'chart.kind only supports bar/line/scatter/pie'],
+  [/^cell\.type 仅支持 markdown\/sql$/, () => 'cell.type only supports markdown/sql'],
+  [/^layout 必须是对象$/, () => 'layout must be an object'],
+  [/^layout\.w 必填（1\.\.12）$/, () => 'layout.w is required (1..12)'],
+  [/^card id 只能包含字母\/数字\/下划线\/连字符（1\.\.64）$/, () => 'card id may only contain letters/digits/underscores/hyphens (1..64)'],
+  [/^cards 数量超过 (\d+) 上限$/, (n) => `Number of cards exceeds the limit of ${n}`],
+  [/^card 必须是对象$/, () => 'Card must be an object'],
+  [/^card id 重复：(.+)$/, (id) => `Duplicate card id: ${id}`],
+  [/^card\.type 仅支持 kpi\/chart\/table\/markdown$/, () => 'card.type only supports kpi/chart/table/markdown'],
+  [/^variant 仅支持 note\/callout\/heading$/, () => 'variant only supports note/callout/heading'],
+  [/^sql 不能包含 NUL 字符$/, () => 'sql cannot contain NUL characters'],
+  [/^columns 最多 64 项$/, () => 'columns allows at most 64 entries'],
+  [/^\.sql 内容必须是字符串$/, () => '.sql content must be a string'],
+  [/^SQL 文本包含非法 Unicode 孤立代理项$/, () => 'SQL text contains invalid Unicode lone surrogates'],
+  [/^SQL 文本不能包含 NUL 字符$/, () => 'SQL text cannot contain NUL characters'],
+  [/^SQL 文本超过 (\d+) 字节上限$/, (n) => `SQL text exceeds the ${n}-byte limit`],
+  [/^缺少必填字段 (.+)$/, (p) => `Missing required field ${p}`],
+  [/^(.+) 包含非法 Unicode 孤立代理项$/, (p) => `${p} contains invalid Unicode lone surrogates`],
+  [/^(.+) 至少 (\d+) 个字符$/, (p, n) => `${p} must be at least ${n} characters`],
+  [/^(.+) 超过 (\d+) 字符上限$/, (p, n) => `${p} exceeds the ${n}-character limit`],
+  [/^(.+) 超过 (\d+) 字节上限$/, (p, n) => `${p} exceeds the ${n}-byte limit`],
+  [/^(.+) 不能为空$/, (p) => `${p} cannot be empty`],
+  [/^(.+) 必须是字符串$/, (p) => `${p} must be a string`],
+  [/^(.+) 必须是布尔值$/, (p) => `${p} must be a boolean`],
+  [/^(.+) 必须是整数$/, (p) => `${p} must be an integer`],
+  [/^(.+) 必须在 (\d+)\.\.(\d+) 之间$/, (p, a, b) => `${p} must be between ${a} and ${b}`],
+  [/^(.+) 不是合法的相对路径$/, (p) => `${p} is not a valid relative path`],
+  [/^(.+) 必须是工作区相对路径$/, (p) => `${p} must be a workspace-relative path`],
+  [/^(.+) 包含非法路径段$/, (p) => `${p} contains an invalid path segment`],
+  [/^(.+) 必须以 \.rgis 或 \.rgisx 结尾$/, (p) => `${p} must end with .rgis or .rgisx`],
+  [/^(.+) 键数量超过 (\d+) 上限$/, (p, n) => `${p} has more than ${n} keys`],
+  [/^(.+) 必须是对象$/, (p) => `${p} must be an object`],
+  [/^(.+) 必须是数组$/, (p) => `${p} must be an array`],
+  [/^(.+) 必须是字符串数组$/, (p) => `${p} must be an array of strings`],
+]
+
+/** 翻译共享文档校验消息（旧调用不传 locale 时保持中文原文）。 */
+export function localizeDocValidationMessage(message: string, locale: DuckMapLocale = 'zh'): string {
+  if (locale !== 'en' || !message) return message
+  for (const [re, fn] of DOC_MESSAGE_RULES) {
+    const m = re.exec(message)
+    if (m) return fn(...m.slice(1).map((x) => x ?? ''))
+  }
+  return message
+}
+
+function docError(locale: DuckMapLocale, path: string, code: string, zh: string): DocValidationError {
+  return { path, code, message: localizeDocValidationMessage(zh, locale) }
+}
+
 class ErrorCollector {
   readonly errors: DocValidationError[] = []
+  constructor(private readonly locale: DuckMapLocale = 'zh') {}
   add(path: string, code: string, message: string): void {
     if (this.errors.length >= 100) return
-    this.errors.push({ path, code, message })
+    this.errors.push({ path, code, message: localizeDocValidationMessage(message, this.locale) })
   }
   get ok(): boolean {
     return this.errors.length === 0
@@ -628,10 +712,11 @@ function serializeSnapshotCheck(
 const CHART_KINDS: ReadonlySet<string> = new Set(['bar', 'line', 'scatter', 'pie'])
 
 /** 校验 `.nb` 文档（未知字段忽略并按白名单重建）。 */
-export function validateNotebookDoc(raw: unknown): DocValidationResult<NotebookFile> {
-  const c = new ErrorCollector()
+export function validateNotebookDoc(raw: unknown, opts: { locale?: DuckMapLocale } = {}): DocValidationResult<NotebookFile> {
+  const locale = opts.locale ?? 'zh'
+  const c = new ErrorCollector(locale)
   if (!isPlainObject(raw)) {
-    return { ok: false, errors: [{ path: '$', code: 'FIELD_TYPE', message: '文档顶层必须是 JSON 对象' }] }
+    return { ok: false, errors: [docError(locale, '$', 'FIELD_TYPE', '文档顶层必须是 JSON 对象')] }
   }
   if (raw.format !== NB_FORMAT) {
     c.add('format', 'FIELD_INVALID', `format 必须为 "${NB_FORMAT}"`)
@@ -640,11 +725,7 @@ export function validateNotebookDoc(raw: unknown): DocValidationResult<NotebookF
     if (typeof raw.schemaVersion === 'number' && raw.schemaVersion > DOC_SCHEMA_VERSION) {
       return {
         ok: false,
-        errors: [{
-          path: 'schemaVersion',
-          code: 'UNSUPPORTED_SCHEMA_VERSION',
-          message: `此文件由更新版本的 DuckMap 创建（schemaVersion=${raw.schemaVersion}）`,
-        }],
+        errors: [docError(locale, 'schemaVersion', 'UNSUPPORTED_SCHEMA_VERSION', `此文件由更新版本的 DuckMap 创建（schemaVersion=${raw.schemaVersion}）`)],
       }
     }
     c.add('schemaVersion', 'UNSUPPORTED_SCHEMA_VERSION', `不支持的 schemaVersion：${String(raw.schemaVersion)}`)
@@ -795,10 +876,11 @@ function checkCardBase(c: ErrorCollector, raw: Record<string, unknown>, path: st
 }
 
 /** 校验 `.dash` 文档（未知字段忽略并按白名单重建）。 */
-export function validateDashboardDoc(raw: unknown): DocValidationResult<DashboardFile> {
-  const c = new ErrorCollector()
+export function validateDashboardDoc(raw: unknown, opts: { locale?: DuckMapLocale } = {}): DocValidationResult<DashboardFile> {
+  const locale = opts.locale ?? 'zh'
+  const c = new ErrorCollector(locale)
   if (!isPlainObject(raw)) {
-    return { ok: false, errors: [{ path: '$', code: 'FIELD_TYPE', message: '文档顶层必须是 JSON 对象' }] }
+    return { ok: false, errors: [docError(locale, '$', 'FIELD_TYPE', '文档顶层必须是 JSON 对象')] }
   }
   if (raw.format !== DASH_FORMAT) {
     c.add('format', 'FIELD_INVALID', `format 必须为 "${DASH_FORMAT}"`)
@@ -807,11 +889,7 @@ export function validateDashboardDoc(raw: unknown): DocValidationResult<Dashboar
     if (typeof raw.schemaVersion === 'number' && raw.schemaVersion > DOC_SCHEMA_VERSION) {
       return {
         ok: false,
-        errors: [{
-          path: 'schemaVersion',
-          code: 'UNSUPPORTED_SCHEMA_VERSION',
-          message: `此文件由更新版本的 DuckMap 创建（schemaVersion=${raw.schemaVersion}）`,
-        }],
+        errors: [docError(locale, 'schemaVersion', 'UNSUPPORTED_SCHEMA_VERSION', `此文件由更新版本的 DuckMap 创建（schemaVersion=${raw.schemaVersion}）`)],
       }
     }
     c.add('schemaVersion', 'UNSUPPORTED_SCHEMA_VERSION', `不支持的 schemaVersion：${String(raw.schemaVersion)}`)
@@ -1010,33 +1088,37 @@ export function validateDashboardDoc(raw: unknown): DocValidationResult<Dashboar
 /* 迁移 / Migration（预留）                                            */
 /* ------------------------------------------------------------------ */
 
-export function migrateNotebookDoc(raw: unknown): DocValidationResult<NotebookFile> {
-  return validateNotebookDoc(raw)
+export function migrateNotebookDoc(raw: unknown, opts: { locale?: DuckMapLocale } = {}): DocValidationResult<NotebookFile> {
+  return validateNotebookDoc(raw, opts)
 }
 
-export function migrateDashboardDoc(raw: unknown): DocValidationResult<DashboardFile> {
-  return validateDashboardDoc(raw)
+export function migrateDashboardDoc(raw: unknown, opts: { locale?: DuckMapLocale } = {}): DocValidationResult<DashboardFile> {
+  return validateDashboardDoc(raw, opts)
 }
 
 /* ------------------------------------------------------------------ */
 /* .sql 文本校验 / SQL text validation                                 */
 /* ------------------------------------------------------------------ */
 
-export function validateSqlText(text: unknown, opts: { maxBytes?: number; rejectNul?: boolean } = {}): DocValidationResult<string> {
+export function validateSqlText(
+  text: unknown,
+  opts: { maxBytes?: number; rejectNul?: boolean; locale?: DuckMapLocale } = {},
+): DocValidationResult<string> {
+  const locale = opts.locale ?? 'zh'
   const errors: DocValidationError[] = []
   if (typeof text !== 'string') {
-    errors.push({ path: '$', code: 'FIELD_TYPE', message: '.sql 内容必须是字符串' })
+    errors.push(docError(locale, '$', 'FIELD_TYPE', '.sql 内容必须是字符串'))
     return { ok: false, errors }
   }
   if (hasLoneSurrogate(text)) {
-    errors.push({ path: '$', code: 'STRING_INVALID', message: 'SQL 文本包含非法 Unicode 孤立代理项' })
+    errors.push(docError(locale, '$', 'STRING_INVALID', 'SQL 文本包含非法 Unicode 孤立代理项'))
   }
   if (opts.rejectNul !== false && text.includes('\u0000')) {
-    errors.push({ path: '$', code: 'FIELD_INVALID', message: 'SQL 文本不能包含 NUL 字符' })
+    errors.push(docError(locale, '$', 'FIELD_INVALID', 'SQL 文本不能包含 NUL 字符'))
   }
   const maxBytes = opts.maxBytes ?? MAX_SQL_FILE_BYTES
   if (utf8ByteLength(text) > maxBytes) {
-    errors.push({ path: '$', code: 'FIELD_TOO_LARGE', message: `SQL 文本超过 ${maxBytes} 字节上限` })
+    errors.push(docError(locale, '$', 'FIELD_TOO_LARGE', `SQL 文本超过 ${maxBytes} 字节上限`))
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, doc: text }
 }

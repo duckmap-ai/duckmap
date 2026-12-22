@@ -14,6 +14,7 @@ import { registerComposerPrefillHandler } from '../composer-prefill.js'
 import { createTranslator } from '../i18n/dictionary.js'
 import type { WebgisLocale } from '../i18n/keys.js'
 import { setApiBaseUrl } from '../sessionUrl.js'
+import { setApiLocale } from '../api-client.js'
 import { applyDuckmapTheme, getDuckmapTheme, type DuckmapTheme } from '../theme.js'
 import type { ClientHostBridge, ClientHostKind, ClientUiExtension } from './types.js'
 import { detectSurfaceProfile, type ConnectionState, type SurfaceProfile } from './surface-profile.js'
@@ -26,6 +27,10 @@ export interface HostBridgeProviderProps {
 }
 
 export function HostBridgeProvider({ bridge, children }: HostBridgeProviderProps) {
+  // 在子组件渲染前同步更新，避免切换语言后的首帧请求仍带旧 locale。
+  // Update before children render so the first request after a locale switch carries the new locale.
+  setApiLocale(bridge.locale)
+
   useEffect(() => {
     setApiBaseUrl(bridge.apiBaseUrl)
   }, [bridge.apiBaseUrl])

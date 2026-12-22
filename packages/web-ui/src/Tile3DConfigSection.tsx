@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from './icons/ChevronDownIcon.js'
@@ -45,7 +46,7 @@ export function Tile3DConfigSection({ t }: { t: WebgisT }): JSX.Element {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/webgis/tile3d-config', { cache: 'no-store' })
+    apiFetch('/webgis/tile3d-config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((cfg: Tile3DView) => {
         if (cancelled) return
@@ -105,7 +106,7 @@ export function Tile3DConfigSection({ t }: { t: WebgisT }): JSX.Element {
       if (saved.googleMapsApiKeySet && form.googleMapsApiKey.trim() === '') {
         payload.clearGoogle = true
       }
-      const res = await fetch('/webgis/tile3d-config', {
+      const res = await apiFetch('/webgis/tile3d-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),

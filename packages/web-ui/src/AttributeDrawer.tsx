@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from './api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import styles from './webgis.module.css'
@@ -65,7 +66,7 @@ export function AttributeDrawer(props: {
     setRows([])
     setKeys([])
     const q = `id=${encodeURIComponent(props.layer.id)}&offset=${page * PAGE}&limit=${PAGE}`
-    fetch(sessionUrl(props.sessionId, `/webgis/layer-attrs?${q}`), { cache: 'no-store' })
+    apiFetch(sessionUrl(props.sessionId, `/webgis/layer-attrs?${q}`), { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error(`status ${res.status}`)
         return res.json()

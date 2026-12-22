@@ -34,6 +34,8 @@ import type { JsonValue } from './runtime/tool-def.js'
 import type { FeatureCollection } from 'geojson'
 import { BASEMAP_LAYERS, basemapLayerCatalog, resolveBasemapLayer } from '@duckmap/shared/basemap-layers'
 import type { GeoToolRuntime } from './geo-tools-runtime.js'
+import { REMINDER_EN } from './geo-tools-runtime.js'
+import { pickLocalized } from '@duckmap/shared/locale'
 
 export function registerBasemapTools(ctx: Context, rt: GeoToolRuntime): void {
   const { COMMON, REMINDER, LAYER_RESULT_SCHEMA, text, hooks } = rt
@@ -61,23 +63,34 @@ export function registerBasemapTools(ctx: Context, rt: GeoToolRuntime): void {
     isConcurrencySafe: () => false,
     execute(args, exec) {
       const { pushResult } = rt.sess(exec)
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
+      const layerNameOf = (sp: { name: string; sourceLayer: string }): string => (locale === 'en' ? sp.sourceLayer : sp.name)
       const asked = typeof args.layer === 'string' ? args.layer.trim() : ''
       const spec = asked ? resolveBasemapLayer(asked) : null
       if (asked && !spec) {
         return Promise.resolve({
           ok: false,
-          message: `认不出要导出哪个图层：「${asked}」。可选：${basemapLayerCatalog()}。`
-            + '请换成上面其中一个名字；若用户没指定具体类别，省略 layer 参数即可导出全部（分点/线/面三个图层）。',
+          message: tr(
+            `认不出要导出哪个图层：「${asked}」。可选：${basemapLayerCatalog()}。`
+              + '请换成上面其中一个名字；若用户没指定具体类别，省略 layer 参数即可导出全部（分点/线/面三个图层）。',
+            `Unrecognized basemap layer: "${asked}". Available: ${BASEMAP_LAYERS.map((l) => `${l.sourceLayer} (${l.name})`).join(', ')}. `
+              + 'Use one of these names; if the user did not specify a category, omit the layer parameter to export everything split into point/line/polygon layers.',
+          ),
         })
       }
       if (!hooks?.exportBasemapFeatures) {
-        return Promise.resolve({ ok: false, message: '底图要素导出不可用（插件未接线）' })
+        return Promise.resolve({ ok: false, message: tr('底图要素导出不可用（插件未接线）', 'Basemap feature export is unavailable (plugin not wired)') })
       }
       if (typeof args.name === 'string' && args.name && spec && !spec.hasName) {
         return Promise.resolve({
           ok: false,
-          message: `「${spec.name}」图层不带名字属性，无法按 name 筛选。`
-            + (spec.sourceLayer === 'transportation' ? '路名在 transportation_name 图层（点名它可导出带路名的道路）。可以用 classes 按道路等级筛选。' : '请去掉 name 参数或换一个带名字的图层。'),
+          message: tr(
+            `「${spec.name}」图层不带名字属性，无法按 name 筛选。`
+              + (spec.sourceLayer === 'transportation' ? '路名在 transportation_name 图层（点名它可导出带路名的道路）。可以用 classes 按道路等级筛选。' : '请去掉 name 参数或换一个带名字的图层。'),
+            `The "${spec.sourceLayer}" layer has no name attribute, so it cannot be filtered by name. `
+              + (spec.sourceLayer === 'transportation' ? 'Road names live in the transportation_name layer (name it to export roads with names). Use classes to filter by road class.' : 'Remove the name parameter or choose a layer that has names.'),
+          ),
         })
       }
       const classes = Array.isArray(args.classes)
@@ -92,42 +105,66 @@ export function registerBasemapTools(ctx: Context, rt: GeoToolRuntime): void {
         if (!res.ok) return { ok: false, message: res.message }
         const r = res.result
         const KIND_LABEL = { point: '点', line: '线', polygon: '面' } as const
+        const KIND_LABEL_EN = { point: 'point', line: 'line', polygon: 'polygon' } as const
+        const kindLabel = (k: keyof typeof KIND_LABEL): string => (locale === 'en' ? KIND_LABEL_EN[k] : KIND_LABEL[k])
         // 指定了图层 → 一个结果图层；未指定 → 按几何分成点/线/面（最多三个） / A layer was specified -> one result layer; otherwise split by geometry into point/line/polygon (up to three).
         const outs = r.groups.map((g) => ({
           kind: g.kind,
           out: pushResult(
-            spec ? `底图-${spec.name}` : `底图-${KIND_LABEL[g.kind]}`,
+            spec
+              ? tr(`底图-${spec.name}`, `Basemap - ${spec.sourceLayer}`)
+              : tr(`底图-${KIND_LABEL[g.kind]}`, `Basemap - ${KIND_LABEL_EN[g.kind]}`),
             g.geojson as unknown as FeatureCollection,
-            spec ? spec.name : `底图${KIND_LABEL[g.kind]}要素`,
+            spec
+              ? layerNameOf(spec)
+              : tr(`底图${KIND_LABEL[g.kind]}要素`, `Basemap ${KIND_LABEL_EN[g.kind]} features`),
           ),
         }))
         const first = outs[0]
-        if (!first) return { ok: false as const, message: '底图要素提取结果为空（未生成任何图层）' }
+        if (!first) return { ok: false as const, message: tr('底图要素提取结果为空（未生成任何图层）', 'Basemap feature extraction returned no layers') }
         const total = r.groups.reduce((a, g) => a + g.featureCount, 0)
-        const segments = r.groups.map((g) => `${KIND_LABEL[g.kind]} ${g.featureCount}`).join('、')
-        const merged = typeof args.group === 'boolean' && !args.group ? '（未归并）' : '（同名已归并）'
-        const names = r.names.length ? `\n名字：${r.names.join('、')}${r.names.length >= 40 ? '…' : ''}` : ''
+        const sep = tr('、', ', ')
+        const segments = r.groups.map((g) => `${kindLabel(g.kind)} ${g.featureCount}`).join(sep)
+        const merged = typeof args.group === 'boolean' && !args.group
+          ? tr('（未归并）', ' (not merged)')
+          : tr('（同名已归并）', ' (same-name merged)')
+        const names = r.names.length ? tr(`\n名字：${r.names.join(sep)}${r.names.length >= 40 ? '…' : ''}`, `\nNames: ${r.names.join(sep)}${r.names.length >= 40 ? '…' : ''}`) : ''
         const cls = Object.keys(r.classes).length
-          ? `\n类目：${Object.entries(r.classes).map(([k, v]) => `${k} ${v}`).join('、')}`
+          ? tr(
+              `\n类目：${Object.entries(r.classes).map(([k, v]) => `${k} ${v}`).join(sep)}`,
+              `\nClasses: ${Object.entries(r.classes).map(([k, v]) => `${k} ${v}`).join(sep)}`,
+            )
           : ''
         const head = spec
-          ? `从底图图层「${spec.sourceLayer}」按当前视野导出：`
-          : `按当前视野导出底图全部内容图层（取到 ${r.usedLayers.join('、')}），按几何分成 ${r.groups.length} 个图层：`
-        // 底图瓦片按缩放级别裁剪：级别低时 POI / 建筑 等图层根本不存在。 / Basemap tiles are clipped by zoom level: at low zooms, layers like POI / building simply do not exist.
-        // 这会让"点"图层出奇地少 —— 不说明的话用户会以为是漏导了。 / This makes the "point" layer surprisingly small — without an explanation users may think features were missed.
+          ? tr(`从底图图层「${spec.sourceLayer}」按当前视野导出：`, `Exported from basemap layer "${spec.sourceLayer}" for the current view: `)
+          : tr(
+              `按当前视野导出底图全部内容图层（取到 ${r.usedLayers.join(sep)}），按几何分成 ${r.groups.length} 个图层：`,
+              `Exported all basemap content layers for the current view (got ${r.usedLayers.join(sep)}), split by geometry into ${r.groups.length} layer(s): `,
+            )
         const missing = r.missingLayers.filter((n) => ['poi', 'building', 'housenumber', 'aeroway'].includes(n))
         const zoomHint = !spec && missing.length
-          ? `\nℹ 当前缩放级别较低，底图瓦片在该级别不含这些图层：${missing.join('、')}。`
-            + '放大到城市/街区级别再导出，点要素会多很多。'
+          ? tr(
+              `\nℹ 当前缩放级别较低，底图瓦片在该级别不含这些图层：${missing.join(sep)}。放大到城市/街区级别再导出，点要素会多很多。`,
+              `\nℹ The current zoom level is low, so basemap tiles do not include these layers at this level: ${missing.join(sep)}. Zoom in to city/street level and export again for many more point features.`,
+            )
           : ''
+        const layerList = outs.map((o) => tr(`${o.out.layerId}（${KIND_LABEL[o.kind]} ${o.out.featureCount}）`, `${o.out.layerId} (${KIND_LABEL_EN[o.kind]} ${o.out.featureCount})`)).join(sep)
         return {
           ...first.out,
-          message: `${head}原始 ${r.rawCount} 个 → 去重 ${r.dedupedCount} 个 → ${total} 个要素${merged}。`
-            + `\n生成图层：${outs.map((o) => `${o.out.layerId}（${KIND_LABEL[o.kind]} ${o.out.featureCount}）`).join('、')}`
-            + (spec ? `（${segments}）` : '')
-            + `${names}${cls}${zoomHint}${r.note ? `\n⚠ ${r.note}` : ''}`
-            + '\n这是当前视野的底图数据副本，可直接用 webgis_layer_info / 统计工具 / 缓冲等继续分析。'
-            + `${REMINDER}`,
+          message: tr(
+            `${head}原始 ${r.rawCount} 个 → 去重 ${r.dedupedCount} 个 → ${total} 个要素${merged}。`
+              + `\n生成图层：${layerList}`
+              + (spec ? `（${segments}）` : '')
+              + `${names}${cls}${zoomHint}${r.note ? `\n⚠ ${r.note}` : ''}`
+              + '\n这是当前视野的底图数据副本，可直接用 webgis_layer_info / 统计工具 / 缓冲等继续分析。'
+              + `${REMINDER}`,
+            `${head}raw ${r.rawCount} → deduped ${r.dedupedCount} → ${total} feature(s)${merged}.`
+              + `\nCreated layers: ${layerList}`
+              + (spec ? ` (${segments})` : '')
+              + `${names}${cls}${zoomHint}${r.note ? `\n⚠ ${r.note}` : ''}`
+              + '\nThis is a copy of the basemap data in the current view; continue analyzing it with webgis_layer_info, statistics tools, buffers, and more.'
+              + REMINDER_EN,
+          ),
         }
       })
     },

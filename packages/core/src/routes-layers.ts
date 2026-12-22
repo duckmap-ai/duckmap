@@ -18,20 +18,24 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'n
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
-  download, exportName, headerString, json as httpJson, jsonError, jsonErrorWithDetails,
+  download, exportName, headerString, json as httpJson,
   MAX_IMPORT_BODY, MAX_IMPORT_BYTES, MAX_LAYER_ACTION_BODY, notFound, readBody,
 } from './http-utils.js'
+import { fail, requestLocale, say } from './i18n.js'
+import { localizedErrorText, localizeRuntimeList, localizeRuntimeText, localizedErrorTextOr} from './runtime-error-i18n.js'
+import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 import {
   assertExpectedRev, bumpLayersRev, CommitQueueError, parseExpectedRev, RevisionConflictError,
 } from './session-commit.js'
 import { toCsv, toGeoJSON, toShpZip } from './geo-export.js'
 import { stripBom } from './text-utils.js'
 import { loadCsvTextAsync, loadDataset, loadXlsxBuffer, parseShapefileBuffer, tryParseDeckTripsJson } from './dataset-load.js'
-import { appendLayer, makeResultLayer, normalizeFC, setDuckFilteredCounter, summarize, type GisLayer } from './geo-processing.js'
+import { appendLayer, makeResultLayer, normalizeFC, setDuckFilteredCounter, summarize, type DisplayMode, type GisLayer, type ModeParams } from './geo-processing.js'
+import { applyMode, modeLabelOf } from './geo-tools-runtime.js'
 import { moveLayerTo } from './layer-order.js'
 import { normalizeHexColor, sanitizeChartSymbol, sanitizeVisualStyle } from '@duckmap/shared/map-style-presets'
 import { buildThematic, type ClassifyMethod } from './thematic.js'
-import { parseWhereExpr, evaluateWhereExpr, collectWhereIdentifiers, compileWhereToDuckSql, DEFAULT_LAYER_WHERE, normalizeLayerWhere, parseLayerWhere, type WhereAstNode } from './where-expr.js'
+import { parseWhereExpr, evaluateWhereExpr, collectWhereIdentifiers, compileWhereToDuckSql, DEFAULT_LAYER_WHERE, localizeWhereExprMessage, normalizeLayerWhere, parseLayerWhere, type WhereAstNode } from './where-expr.js'
 import { coincidentStatsOf, DEFAULT_CLUSTER_TOLERANCE_M, isPurePointCollection } from '@duckmap/shared/coincident-cluster'
 import { getDuckDb } from './duckdb.js'
 import { ingestBigGeojson, type IngestBigResult } from './duckdb/ingestion.js'
@@ -59,7 +63,6 @@ import {
   parseDmapProjectFromPath,
   saveDmapProjectToWorkspace,
   writeDmapProjectFile,
-  LEGACY_DMAP_UNSUPPORTED_MESSAGE,
 } from './dmap-project.js'
 import { readServices } from './webgis-services-io.js'
 import { addTile3DLayerToState, isTileset3DJson } from './tile3d.js'
@@ -68,13 +71,14 @@ import { isInsideWorkspaceMaps, resolveWorkspaceMapsDir, workspaceRelativePath }
 import { inspectSource, isRegistryFormat, loadSelectedLayers } from './formats/registry.js'
 import { prepareUploadTemp, getPlan, releasePlan, sessionKeyOf, verifyPlanSource, type PlanRecord } from './formats/plan-store.js'
 import { sniffFile } from './formats/sniff.js'
-import { TileArchiveError, errMessage } from './tiles/errors.js'
+import { TileArchiveError, errMessage, localizedTileErrorMessage } from './tiles/errors.js'
 import { buildLayerFromLoadResult } from './format-layer-builder.js'
 import { MAX_BROWSER_UPLOAD_BYTES, MAX_INSPECT_BODY_BYTES, uploadLimitGuide } from '@duckmap/shared/upload-limits'
 import {
   DMAP_FILE_MAX_BYTES,
   isUnsupportedRgisFileName,
-  RGIS_OPEN_UNSUPPORTED_MESSAGE,
+  legacyDmapUnsupportedMessage,
+  rgisOpenUnsupportedMessage,
 } from '@duckmap/shared/dmap-project'
 import type { VectorTileSublayer } from './tiles/types.js'
 import { isRealPathInsideWorkspace, normalizeLocalPathInput } from './local-path.js'
@@ -101,6 +105,80 @@ const json = httpJson
 
 let layerGroupSeq = 0
 
+/** 符号系统可切换的展示方式（瓦片/栅格不在其中）。 / Display modes switchable from the symbology panel (tiles/raster excluded). */
+const LAYER_MODE_VALUES: readonly DisplayMode[] = ['points', 'plane', 'hex', 'arc', 'trips', 'wall', 'radial']
+
+/** 各展示方式允许的参数键（与客户端 display-modes.ts 保持一致）。 / Allowed param keys per display mode (kept in sync with client display-modes.ts). */
+const LAYER_MODE_PARAM_KEYS: Partial<Record<DisplayMode, readonly string[]>> = {
+  points: [],
+  plane: [],
+  hex: [],
+  radial: ['radius'],
+  arc: ['width', 'greatCircle', 'flow'],
+  trips: ['width', 'speed', 'trail', 'fadeTrail', 'basePath'],
+  wall: ['height', 'width'],
+}
+
+/** 展示方式参数白名单与范围（与客户端 display-modes.ts 保持一致）。 / Display-mode param whitelist and bounds (kept in sync with client display-modes.ts). */
+const LAYER_MODE_PARAM_RULES: Record<string, { min: number; max: number; flag?: boolean }> = {
+  radius: { min: 1, max: 5_000_000 },
+  height: { min: 1, max: 100_000 },
+  width: { min: 0, max: 50 },
+  speed: { min: 0.001, max: 10 },
+  trail: { min: 0, max: 100_000_000 },
+  fadeTrail: { min: 0, max: 1, flag: true },
+  basePath: { min: 0, max: 1, flag: true },
+  greatCircle: { min: 0, max: 1, flag: true },
+  flow: { min: 0, max: 1, flag: true },
+}
+
+function parseLayerModeParams(
+  raw: unknown,
+  mode: DisplayMode,
+  locale: DuckMapLocale = 'zh',
+): { ok: true; params: ModeParams } | { ok: false; message: string } {
+  if (raw === null || raw === undefined) return { ok: true, params: {} }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, message: pickLocalized(locale, 'modeParams 必须是数字对象', 'modeParams must be a number object') }
+  }
+  const allowed = new Set(LAYER_MODE_PARAM_KEYS[mode] ?? [])
+  const out: ModeParams = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!allowed.has(key)) continue
+    const rule = LAYER_MODE_PARAM_RULES[key]
+    if (!rule) continue
+    if (value === null || value === undefined || value === '') continue
+    const n = typeof value === 'number' ? value : typeof value === 'boolean' ? (value ? 1 : 0) : Number(value)
+    if (!Number.isFinite(n)) {
+      return { ok: false, message: pickLocalized(locale, `modeParams.${key} 必须是数字`, `modeParams.${key} must be a number`) }
+    }
+    out[key] = rule.flag ? (n ? 1 : 0) : Math.min(rule.max, Math.max(rule.min, n))
+  }
+  return { ok: true, params: out }
+}
+
+/** 地图工程导出/加载错误本地化。 / Localize map project export/load errors. */
+function localizedDmapExportError(err: DmapExportError, locale: DuckMapLocale): string {
+  if (err.code === 'LEGACY_FORMAT_UNSUPPORTED') return legacyDmapUnsupportedMessage(locale)
+  if (err.code === 'RGIS_FORMAT_UNSUPPORTED') return rgisOpenUnsupportedMessage(locale)
+  if (err.code === 'DMAP_FILE_TOO_LARGE') {
+    return pickLocalized(locale, err.message, 'The .dmap file exceeds the 32 MiB limit; use .dmapkg instead.')
+  }
+  return err.message
+}
+
+/** 会话提交锁错误本地化。 / Localize session commit lock errors. */
+function commitErrorText(err: RevisionConflictError | CommitQueueError, locale: DuckMapLocale): string {
+  if (locale !== 'en') return err.message
+  if (err instanceof RevisionConflictError) {
+    return 'Layer state was updated by another operation; refresh to the latest version.'
+  }
+  if (err.code === 'COMMIT_QUEUE_FULL') return 'Too many concurrent writes in this session (queue limit reached); retry later.'
+  if (err.code === 'COMMIT_QUEUE_TIMEOUT') return 'Timed out waiting for session state commit; retry later.'
+  if (err.code === 'COMMIT_QUEUE_DISPOSED') return 'Session closed; pending state commit was cancelled.'
+  return err.message
+}
+
 function sanitizeExportFileBase(raw: string, fallback: string): string {
   const cleaned = raw.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\.(geojson|json|csv|zip|shp)$/i, '')
   return (cleaned || fallback).slice(0, 80)
@@ -119,21 +197,122 @@ function formatErrorStatus(err: TileArchiveError): number {
   return 400
 }
 
-function sendFormatError(res: import('node:http').ServerResponse, err: unknown): void {
+function sendFormatError(req: Parameters<RouteHandler>[0], res: import('node:http').ServerResponse, err: unknown): void {
   if (err instanceof TileArchiveError) {
-    jsonError(res, formatErrorStatus(err), err.message, err.code)
+    const msg = localizedTileErrorMessage(err, requestLocale(req))
+    fail(req, res, formatErrorStatus(err), err.code, msg, msg)
     return
   }
   if (err instanceof DmapExportError) {
-    jsonError(res, 400, err.message, err.code)
+    const locale = requestLocale(req)
+    fail(req, res, 400, err.code, localizedDmapExportError(err, locale), localizedDmapExportError(err, locale))
     return
   }
-  const msg = errMessage(err)
-  if (/不存在|找不到/.test(msg)) {
-    jsonError(res, 404, msg, 'FILE_NOT_FOUND')
+  const locale = requestLocale(req)
+  const raw = errMessage(err)
+  const msg = localizedErrorText(err, locale)
+  if (/不存在|找不到|not found/i.test(raw)) {
+    fail(req, res, 404, 'FILE_NOT_FOUND', msg, msg)
     return
   }
-  jsonError(res, 400, msg)
+  fail(req, res, 400, undefined, msg, msg)
+}
+
+/** 边界处本地化 inspect / 加载结果 / 工程应用结果中的提示与消息。 */
+function localizeInspectPayload<T>(inspect: T, locale: DuckMapLocale): T {
+  if (locale !== 'en' || !inspect || typeof inspect !== 'object') return inspect
+  const o = inspect as Record<string, unknown>
+  const out: Record<string, unknown> = { ...o }
+  if (Array.isArray(o.warnings)) out.warnings = o.warnings.map((x) => (typeof x === 'string' ? localizeRuntimeText(x, locale) : x))
+  if (Array.isArray(o.skipped)) {
+    out.skipped = o.skipped.map((x) => (x && typeof x === 'object' ? { ...(x as Record<string, unknown>), reason: localizeRuntimeText(String((x as Record<string, unknown>).reason ?? ''), locale) } : x))
+  }
+  if (Array.isArray(o.layers)) {
+    out.layers = o.layers.map((x) => {
+      if (!x || typeof x !== 'object') return x
+      const l = { ...(x as Record<string, unknown>) }
+      if (typeof l.note === 'string') l.note = localizeRuntimeText(l.note, locale)
+      if (typeof l.reason === 'string') l.reason = localizeRuntimeText(l.reason, locale)
+      return l
+    })
+  }
+  return out as T
+}
+
+function localizeLoadResultPayload<T>(result: T, locale: DuckMapLocale): T {
+  if (locale !== 'en' || !result || typeof result !== 'object') return result
+  const o = result as Record<string, unknown>
+  const out: Record<string, unknown> = { ...o }
+  if (Array.isArray(o.warnings)) out.warnings = o.warnings.map((x) => (typeof x === 'string' ? localizeRuntimeText(x, locale) : x))
+  if (typeof o.message === 'string') out.message = localizeRuntimeText(o.message, locale)
+  if (Array.isArray(o.skipped)) {
+    out.skipped = o.skipped.map((x) => (x && typeof x === 'object' ? { ...(x as Record<string, unknown>), reason: localizeRuntimeText(String((x as Record<string, unknown>).reason ?? ''), locale) } : x))
+  }
+  if (Array.isArray(o.failed)) {
+    out.failed = o.failed.map((x) => (x && typeof x === 'object' ? { ...(x as Record<string, unknown>), message: localizeRuntimeText(String((x as Record<string, unknown>).message ?? ''), locale) } : x))
+  }
+  return out as T
+}
+
+function localizeAppliedProject<T>(applied: T, locale: DuckMapLocale): T {
+  if (locale !== 'en' || !applied || typeof applied !== 'object') return applied
+  const o = applied as Record<string, unknown>
+  const deps = Array.isArray(o.externalDependencies)
+    ? o.externalDependencies.map((d) => (d && typeof d === 'object' && typeof (d as Record<string, unknown>).reason === 'string'
+      ? { ...(d as Record<string, unknown>), reason: localizeRuntimeText(String((d as Record<string, unknown>).reason), locale) }
+      : d))
+    : undefined
+  return {
+    ...o,
+    ...(Array.isArray(o.notices) ? { notices: localizeRuntimeList(o.notices as string[], locale) } : {}),
+    ...(typeof o.message === 'string' ? { message: localizeRuntimeText(o.message, locale) } : {}),
+    ...(deps ? { externalDependencies: deps } : {}),
+  } as T
+}
+
+function localizeSavedProject<T extends { notices?: string[]; message?: string; externalDependencies?: unknown[] }>(saved: T, locale: DuckMapLocale): T {
+  if (locale !== 'en') return saved
+  const deps = Array.isArray(saved.externalDependencies)
+    ? saved.externalDependencies.map((d) => (d && typeof d === 'object' && typeof (d as Record<string, unknown>).reason === 'string'
+      ? { ...(d as Record<string, unknown>), reason: localizeRuntimeText(String((d as Record<string, unknown>).reason), locale) }
+      : d))
+    : undefined
+  return {
+    ...saved,
+    ...(saved.notices ? { notices: localizeRuntimeList(saved.notices, locale) } : {}),
+    ...(typeof saved.message === 'string' ? { message: localizeRuntimeText(saved.message, locale) } : {}),
+    ...(deps ? { externalDependencies: deps } : {}),
+  }
+}
+
+function localizeDmapPlan<T>(plan: T, locale: DuckMapLocale): T {
+  if (locale !== 'en' || !plan || typeof plan !== 'object') return plan
+  const o = plan as Record<string, unknown>
+  const loc = (v: unknown): unknown => (typeof v === 'string' ? localizeRuntimeText(v, locale) : v)
+  const items = Array.isArray(o.items)
+    ? o.items.map((it) => (it && typeof it === 'object'
+      ? {
+          ...(it as Record<string, unknown>),
+          ...((it as Record<string, unknown>).label !== undefined ? { label: loc((it as Record<string, unknown>).label) } : {}),
+          ...((it as Record<string, unknown>).reason !== undefined ? { reason: loc((it as Record<string, unknown>).reason) } : {}),
+        }
+      : it))
+    : undefined
+  const bigLayers = Array.isArray(o.bigLayers)
+    ? o.bigLayers.map((it) => (it && typeof it === 'object'
+      ? {
+          ...(it as Record<string, unknown>),
+          ...((it as Record<string, unknown>).detail !== undefined ? { detail: loc((it as Record<string, unknown>).detail) } : {}),
+        }
+      : it))
+    : undefined
+  return {
+    ...o,
+    ...(items ? { items } : {}),
+    ...(bigLayers ? { bigLayers } : {}),
+    ...(typeof o.dmapBlockedReason === 'string' ? { dmapBlockedReason: localizeRuntimeText(o.dmapBlockedReason, locale) } : {}),
+    ...(Array.isArray(o.notices) ? { notices: localizeRuntimeList(o.notices as string[], locale) } : {}),
+  } as T
 }
 
 /** 统一响应 handleImport / handleLoadLocal 的格式管道加载（needs_selection / 多图层 push / 部分失败）。 */
@@ -146,16 +325,18 @@ async function respondWithFormatPlan(opts: {
   layer?: string
   layers?: string[]
   sourceCrs?: string
+  locale?: DuckMapLocale
 }): Promise<void> {
   const { res, state, api, sessionId, plan } = opts
   const inspect = plan.inspect
   const hasSelection = !!opts.layer || !!(opts.layers && opts.layers.length > 0)
+  const locale = opts.locale ?? 'zh'
   if (inspect.exceedsThreshold && !hasSelection) {
-    json(res, { ...inspect, ok: true, status: 'needs_selection' })
+    json(res, { ...localizeInspectPayload(inspect, locale), ok: true, status: 'needs_selection' })
     return
   }
   const engine = getDuckDb()
-  const result = await loadSelectedLayers(engine, {
+  const rawResult = await loadSelectedLayers(engine, {
     inspect,
     realPath: plan.realPath,
     fileName: plan.fileName,
@@ -170,7 +351,7 @@ async function respondWithFormatPlan(opts: {
   })
   const pushed: GisLayer[] = []
   try {
-    for (const lr of result.layers) {
+    for (const lr of rawResult.layers) {
       const id = `import_${++api.seqs.importSeq}`
       const layer = buildLayerFromLoadResult({
         id,
@@ -187,22 +368,23 @@ async function respondWithFormatPlan(opts: {
   }
   releasePlan(plan.runId, { removeTemp: true })
   api.bumpActivateGis(sessionId)
+  const localizedResult = localizeLoadResultPayload(rawResult, locale)
   const summaries = pushed.map((l) => summarize(l))
   const first = pushed[0]!
   json(res, {
     ok: true,
     status: 'loaded',
-    format: result.format,
+    format: localizedResult.format,
     layers: summaries,
     layerId: first.id,
     name: first.name,
     featureCount: first.featureCount,
     bbox: first.bbox,
     ...(first.tile ? { tile: summaries[0]?.tile } : {}),
-    skipped: result.skipped,
-    warnings: result.warnings,
-    failed: result.failed,
-    message: result.message,
+    skipped: localizedResult.skipped,
+    warnings: localizedResult.warnings,
+    failed: localizedResult.failed,
+    message: localizedResult.message,
   })
 }
 
@@ -212,18 +394,19 @@ export const handleInspectFile: RouteHandler = (req, res, _url, _pathname, sessi
     try {
       let raw: string
       try { raw = await readBody(req, MAX_INSPECT_BODY_BYTES) } catch (e) {
-        return void jsonError(res, 400, e instanceof Error ? e.message : '请求体无效')
+        const msg = localizedErrorTextOr(e, requestLocale(req), '请求体无效', 'Invalid request body')
+        return void fail(req, res, 400, 'BAD_REQUEST', msg, msg)
       }
       const data = JSON.parse(raw || '{}') as { path?: unknown; workspaceOnly?: unknown }
       const inputPath = typeof data.path === 'string' ? data.path.trim() : ''
-      if (!inputPath) return void jsonError(res, 400, '缺少文件路径 path', 'INVALID_REQUEST')
+      if (!inputPath) return void fail(req, res, 400, 'INVALID_REQUEST', '缺少文件路径 path', 'Missing file path (path)')
       const workspaceOnly = data.workspaceOnly === true
-      const resolved = await resolveSessionFilePath(inputPath, sessionId, api)
+      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, requestLocale(req))
       let workDir: string | null = null
       if (workspaceOnly) {
         workDir = (await api.runtime.workspace.resolveWorkdir(sessionId)) ?? null
         if (!workDir || !(await isRealPathInsideWorkspace(workDir, resolved))) {
-          return void jsonError(res, 403, '仅允许加载当前工作区内的文件', 'PATH_OUTSIDE_WORKSPACE')
+          return void fail(req, res, 403, 'PATH_OUTSIDE_WORKSPACE', '仅允许加载当前工作区内的文件', 'Only files inside the current workspace can be loaded')
         }
       }
       const info = await inspectSource(getDuckDb(), resolved, {
@@ -236,9 +419,9 @@ export const handleInspectFile: RouteHandler = (req, res, _url, _pathname, sessi
         displayPath: resolved,
         fileName: basename(resolved),
       })
-      json(res, { ...info.inspect, ok: true })
+      json(res, { ...localizeInspectPayload(info.inspect, requestLocale(req)), ok: true })
     } catch (err) {
-      sendFormatError(res, err)
+      sendFormatError(req, res, err)
     }
   })()
 }
@@ -257,6 +440,9 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         visible?: unknown
         toIndex?: unknown
         visualStyle?: unknown
+        mode?: unknown
+        modeParams?: unknown
+        params?: unknown
         clearThematic?: unknown
         thematic?: unknown
         field?: unknown
@@ -307,11 +493,12 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
 
       // `reload` 包含外部数据库 I/O：绝不在查询期持有会话提交短锁，先查数再短锁提交
       if (action === 'reload') {
+        const locale = requestLocale(req)
         const target = state.layers.find((l) => l.id === id)
-        if (!target) return void notFound(res, 'unknown gis layer')
+        if (!target) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
         const src = target.reload
-        if (!src || src.kind !== 'db') return void jsonError(res, 400, '当前图层不是从数据库源添加的，不能重新加载数据')
-        if (data.where !== null && typeof data.where !== 'string') return void jsonError(res, 400, '缺少查询条件 where')
+        if (!src || src.kind !== 'db') return void fail(req, res, 400, 'RELOAD_UNSUPPORTED', '当前图层不是从数据库源添加的，不能重新加载数据', 'This layer was not added from a database source and cannot be reloaded')
+        if (data.where !== null && typeof data.where !== 'string') return void fail(req, res, 400, 'WHERE_REQUIRED', '缺少查询条件 where', 'Missing query condition (where)')
         const nextWhere = normalizeLayerWhere(data.where)
         try {
           const fresh = await api.datasources.queryToLayer(src.sourceId, src.table, {
@@ -319,6 +506,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
             ...(src.geometryColumn ? { geometryColumn: src.geometryColumn } : {}),
             ...(src.sridOverride ? { sridOverride: src.sridOverride } : {}),
             layerName: target.name,
+            locale,
           })
           await runInCommit(() => {
             try {
@@ -330,7 +518,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
             const liveLayer = state.layers.find((l) => l.id === id)
             if (!liveLayer) {
               api.dropLayerResources(fresh.layer)
-              notFound(res, 'unknown gis layer')
+              notFound(res, say(req, '图层不存在', 'Layer not found'))
               return
             }
             const staleTable = liveLayer.duckTable
@@ -348,28 +536,36 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
               rowCount: fresh.rowCount,
               featureCount: liveLayer.featureCount,
               truncated,
-              message: truncated
-                ? `已按新的查询条件重新加载，匹配 ${fresh.rowCount} 行，已达到单表加载上限`
-                : `已按新的查询条件重新加载，共 ${fresh.rowCount} 行`,
+              message: pickLocalized(
+                locale,
+                truncated
+                  ? `已按新的查询条件重新加载，匹配 ${fresh.rowCount} 行，已达到单表加载上限`
+                  : `已按新的查询条件重新加载，共 ${fresh.rowCount} 行`,
+                truncated
+                  ? `Reloaded with the new query condition: ${fresh.rowCount} rows matched, reaching the per-table load limit`
+                  : `Reloaded with the new query condition: ${fresh.rowCount} rows`,
+              ),
             })
           })
           return
         } catch (err) {
           if (err instanceof RevisionConflictError) {
-            return void jsonErrorWithDetails(res, 409, err.message, err.code, {
+            return void fail(req, res, 409, err.code, err.message, commitErrorText(err, locale), {
               expectedRev: err.expectedRev,
               currentRev: err.currentRev,
             })
           }
           if (err instanceof CommitQueueError) {
-            return void jsonError(res, err.status, err.message, err.code)
+            return void fail(req, res, err.status, err.code, err.message, commitErrorText(err, locale))
           }
-          return void jsonError(res, 400, `重新加载图层失败：${err instanceof Error ? err.message : String(err)}`)
+          const detail = localizedErrorText(err, locale)
+            return void fail(req, res, 400, 'RELOAD_FAILED', `重新加载图层失败：${detail}`, `Failed to reload layer: ${detail}`)
         }
       }
 
       await runInCommit(async () => {
         assertExpectedRev(state, expectedRev)
+        const locale = requestLocale(req)
 
         // ---- 无需目标单图层 ID 的动作（全局粘贴 & 分组管理） ---- / ---- Actions that need no single target layer ID (global paste & group management) ----
       if (action === 'set-map-name') {
@@ -385,46 +581,46 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
       }
       if (action === 'paste') {
         const afterId = typeof data.afterLayerId === 'string' && data.afterLayerId ? data.afterLayerId : (id || undefined)
-        const pasted = pasteLayerFromClipboard(state, afterId)
-        if (!pasted) return void jsonError(res, 400, '剪贴板为空，请先复制图层')
+        const pasted = pasteLayerFromClipboard(state, afterId, locale)
+        if (!pasted) return void fail(req, res, 400, 'CLIPBOARD_EMPTY', '剪贴板为空，请先复制图层', 'Clipboard is empty; copy a layer first')
         return void json(res, {
           ok: true,
           layerId: pasted.id,
           name: pasted.name,
-          message: `已粘贴图层「${pasted.name}」`,
+          message: pickLocalized(locale, `已粘贴图层「${pasted.name}」`, `Pasted layer "${pasted.name}"`),
         })
       }
       if (action === 'group-create') {
         const gName = typeof data.name === 'string' ? data.name.trim().slice(0, 60) : ''
-        if (!gName) return void jsonError(res, 400, '分组名称不能为空')
+        if (!gName) return void fail(req, res, 400, 'GROUP_NAME_REQUIRED', '分组名称不能为空', 'Group name cannot be empty')
         const groupId = `grp_${Date.now().toString(36)}_${++layerGroupSeq}`
         state.layerGroups = [...state.layerGroups, { id: groupId, name: gName, collapsed: false }]
         if (id) {
           const target = state.layers.find((l) => l.id === id)
           if (target) target.groupId = groupId
         }
-        return void json(res, { ok: true, groupId, name: gName, message: `已创建分组「${gName}」` })
+        return void json(res, { ok: true, groupId, name: gName, message: pickLocalized(locale, `已创建分组「${gName}」`, `Created group "${gName}"`) })
       }
       if (action === 'group-rename') {
         const gid = typeof data.groupId === 'string' ? data.groupId : ''
         const gName = typeof data.name === 'string' ? data.name.trim().slice(0, 60) : ''
         const grp = state.layerGroups.find((g) => g.id === gid)
-        if (!grp) return void jsonError(res, 404, '未找到指定分组')
-        if (!gName) return void jsonError(res, 400, '分组名称不能为空')
+        if (!grp) return void fail(req, res, 404, 'GROUP_NOT_FOUND', '未找到指定分组', 'Group not found')
+        if (!gName) return void fail(req, res, 400, 'GROUP_NAME_REQUIRED', '分组名称不能为空', 'Group name cannot be empty')
         grp.name = gName
-        return void json(res, { ok: true, groupId: gid, name: gName, message: `分组已重命名为「${gName}」` })
+        return void json(res, { ok: true, groupId: gid, name: gName, message: pickLocalized(locale, `分组已重命名为「${gName}」`, `Group renamed to "${gName}"`) })
       }
       if (action === 'group-toggle-collapse') {
         const gid = typeof data.groupId === 'string' ? data.groupId : ''
         const grp = state.layerGroups.find((g) => g.id === gid)
-        if (!grp) return void jsonError(res, 404, '未找到指定分组')
+        if (!grp) return void fail(req, res, 404, 'GROUP_NOT_FOUND', '未找到指定分组', 'Group not found')
         grp.collapsed = typeof data.collapsed === 'boolean' ? data.collapsed : !grp.collapsed
         return void json(res, { ok: true, groupId: gid, collapsed: grp.collapsed })
       }
       if (action === 'group-set-visible') {
         const gid = typeof data.groupId === 'string' ? data.groupId : ''
         const grp = state.layerGroups.find((g) => g.id === gid)
-        if (!grp) return void jsonError(res, 404, '未找到指定分组')
+        if (!grp) return void fail(req, res, 404, 'GROUP_NOT_FOUND', '未找到指定分组', 'Group not found')
         const visible = data.visible === true
         for (const l of state.layers) {
           if (l.groupId === gid) l.visible = visible
@@ -437,7 +633,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         for (const l of state.layers) {
           if (l.groupId === gid) delete l.groupId
         }
-        return void json(res, { ok: true, groupId: gid, message: '已解散分组' })
+        return void json(res, { ok: true, groupId: gid, message: pickLocalized(locale, '已解散分组', 'Group dissolved') })
       }
       if (action === 'group-remove') {
         const gid = typeof data.groupId === 'string' ? data.groupId : ''
@@ -448,17 +644,17 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
           if (l.id === 'dataset') state.dataset = null
         }
         state.layers = state.layers.filter((l) => l.groupId !== gid)
-        return void json(res, { ok: true, groupId: gid, removedCount: removed.length, message: `已移除分组及 ${removed.length} 个图层` })
+        return void json(res, { ok: true, groupId: gid, removedCount: removed.length, message: pickLocalized(locale, `已移除分组及 ${removed.length} 个图层`, `Removed group and ${removed.length} layer(s)`) })
       }
       if (action === 'group-move') {
         const gid = typeof data.groupId === 'string' ? data.groupId : ''
         const dir = data.direction === 'up' ? -1 : data.direction === 'down' ? 1 : 0
-        if (dir === 0) return void jsonError(res, 400, 'group-move 需要 direction: up | down')
+        if (dir === 0) return void fail(req, res, 400, 'GROUP_MOVE_INVALID', 'group-move 需要 direction: up | down', 'group-move requires direction: up | down')
         const idx = state.layerGroups.findIndex((g) => g.id === gid)
-        if (idx < 0) return void jsonError(res, 404, '未找到指定分组')
+        if (idx < 0) return void fail(req, res, 404, 'GROUP_NOT_FOUND', '未找到指定分组', 'Group not found')
         const target = idx + dir
         if (target < 0 || target >= state.layerGroups.length) {
-          return void json(res, { ok: true, groupId: gid, moved: false, message: '已在边界，无需移动' })
+          return void json(res, { ok: true, groupId: gid, moved: false, message: pickLocalized(locale, '已在边界，无需移动', 'Already at the boundary; no move needed') })
         }
         // 交换分组顺序 / Swap group order
         const groups = state.layerGroups
@@ -472,27 +668,27 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         const anchorIdx = state.layers.findIndex((l) => l.groupId === gid || l.groupId === grpB.id)
         const insertBlock = target < idx ? [...layersB, ...layersA] : [...layersA, ...layersB]
         state.layers = [...rest.slice(0, Math.max(0, anchorIdx)), ...insertBlock, ...rest.slice(Math.max(0, anchorIdx))]
-        return void json(res, { ok: true, groupId: gid, moved: true, message: `分组已${dir < 0 ? '上移' : '下移'}` })
+        return void json(res, { ok: true, groupId: gid, moved: true, message: pickLocalized(locale, `分组已${dir < 0 ? '上移' : '下移'}`, `Group moved ${dir < 0 ? 'up' : 'down'}`) })
       }
 
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void jsonError(res, 404, `图层 ${id} 不存在`)
+      if (!layer) return void fail(req, res, 404, 'LAYER_NOT_FOUND', `图层 ${id} 不存在`, `Layer ${id} not found`)
       if (action === 'rename') {
         const nextName = typeof data.name === 'string' ? data.name.trim().slice(0, 120) : ''
-        if (!nextName) return void jsonError(res, 400, '图层名称不能为空')
+        if (!nextName) return void fail(req, res, 400, 'LAYER_NAME_REQUIRED', '图层名称不能为空', 'Layer name cannot be empty')
         layer.name = nextName
         if (id === 'dataset' && state.dataset) state.dataset.name = nextName
-        return void json(res, { ok: true, layerId: id, name: nextName, message: `已重命名为「${nextName}」` })
+        return void json(res, { ok: true, layerId: id, name: nextName, message: pickLocalized(locale, `已重命名为「${nextName}」`, `Renamed to "${nextName}"`) })
       }
       if (action === 'copy') {
-        if (layer.mode === 'tile') return void jsonError(res, 400, '瓦片图层暂不支持复制（令牌不可复制，请重新加载源文件）')
-        const clip = copyLayerToClipboard(layer)
-        return void json(res, { ok: true, layerId: id, clipboard: clip, message: `已复制图层「${layer.name}」` })
+        if (layer.mode === 'tile') return void fail(req, res, 400, 'LAYER_COPY_UNSUPPORTED', '瓦片图层暂不支持复制（令牌不可复制，请重新加载源文件）', 'Copying tile layers is not supported (tokens cannot be copied; reload the source file)')
+        const clip = copyLayerToClipboard(layer, locale)
+        return void json(res, { ok: true, layerId: id, clipboard: clip, message: pickLocalized(locale, `已复制图层「${layer.name}」`, `Copied layer "${layer.name}"`) })
       }
       if (action === 'set-group') {
         const gid = typeof data.groupId === 'string' && data.groupId.trim() ? data.groupId.trim() : null
         if (gid && !state.layerGroups.some((g) => g.id === gid)) {
-          return void jsonError(res, 404, '目标分组不存在')
+          return void fail(req, res, 404, 'GROUP_NOT_FOUND', '目标分组不存在', 'Target group does not exist')
         }
         if (gid) layer.groupId = gid
         else delete layer.groupId
@@ -502,7 +698,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         // ---- 先校验全部入参，全部通过后再写入：一次保存同时改多项时，不会出现「前几项已生效、后一项报错」---- / ---- Validate every input first, then write: a multi-field save never applies earlier fields while a later one errors ----
         const isTileLayer = layer.mode === 'tile' && !!layer.tile
         if (isTileLayer && (data.where !== undefined || data.cluster !== undefined || data.clusterTolerance !== undefined)) {
-          return void jsonError(res, 400, '瓦片图层不支持该属性更新（where/聚合等）')
+          return void fail(req, res, 400, 'LAYER_PROP_UNSUPPORTED', '瓦片图层不支持该属性更新（where/聚合等）', 'This property update is not supported for tile layers (where/clustering etc.)')
         }
         // 可见范围：undefined = 不改；null = 清除；对象 = 设置（取整并限制在 0..24） / Zoom range: undefined = unchanged; null = clear; object = set (rounded and clamped to 0..24)
         let nextZoomRange: { min?: number; max?: number } | null | undefined
@@ -514,7 +710,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
           const maxNum = typeof zrRaw.max === 'number' && Number.isFinite(zrRaw.max) ? Math.max(0, Math.min(24, Math.round(zrRaw.max))) : undefined
           if (minNum !== undefined || maxNum !== undefined) {
             if (minNum !== undefined && maxNum !== undefined && minNum >= maxNum) {
-              return void jsonError(res, 400, '可见范围最小值必须小于最大值')
+              return void fail(req, res, 400, 'ZOOM_RANGE_INVALID', '可见范围最小值必须小于最大值', 'Minimum zoom must be less than maximum zoom')
             }
             nextZoomRange = {
               ...(minNum !== undefined ? { min: minNum } : {}),
@@ -528,49 +724,49 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         if (isTileLayer && data.tile !== undefined) {
           const rawTile = data.tile
           if (!rawTile || typeof rawTile !== 'object' || Array.isArray(rawTile)) {
-            return void jsonError(res, 400, 'tile 必须是对象')
+            return void fail(req, res, 400, 'TILE_INVALID', 'tile 必须是对象', 'tile must be an object')
           }
           const rt = rawTile as Record<string, unknown>
           for (const k of Object.keys(rt)) {
             if (k !== 'opacity' && k !== 'sublayers') {
-              return void jsonError(res, 400, `tile 不支持字段：${k}`)
+              return void fail(req, res, 400, 'TILE_INVALID', `tile 不支持字段：${k}`, `tile does not support field: ${k}`)
             }
           }
           if (rt.opacity !== undefined) {
             if (typeof rt.opacity !== 'number' || !Number.isFinite(rt.opacity)) {
-              return void jsonError(res, 400, 'tile.opacity 必须是 0.05~1 的数字')
+              return void fail(req, res, 400, 'TILE_INVALID', 'tile.opacity 必须是 0.05~1 的数字', 'tile.opacity must be a number between 0.05 and 1')
             }
             nextTileOpacity = Math.max(0.05, Math.min(1, rt.opacity))
           }
           if (rt.sublayers !== undefined) {
-            if (!Array.isArray(rt.sublayers)) return void jsonError(res, 400, 'tile.sublayers 必须是数组')
+            if (!Array.isArray(rt.sublayers)) return void fail(req, res, 400, 'TILE_INVALID', 'tile.sublayers 必须是数组', 'tile.sublayers must be an array')
             const existing = layer.tile!.sublayers ?? []
             const byId = new Map(existing.map((sl) => [sl.id, sl]))
             const patches = new Map<string, Partial<VectorTileSublayer>>()
             for (const item of rt.sublayers) {
               if (!item || typeof item !== 'object' || Array.isArray(item)) {
-                return void jsonError(res, 400, 'tile.sublayers 的每一项必须是对象')
+                return void fail(req, res, 400, 'TILE_INVALID', 'tile.sublayers 的每一项必须是对象', 'Each item in tile.sublayers must be an object')
               }
               const it = item as Record<string, unknown>
               for (const k of Object.keys(it)) {
                 if (k !== 'id' && k !== 'visible' && k !== 'opacity' && k !== 'color') {
-                  return void jsonError(res, 400, `tile.sublayers 不支持字段：${k}`)
+                  return void fail(req, res, 400, 'TILE_INVALID', `tile.sublayers 不支持字段：${k}`, `tile.sublayers does not support field: ${k}`)
                 }
               }
               const sid = typeof it.id === 'string' ? it.id : ''
-              if (!sid || !byId.has(sid)) return void jsonError(res, 400, `未知的瓦片子图层 id：${sid || '(空)'}`)
+              if (!sid || !byId.has(sid)) return void fail(req, res, 400, 'TILE_INVALID', `未知的瓦片子图层 id：${sid || '(空)'}`, `Unknown tile sublayer id: ${sid || '(empty)'}`)
               const patch: Partial<VectorTileSublayer> = {}
               if (it.visible !== undefined) {
-                if (typeof it.visible !== 'boolean') return void jsonError(res, 400, '子图层 visible 必须是布尔值')
+                if (typeof it.visible !== 'boolean') return void fail(req, res, 400, 'TILE_INVALID', '子图层 visible 必须是布尔值', 'Sublayer visible must be a boolean')
                 patch.visible = it.visible
               }
               if (it.opacity !== undefined) {
-                if (typeof it.opacity !== 'number' || !Number.isFinite(it.opacity)) return void jsonError(res, 400, '子图层 opacity 必须是数字')
+                if (typeof it.opacity !== 'number' || !Number.isFinite(it.opacity)) return void fail(req, res, 400, 'TILE_INVALID', '子图层 opacity 必须是数字', 'Sublayer opacity must be a number')
                 patch.opacity = Math.max(0.05, Math.min(1, it.opacity))
               }
               if (it.color !== undefined) {
                 const col = normalizeHexColor(it.color, '')
-                if (!col) return void jsonError(res, 400, '子图层 color 必须是合法十六进制颜色（如 #f97316）')
+                if (!col) return void fail(req, res, 400, 'TILE_INVALID', '子图层 color 必须是合法十六进制颜色（如 #f97316）', 'Sublayer color must be a valid hex color (e.g. #f97316)')
                 patch.color = col
               }
               patches.set(sid, { ...(patches.get(sid) ?? {}), ...patch })
@@ -589,11 +785,13 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
             try {
               ast = parseWhereExpr(nextWhere)
             } catch (e) {
-              return void jsonError(res, 400, `定义查询语法错误: ${e instanceof Error ? e.message : String(e)}`)
+              const msg = localizeWhereExprMessage(e instanceof Error ? e.message : String(e), locale)
+              return void fail(req, res, 400, 'WHERE_EXPR_INVALID', `定义查询语法错误: ${msg}`, `Definition query syntax error: ${msg}`)
             }
             const missing = await findMissingWhereFields(layer, ast)
             if (missing.length > 0) {
-              return void jsonError(res, 400, `图层「${layer.name}」不存在字段：${missing.map((f) => `"${f}"`).join('、')}`)
+              const sep = locale === 'en' ? ', ' : '、'
+              return void fail(req, res, 400, 'FIELD_UNKNOWN', `图层「${layer.name}」不存在字段：${missing.map((f) => `"${f}"`).join(sep)}`, `Layer "${layer.name}" has no fields: ${missing.map((f) => `"${f}"`).join(sep)}`)
             }
           }
         }
@@ -636,7 +834,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         if (typeof data.cluster === 'boolean') {
           if (data.cluster
             && (layer.mode === 'raster' || layer.mode === 'tile3d' || !layer.geojson || !isPurePointCollection(layer.geojson))) {
-            return void jsonError(res, 400, '聚合显示仅支持纯点要素图层')
+            return void fail(req, res, 400, 'CLUSTER_UNSUPPORTED', '聚合显示仅支持纯点要素图层', 'Clustering is only supported for pure point feature layers')
           }
           nextCluster = data.cluster
         }
@@ -681,7 +879,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
           const hasTopOpacity = typeof data.opacity === 'number' && Number.isFinite(data.opacity)
           const hasTilePayload = data.tile !== undefined || hasTopOpacity || nextZoomRange !== undefined
             || typeof data.selectable === 'boolean' || typeof data.showLegend === 'boolean'
-          if (!hasTilePayload) return void jsonError(res, 400, '当前图层不支持该属性更新')
+          if (!hasTilePayload) return void fail(req, res, 400, 'LAYER_PROP_UNSUPPORTED', '当前图层不支持该属性更新', 'This property update is not supported for this layer')
           const topOpacity = hasTopOpacity ? Math.max(0.05, Math.min(1, data.opacity as number)) : undefined
           const tileOpacity = nextTileOpacity ?? topOpacity
           const nextTile = {
@@ -723,13 +921,13 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         }
         // 矢量层：selectable / showLegend / zoomRange / where / opacity 可更新 / Vector layers: selectable / showLegend / zoomRange / where / opacity can be updated
         if (changed) return void json(res, { ok: true, layerId: id, ...extraProps })
-        return void jsonError(res, 400, '当前图层不支持该属性更新')
+        return void fail(req, res, 400, 'LAYER_PROP_UNSUPPORTED', '当前图层不支持该属性更新', 'This property update is not supported for this layer')
       }
       if (action === 'reload') {
         // 按新的查询条件从数据源重新加载图层：目前只有数据库源图层记录了来源（加载时超过行数上限被截断的数据也能按条件取回）。 / Reload a layer from its data source under a new query: only DB-sourced layers record their origin (rows truncated by the load-time row cap can still be fetched by condition).
         const src = layer.reload
-        if (!src || src.kind !== 'db') return void jsonError(res, 400, '当前图层不是从数据库源添加的，不能重新加载数据')
-        if (data.where !== null && typeof data.where !== 'string') return void jsonError(res, 400, '缺少查询条件 where')
+        if (!src || src.kind !== 'db') return void fail(req, res, 400, 'RELOAD_UNSUPPORTED', '当前图层不是从数据库源添加的，不能重新加载数据', 'This layer was not added from a database source and cannot be reloaded')
+        if (data.where !== null && typeof data.where !== 'string') return void fail(req, res, 400, 'WHERE_REQUIRED', '缺少查询条件 where', 'Missing query condition (where)')
         const nextWhere = normalizeLayerWhere(data.where)
         try {
           // 先在内存里按新条件查询；查询失败时下面的替换不会执行，原图层保持不变 / Query in memory with the new condition first; if that fails the replacement below never runs and the layer stays untouched
@@ -738,6 +936,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
             ...(src.geometryColumn ? { geometryColumn: src.geometryColumn } : {}),
             ...(src.sridOverride ? { sridOverride: src.sridOverride } : {}),
             layerName: layer.name,
+            locale,
           })
           const staleTable = layer.duckTable
           replaceLayerData(layer, fresh.layer)
@@ -756,12 +955,19 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
             rowCount: fresh.rowCount,
             featureCount: layer.featureCount,
             truncated,
-            message: truncated
-              ? `已按新的查询条件重新加载，匹配 ${fresh.rowCount} 行，已达到单表加载上限`
-              : `已按新的查询条件重新加载，共 ${fresh.rowCount} 行`,
+            message: pickLocalized(
+              locale,
+              truncated
+                ? `已按新的查询条件重新加载，匹配 ${fresh.rowCount} 行，已达到单表加载上限`
+                : `已按新的查询条件重新加载，共 ${fresh.rowCount} 行`,
+              truncated
+                ? `Reloaded with the new query condition: ${fresh.rowCount} rows matched, reaching the per-table load limit`
+                : `Reloaded with the new query condition: ${fresh.rowCount} rows`,
+            ),
           })
         } catch (err) {
-          return void jsonError(res, 400, `重新加载图层失败：${err instanceof Error ? err.message : String(err)}`)
+          const detail = localizedErrorText(err, locale)
+            return void fail(req, res, 400, 'RELOAD_FAILED', `重新加载图层失败：${detail}`, `Failed to reload layer: ${detail}`)
         }
       }
       if (action === 'remove') {
@@ -774,31 +980,61 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         } else {
           state.layers = state.layers.filter((l) => l.id !== id)
         }
-        return void json(res, { ok: true, layerId: id, message: `已移除图层 ${id}` })
+        return void json(res, { ok: true, layerId: id, message: pickLocalized(locale, `已移除图层 ${id}`, `Removed layer ${id}`) })
       }
       if (action === 'toggle' || action === 'set-visible') {
         const visible = action === 'toggle' ? !layer.visible : data.visible === true
         layer.visible = visible
-        return void json(res, { ok: true, layerId: id, visible, message: `图层 ${id} ${visible ? '已显示' : '已隐藏'}` })
+        return void json(res, { ok: true, layerId: id, visible, message: pickLocalized(locale, `图层 ${id} ${visible ? '已显示' : '已隐藏'}`, `Layer ${id} ${visible ? 'shown' : 'hidden'}`) })
       }
       if (action === 'move') {
         // 调整叠放顺序：数组末尾 = 地图最上层。纯展示变更，不 bump rev、不重拉数据。 / Reorder stacking: end of the array = top of the map. Display-only: no rev bump, no data refetch.
         const toIndex = typeof data.toIndex === 'number' ? data.toIndex : Number.NaN
-        if (!Number.isFinite(toIndex)) return void jsonError(res, 400, 'move 需要 toIndex（数字）')
+        if (!Number.isFinite(toIndex)) return void fail(req, res, 400, 'MOVE_INVALID', 'move 需要 toIndex（数字）', 'move requires a numeric toIndex')
         state.layers = moveLayerTo(state.layers, id, toIndex)
         return void json(res, {
           ok: true,
           layerId: id,
           order: state.layers.map((l) => l.id),
-          message: `图层 ${id} 已移动到从下往上第 ${state.layers.findIndex((l) => l.id === id) + 1} 层`,
+          message: pickLocalized(locale, `图层 ${id} 已移动到从下往上第 ${state.layers.findIndex((l) => l.id === id) + 1} 层`, `Layer ${id} moved to position ${state.layers.findIndex((l) => l.id === id) + 1} from the bottom`),
+        })
+      }
+      if (action === 'set-mode') {
+        if (layer.mode === 'tile' || layer.mode === 'tile3d' || layer.mode === 'raster') {
+          return void fail(req, res, 400, 'MODE_UNSUPPORTED', '瓦片/栅格图层不支持切换展示方式', 'Display mode switching is not supported for tile/raster layers')
+        }
+        const rawMode = typeof data.mode === 'string' ? data.mode : ''
+        if (!(LAYER_MODE_VALUES as readonly string[]).includes(rawMode)) {
+          return void fail(req, res, 400, 'MODE_INVALID', 'set-mode 需要合法的 mode（points/plane/hex/arc/trips/wall/radial）', 'set-mode requires a valid mode (points/plane/hex/arc/trips/wall/radial)')
+        }
+        const mode = rawMode as DisplayMode
+        const hasParams = data.modeParams !== undefined || data.params !== undefined
+        let parsedParams: ModeParams | undefined
+        if (hasParams) {
+          const parsed = parseLayerModeParams(data.modeParams !== undefined ? data.modeParams : data.params, mode, locale)
+          if (!parsed.ok) return void fail(req, res, 400, 'MODE_PARAMS_INVALID', parsed.message, parsed.message)
+          parsedParams = parsed.params
+        }
+        const modeErr = applyMode(layer, mode, parsedParams, locale)
+        if (modeErr) return void fail(req, res, 400, 'MODE_UNSUPPORTED', modeErr, modeErr)
+        if (hasParams) {
+          if (parsedParams && Object.keys(parsedParams).length > 0) layer.modeParams = parsedParams
+          else delete layer.modeParams
+        }
+        return void json(res, {
+          ok: true,
+          layerId: id,
+          mode: layer.mode,
+          modeParams: layer.modeParams ?? null,
+          message: pickLocalized(locale, `图层 ${id} 展示方式已切换为「${modeLabelOf(mode, 'zh')}」`, `Layer ${id} display mode switched to ${modeLabelOf(mode, 'en')}`),
         })
       }
       if (action === 'set-style') {
-        if (layer.mode === 'tile') return void jsonError(res, 400, '瓦片图层不支持该属性更新（请使用图层属性面板调整子图层与透明度）')
+        if (layer.mode === 'tile') return void fail(req, res, 400, 'LAYER_PROP_UNSUPPORTED', '瓦片图层不支持该属性更新（请使用图层属性面板调整子图层与透明度）', 'This property update is not supported for tile layers (use the layer properties panel to adjust sublayers and opacity)')
         // 地图样式纯展示变更：原地更新 visualStyle 与兼容字段（color/fillColor/pointStrokeWidth），不 bump rev。 / Map style is display-only: update visualStyle and legacy fields (color/fillColor/pointStrokeWidth) in place without bumping rev.
         if (data.visualStyle === null) {
           delete layer.visualStyle
-          return void json(res, { ok: true, layerId: id, visualStyle: null, message: `图层 ${id} 已重置为默认样式` })
+          return void json(res, { ok: true, layerId: id, visualStyle: null, message: pickLocalized(locale, `图层 ${id} 已重置为默认样式`, `Layer ${id} style reset to default`) })
         }
         const style = sanitizeVisualStyle(data.visualStyle, {
           strokeColor: layer.color,
@@ -806,7 +1042,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
           strokeWidth: layer.pointStrokeWidth,
           labelField: layer.visualStyle?.labelField,
         })
-        if (!style) return void jsonError(res, 400, 'set-style 需要合法的 visualStyle 对象')
+        if (!style) return void fail(req, res, 400, 'STYLE_INVALID', 'set-style 需要合法的 visualStyle 对象', 'set-style requires a valid visualStyle object')
         layer.visualStyle = style
         layer.color = style.strokeColor
         layer.fillColor = style.fillColor
@@ -814,17 +1050,17 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
         if (data.clearThematic === true && layer.thematic) {
           delete layer.thematic
         }
-        return void json(res, { ok: true, layerId: id, visualStyle: style, message: `图层 ${id} 样式已更新` })
+        return void json(res, { ok: true, layerId: id, visualStyle: style, message: pickLocalized(locale, `图层 ${id} 样式已更新`, `Layer ${id} style updated`) })
       }
       if (action === 'set-thematic') {
-        if (layer.mode === 'tile') return void jsonError(res, 400, '瓦片图层不支持分级色彩')
+        if (layer.mode === 'tile') return void fail(req, res, 400, 'THEMATIC_UNSUPPORTED', '瓦片图层不支持分级色彩', 'Graduated colors are not supported for tile layers')
         // 分级色彩（单一符号 ↔ 分级色彩切换、切字段/方法/分类数/色带/反转色带/单级改色），纯展示变更，不 bump rev。 / Graduated colors (toggle single-symbol <-> graduated; change field/method/class count/ramp/reverse/single-class color): display-only, no rev bump.
         if (data.thematic === null) {
           delete layer.thematic
-          return void json(res, { ok: true, layerId: id, thematic: null, message: `图层 ${id} 已切换回单一符号` })
+          return void json(res, { ok: true, layerId: id, thematic: null, message: pickLocalized(locale, `图层 ${id} 已切换回单一符号`, `Layer ${id} switched back to single symbol`) })
         }
         const field = typeof data.field === 'string' ? data.field.trim() : ''
-        if (!field) return void jsonError(res, 400, '分级色彩需要指定数值字段 field')
+        if (!field) return void fail(req, res, 400, 'THEMATIC_FIELD_REQUIRED', '分级色彩需要指定数值字段 field', 'Graduated colors require a field to be specified')
         const rawMethod = typeof data.method === 'string' ? data.method : 'jenks'
         const method: ClassifyMethod =
           rawMethod === 'quantile' || rawMethod === 'equal' || rawMethod === 'jenks'
@@ -853,7 +1089,7 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
             ramp,
             ...(reversed ? { reversed: true } : { reversed: undefined }),
           }
-          return void json(res, { ok: true, layerId: id, thematic: layer.thematic, message: `图层 ${id} 分级颜色已更新` })
+          return void json(res, { ok: true, layerId: id, thematic: layer.thematic, message: pickLocalized(locale, `图层 ${id} 分级颜色已更新`, `Layer ${id} graduated colors updated`) })
         }
 
         const built = buildThematic(layer.geojson, {
@@ -862,9 +1098,10 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
           classes: rawClasses,
           ramp,
           reversed,
+          locale,
           ...(customColors && customColors.length > 0 ? { colors: customColors } : {}),
         })
-        if (!built.ok) return void jsonError(res, 400, built.message)
+        if (!built.ok) return void fail(req, res, 400, 'THEMATIC_INVALID', built.message, built.messageEn ?? built.message)
         // 保留用户选中的连续色带 ID（即使传了 customColors，仍记录基线 ramp 以便 UI 回显） / Keep the user-selected continuous ramp ID (record the baseline ramp even when customColors is passed, so the UI can echo it)
         layer.thematic = { ...built.spec, ramp, ...(reversed ? { reversed: true } : {}) }
         return void json(res, {
@@ -873,34 +1110,36 @@ export const handleLayerAction: RouteHandler = (req, res, _url, _pathname, sessi
           thematic: layer.thematic,
           counts: built.counts,
           labels: built.labels,
-          message: `图层 ${id} 已启用分级色彩`,
+          message: pickLocalized(locale, `图层 ${id} 已启用分级色彩`, `Layer ${id} graduated colors enabled`),
         })
       }
       if (action === 'set-chart') {
-        if (layer.mode === 'tile') return void jsonError(res, 400, '瓦片图层不支持图表符号')
+        if (layer.mode === 'tile') return void fail(req, res, 400, 'CHART_UNSUPPORTED', '瓦片图层不支持图表符号', 'Chart symbols are not supported for tile layers')
         // 叠加图表符号（饼形 / 条形），纯展示变更，不 bump rev。 / Overlay chart symbols (pie / bar): display-only change, no rev bump.
         if (data.chartSymbol === null) {
           delete layer.chartSymbol
-          return void json(res, { ok: true, layerId: id, chartSymbol: null, message: `图层 ${id} 已移除图表符号` })
+          return void json(res, { ok: true, layerId: id, chartSymbol: null, message: pickLocalized(locale, `图层 ${id} 已移除图表符号`, `Layer ${id} chart symbol removed`) })
         }
         const chart = sanitizeChartSymbol(data.chartSymbol)
-        if (!chart) return void jsonError(res, 400, 'set-chart 需要合法的 chartSymbol 对象')
+        if (!chart) return void fail(req, res, 400, 'CHART_INVALID', 'set-chart 需要合法的 chartSymbol 对象', 'set-chart requires a valid chartSymbol object')
         layer.chartSymbol = chart
-        return void json(res, { ok: true, layerId: id, chartSymbol: chart, message: `图层 ${id} 图表符号已更新` })
+        return void json(res, { ok: true, layerId: id, chartSymbol: chart, message: pickLocalized(locale, `图层 ${id} 图表符号已更新`, `Layer ${id} chart symbol updated`) })
       }
-      return void jsonError(res, 400, `未知操作 ${action}`)
+      return void fail(req, res, 400, 'UNKNOWN_ACTION', `未知操作 ${action}`, `Unknown action: ${action}`)
       })
     } catch (err) {
+      const locale = requestLocale(req)
       if (err instanceof RevisionConflictError) {
-        return void jsonErrorWithDetails(res, 409, err.message, err.code, {
+        return void fail(req, res, 409, err.code, err.message, commitErrorText(err, locale), {
           expectedRev: err.expectedRev,
           currentRev: err.currentRev,
         })
       }
       if (err instanceof CommitQueueError) {
-        return void jsonError(res, err.status, err.message, err.code)
+        return void fail(req, res, err.status, err.code, err.message, commitErrorText(err, locale))
       }
-      return void jsonError(res, 400, err instanceof Error ? err.message : '请求体无效')
+      const msg = localizedErrorTextOr(err, requestLocale(req), '请求体无效', 'Invalid request body')
+      fail(req, res, 400, 'BAD_REQUEST', msg, msg)
     }
   })()
 }
@@ -914,11 +1153,12 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
       try {
         raw = await readBody(req, MAX_IMPORT_BODY)
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e)
+        const msg = localizedErrorTextOr(e, requestLocale(req), '请求体无效', 'Invalid request body')
         if (/过大|too large/i.test(msg)) {
-          return void jsonError(res, 400, uploadLimitGuide('该文件'), 'FILE_TOO_LARGE')
+          const locale = requestLocale(req)
+          return void fail(req, res, 400, 'FILE_TOO_LARGE', uploadLimitGuide('该文件', undefined, locale), uploadLimitGuide('this file', undefined, locale))
         }
-        return void jsonError(res, 400, msg)
+        return void fail(req, res, 400, 'BAD_REQUEST', msg, msg)
       }
       const data = JSON.parse(raw) as {
         name?: unknown; data?: unknown; sheet?: unknown; geometryMode?: unknown; mode?: unknown
@@ -946,26 +1186,31 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           ...(layerParam ? { layer: layerParam } : {}),
           ...(layersParam ? { layers: layersParam } : {}),
           ...(sourceCrs ? { sourceCrs } : {}),
+          locale: requestLocale(req),
         })
         return
       }
 
+      const locale = requestLocale(req)
       const name = typeof data.name === 'string' && data.name ? data.name : 'import'
       const b64 = typeof data.data === 'string' ? data.data : ''
-      if (!b64) return void jsonError(res, 400, '缺少文件内容 data')
+      if (!b64) return void fail(req, res, 400, 'DATA_REQUIRED', '缺少文件内容 data', 'Missing file content (data)')
       const buf = Buffer.from(b64, 'base64')
       if (buf.byteLength > MAX_BROWSER_UPLOAD_BYTES) {
-        return void jsonError(res, 400, uploadLimitGuide(name.replace(/[\\/:*?"<>|]/g, '_'), buf.byteLength), 'FILE_TOO_LARGE')
+        const safeName = name.replace(/[\\/:*?"<>|]/g, '_')
+        return void fail(req, res, 400, 'FILE_TOO_LARGE', uploadLimitGuide(safeName, buf.byteLength, locale), uploadLimitGuide(safeName, buf.byteLength, locale))
       }
       const cleanName = name.replace(/[\\/:*?"<>|]/g, '_')
       const amapKey = api.effectiveAmap().key
 
       // 旧版 .duckmap / .duckmap.zip 彻底不再支持；非打包 .rgis / .rgisx 打开暂不再兼容
       if (isLegacyDuckmapFileName(cleanName) || (/\.zip$/i.test(cleanName) && isLegacyDuckmapZipBuffer(buf))) {
-        return void jsonError(res, 400, LEGACY_DMAP_UNSUPPORTED_MESSAGE, 'LEGACY_FORMAT_UNSUPPORTED')
+        const msg = legacyDmapUnsupportedMessage(locale)
+        return void fail(req, res, 400, 'LEGACY_FORMAT_UNSUPPORTED', msg, msg)
       }
       if (isUnsupportedRgisFileName(cleanName)) {
-        return void jsonError(res, 400, RGIS_OPEN_UNSUPPORTED_MESSAGE, 'RGIS_FORMAT_UNSUPPORTED')
+        const msg = rgisOpenUnsupportedMessage(locale)
+        return void fail(req, res, 400, 'RGIS_FORMAT_UNSUPPORTED', msg, msg)
       }
 
       // 新版地图文件（.dmap / .dmapkg / 内含 .dmap 的 .zip 或标准 MapLibre Style JSON v8）
@@ -984,12 +1229,15 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           bumpActivateGis: api.bumpActivateGis,
           ingestBig: ingestBigGeojson,
           fileName: cleanName,
+          locale,
         })
+        const localizedApplied = localizeAppliedProject(applied, locale)
         let restoredMessages: { status: string; path: string; entries: number; reason?: string } | null = null
         if (importMode === 'replace' && parsed.messagesSidecarText) {
           const embeddedRef = `${cleanName}#embedded.dmap.logs/messages.json`
           const restored = restoreMessagesFromText(api.messages, sessionId, parsed.messagesSidecarText, embeddedRef, {
             projectName: parsed.projectName,
+            locale,
           })
           restoredMessages = {
             status: restored.status,
@@ -1000,23 +1248,25 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           if (restored.status === 'invalid') {
             api.messages?.record(sessionId, {
               category: 'warning',
-              title: '内嵌消息日志无效，已忽略',
+              title: pickLocalized(locale, '内嵌消息日志无效，已忽略', 'Embedded message log is invalid and was ignored'),
               detail: `${restored.path}\n${restored.reason}`,
               source: restored.path,
               sourceKind: 'system',
               code: 'MESSAGES_LOG_INVALID',
+              locale,
             })
           }
         }
         api.messages?.record(sessionId, {
           category: 'info',
-          title: `已打开地图：${applied.mapName}`,
-          detail: applied.message,
+          title: pickLocalized(locale, `已打开地图：${applied.mapName}`, `Map opened: ${applied.mapName}`),
+          detail: localizedApplied.message,
           source: '/webgis/import',
           sourceKind: 'route',
           code: 'PROJECT_OPENED',
           durationMs: performance.now() - startedAt,
           request: 'POST /webgis/import',
+          locale,
         })
         let workspace: Awaited<ReturnType<NonNullable<RouteApi['bindProjectToWorkspace']>>> | undefined
         if (importMode === 'replace' && api.bindProjectToWorkspace) {
@@ -1028,7 +1278,7 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           ok: true,
           kind: 'project',
           projectFormat: parsed.sourceFormat,
-          ...applied,
+          ...localizedApplied,
           ...(restoredMessages ? { restoredMessages } : {}),
           referencePrompt: state.referencePrompt,
           projectPath: state.projectPath ?? null,
@@ -1045,6 +1295,7 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           parsed.dsh,
           sessionId,
           api.seqs.referenceSeq + 1,
+          locale,
         )
         if (state.referencePrompt) api.seqs.referenceSeq += 1
         const applied = await applyRgisProjectToState(parsed, state, sessionId, importMode, {
@@ -1054,20 +1305,23 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           bumpActivateGis: api.bumpActivateGis,
           ingestBig: ingestBigGeojson,
           fileName: cleanName,
+          locale,
         })
         if (importMode === 'replace') {
           state.projectPath = null
           state.projectFormat = null
         }
+        const localizedApplied = localizeAppliedProject(applied, locale)
         api.messages?.record(sessionId, {
           category: 'info',
-          title: `已打开地图：${applied.mapName}`,
-          detail: applied.message,
+          title: pickLocalized(locale, `已打开地图：${applied.mapName}`, `Map opened: ${applied.mapName}`),
+          detail: localizedApplied.message,
           source: '/webgis/import',
           sourceKind: 'route',
           code: 'PROJECT_OPENED',
           durationMs: performance.now() - startedAt,
           request: 'POST /webgis/import',
+          locale,
         })
         let workspace: Awaited<ReturnType<NonNullable<RouteApi['bindProjectToWorkspace']>>> | undefined
         if (importMode === 'replace' && api.bindProjectToWorkspace) {
@@ -1079,7 +1333,7 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           ok: true,
           kind: 'project',
           projectFormat: 'rgispkg',
-          ...applied,
+          ...localizedApplied,
           referencePrompt: state.referencePrompt,
           projectPath: state.projectPath ?? null,
           autoSave: state.autoSave ?? null,
@@ -1120,6 +1374,7 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           ...(layerParam ? { layer: layerParam } : {}),
           ...(layersParam ? { layers: layersParam } : {}),
           ...(sourceCrs ? { sourceCrs } : {}),
+          locale: requestLocale(req),
         })
         return
       }
@@ -1140,19 +1395,19 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
       } else if (ext === 'xlsx' || ext === 'xls') {
         const xl = await loadXlsxBuffer(buf, { amapKey, sheet: sheetOpt, geometryMode })
         geojson = xl.geojson
-        note = xl.note
+        note = localizeRuntimeText(xl.note, locale)
         if (xl.sheets.length > 1) sheetSuffix = `-${xl.sheetName}`
       } else if (ext === 'csv') {
         const csvRes = await loadCsvTextAsync(buf.toString('utf8'), { amapKey, geometryMode })
         geojson = csvRes.geojson
-        note = csvRes.note
+        note = localizeRuntimeText(csvRes.note, locale)
       } else {
         const parsedJson = JSON.parse(stripBom(buf.toString('utf8'))) as unknown
         const tripsFc = tryParseDeckTripsJson(parsedJson)
         if (tripsFc) {
           geojson = tripsFc
           suggestedMode = 'trips'
-          note = 'Deck.gl Trips 轨迹数据'
+          note = pickLocalized(locale, 'Deck.gl Trips 轨迹数据', 'Deck.gl Trips trajectory data')
         } else {
           geojson = normalizeFC(parsedJson as never) as unknown as GeoJson
         }
@@ -1186,10 +1441,14 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
         featureCount: layer.featureCount,
         bbox: layer.bbox,
         note,
-        message: `导入 ${baseName} 完成：${layer.featureCount} 个要素${note ? `（${note}）` : ''}${big ? `（共 ${big.totalCount}，走 DuckDB arrow）` : ''}`,
+        message: pickLocalized(
+          locale,
+          `导入 ${baseName} 完成：${layer.featureCount} 个要素${note ? `（${note}）` : ''}${big ? `（共 ${big.totalCount}，走 DuckDB arrow）` : ''}`,
+          `Imported ${baseName}: ${layer.featureCount} features${note ? ` (${note})` : ''}${big ? ` (${big.totalCount} total, via DuckDB arrow)` : ''}`,
+        ),
       })
     } catch (err) {
-      return sendFormatError(res, err)
+      return sendFormatError(req, res, err)
     }
   })()
 }
@@ -1199,11 +1458,12 @@ async function resolveSessionFilePath(
   rawPath: string,
   sessionId: string | undefined,
   api: RouteApi,
+  locale: DuckMapLocale = 'zh',
 ): Promise<string> {
   const cleaned = normalizeLocalPathInput(rawPath)
-  if (!cleaned) throw new Error('文件路径为空')
+  if (!cleaned) throw new Error(pickLocalized(locale, '文件路径为空', 'File path is empty'))
   if (isAbsolute(cleaned) || /^[a-zA-Z]:[\\/]/.test(cleaned)) {
-    if (!existsSync(cleaned)) throw new Error(`文件不存在：${cleaned}`)
+    if (!existsSync(cleaned)) throw new Error(pickLocalized(locale, `文件不存在：${cleaned}`, `File not found: ${cleaned}`))
     return cleaned
   }
   // 尝试从 DSH 会话工作目录解析相对路径 / Try resolving the relative path from the DSH session working directory
@@ -1214,7 +1474,7 @@ async function resolveSessionFilePath(
   }
   const fromCwd = resolvePath(process.cwd(), cleaned)
   if (existsSync(fromCwd)) return fromCwd
-  throw new Error(`找不到本地文件：${cleaned}`)
+  throw new Error(pickLocalized(locale, `找不到本地文件：${cleaned}`, `Local file not found: ${cleaned}`))
 }
 
 /** 本地路径地图工程格式（内容优先识别，扩展名仅作兜底；v0.4 暂不兼容纯 .rgis 打开）。 */
@@ -1231,17 +1491,17 @@ function projectFormatFromFileName(filePath: string): LocalProjectFormat | null 
  * 按文件内容识别地图工程格式，扩展名仅作兜底。
  * 旧 `.duckmap` / `.duckmap.zip` 直接拒绝；非打包 `.rgis` / `.rgisx` 暂不兼容打开。
  */
-async function detectLocalProjectFormat(filePath: string, bytes: Buffer): Promise<LocalProjectFormat | null> {
+async function detectLocalProjectFormat(filePath: string, bytes: Buffer, locale: DuckMapLocale = 'zh'): Promise<LocalProjectFormat | null> {
   if (isLegacyDuckmapFileName(filePath)) {
-    throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', LEGACY_DMAP_UNSUPPORTED_MESSAGE)
+    throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', legacyDmapUnsupportedMessage(locale))
   }
   if (isUnsupportedRgisFileName(filePath)) {
-    throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', RGIS_OPEN_UNSUPPORTED_MESSAGE)
+    throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
   }
   const u8 = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (u8.byteLength >= 4 && u8[0] === 0x50 && u8[1] === 0x4b) {
     if (isLegacyDuckmapZipBuffer(u8)) {
-      throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', LEGACY_DMAP_UNSUPPORTED_MESSAGE)
+      throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', legacyDmapUnsupportedMessage(locale))
     }
     if (isDmapKgBuffer(u8)) return 'dmapkg'
     if (isRgisZipBuffer(u8)) return 'rgispkg'
@@ -1252,10 +1512,10 @@ async function detectLocalProjectFormat(filePath: string, bytes: Buffer): Promis
   if (head.startsWith('{')) {
     // 非打包 RustGIS Format 2 JSON：v0.4 打开暂不再兼容
     if (/"format"\s*:\s*\d+/.test(head) && (/"requires"\s*:/.test(head) || /"maps"\s*:\s*\[/.test(head))) {
-      throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', RGIS_OPEN_UNSUPPORTED_MESSAGE)
+      throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
     }
     if (/"requires"\s*:/.test(head) && /"maps"\s*:\s*\[/.test(head)) {
-      throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', RGIS_OPEN_UNSUPPORTED_MESSAGE)
+      throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
     }
     // 新版 .dmap / 标准 MapLibre Style Spec v8
     if (/"version"\s*:\s*8\b/.test(head) && (/"sources"\s*:/.test(head) || /"duckmap"\s*:/.test(head) || /"layers"\s*:/.test(head))) return 'dmap'
@@ -1274,8 +1534,10 @@ async function applyLocalDmapParsed(opts: {
   startedAt: number
   routePath: string
   clientCwd?: string
+  locale?: DuckMapLocale
 }): Promise<Record<string, unknown>> {
   const { parsed, resolved, state, sessionId, api, startedAt, routePath, clientCwd } = opts
+  const locale = opts.locale ?? 'zh'
   const importMode: RgisImportMode = opts.mode === 'merge' ? 'merge' : 'replace'
   const applied = await applyDmapProjectToState(parsed, state, sessionId, importMode, {
     seqs: api.seqs,
@@ -1285,7 +1547,9 @@ async function applyLocalDmapParsed(opts: {
     ingestBig: ingestBigGeojson,
     fileName: resolved,
     resolvedProjectPath: resolved,
+    locale,
   })
+  const localizedApplied = localizeAppliedProject(applied, locale)
   let restoredMessages: { status: string; path: string; entries: number; reason?: string } | null = null
   if (importMode === 'replace') {
     let restored: Awaited<ReturnType<typeof restoreMessagesFromSidecar>> | null = null
@@ -1293,9 +1557,10 @@ async function applyLocalDmapParsed(opts: {
       const embeddedRef = `${resolved}#embedded.dmap.logs/messages.json`
       restored = restoreMessagesFromText(api.messages, sessionId, parsed.messagesSidecarText, embeddedRef, {
         projectName: parsed.projectName,
+        locale,
       })
     } else if (isDmapFileName(resolved)) {
-      restored = await restoreMessagesFromSidecar(api.messages, sessionId, resolved)
+      restored = await restoreMessagesFromSidecar(api.messages, sessionId, resolved, locale)
     }
     if (restored && restored.status !== 'missing') {
       restoredMessages = {
@@ -1307,24 +1572,26 @@ async function applyLocalDmapParsed(opts: {
       if (restored.status === 'invalid') {
         api.messages?.record(sessionId, {
           category: 'warning',
-          title: '消息日志文件无效，已忽略',
+          title: pickLocalized(locale, '消息日志文件无效，已忽略', 'Message log file is invalid and was ignored'),
           detail: `${restored.path}\n${restored.reason}`,
           source: restored.path,
           sourceKind: 'system',
           code: 'MESSAGES_LOG_INVALID',
+          locale,
         })
       }
     }
   }
   api.messages?.record(sessionId, {
     category: 'info',
-    title: `已打开地图：${state.mapName ?? applied.mapName}`,
-    detail: applied.message,
+    title: pickLocalized(locale, `已打开地图：${state.mapName ?? applied.mapName}`, `Map opened: ${state.mapName ?? applied.mapName}`),
+    detail: localizedApplied.message,
     source: routePath,
     sourceKind: 'route',
     code: 'PROJECT_OPENED',
     durationMs: performance.now() - startedAt,
     request: `POST ${routePath}`,
+    locale,
   })
   let workspace: Awaited<ReturnType<NonNullable<RouteApi['bindProjectToWorkspace']>>> | undefined
   if (importMode === 'replace' && api.bindProjectToWorkspace) {
@@ -1337,7 +1604,7 @@ async function applyLocalDmapParsed(opts: {
     ok: true,
     kind: 'project',
     projectFormat: parsed.sourceFormat,
-    ...applied,
+    ...localizedApplied,
     ...(restoredMessages ? { restoredMessages } : {}),
     referencePrompt: state.referencePrompt,
     projectPath: state.projectPath ?? null,
@@ -1358,8 +1625,10 @@ async function applyLocalProjectFromBytes(opts: {
   startedAt: number
   routePath: string
   clientCwd?: string
+  locale?: DuckMapLocale
 }): Promise<Record<string, unknown>> {
   const { format, bytes, resolved, state, sessionId, api, startedAt, routePath, clientCwd } = opts
+  const locale = opts.locale ?? 'zh'
   if (format === 'dmap' || format === 'dmapkg') {
     const parsed = await parseDmapProject(bytes, {
       baseDir: dirname(resolved),
@@ -1377,6 +1646,7 @@ async function applyLocalProjectFromBytes(opts: {
     parsed.dsh,
     sessionId,
     api.seqs.referenceSeq + 1,
+    locale,
   )
   if (state.referencePrompt) api.seqs.referenceSeq += 1
   const applied = await applyRgisProjectToState(parsed, state, sessionId, importMode, {
@@ -1386,21 +1656,24 @@ async function applyLocalProjectFromBytes(opts: {
     bumpActivateGis: api.bumpActivateGis,
     ingestBig: ingestBigGeojson,
     fileName: resolved,
+    locale,
   })
   if (importMode === 'replace') {
     // .rgispkg 只读打开，不绑定原压缩包路径；后续编辑自动保存到工作区 .dmap
     state.projectPath = null
     state.projectFormat = null
   }
+  const localizedApplied = localizeAppliedProject(applied, locale)
   api.messages?.record(sessionId, {
     category: 'info',
-    title: `已打开地图：${state.mapName ?? applied.projectName}`,
-    detail: applied.message,
+    title: pickLocalized(locale, `已打开地图：${state.mapName ?? applied.projectName}`, `Map opened: ${state.mapName ?? applied.projectName}`),
+    detail: localizedApplied.message,
     source: routePath,
     sourceKind: 'route',
     code: 'PROJECT_OPENED',
     durationMs: performance.now() - startedAt,
     request: `POST ${routePath}`,
+    locale,
   })
   let workspace: Awaited<ReturnType<NonNullable<RouteApi['bindProjectToWorkspace']>>> | undefined
   if (importMode === 'replace' && api.bindProjectToWorkspace) {
@@ -1413,7 +1686,7 @@ async function applyLocalProjectFromBytes(opts: {
     ok: true,
     kind: 'project',
     projectFormat: 'rgispkg',
-    ...applied,
+    ...localizedApplied,
     referencePrompt: state.referencePrompt,
     projectPath: state.projectPath ?? null,
     autoSave: state.autoSave ?? null,
@@ -1429,28 +1702,32 @@ export const handleLoadMapLocal: RouteHandler = (req, res, url, _pathname, sessi
       try {
         raw = await readBody(req, 64 * 1024)
       } catch (e) {
-        return void jsonError(res, 400, e instanceof Error ? e.message : '请求体无效')
+        const msg = localizedErrorTextOr(e, requestLocale(req), '请求体无效', 'Invalid request body')
+        return void fail(req, res, 400, 'BAD_REQUEST', msg, msg)
       }
       let data: { path?: unknown; mode?: unknown; clientCwd?: unknown }
       try {
         data = JSON.parse(raw) as { path?: unknown; mode?: unknown; clientCwd?: unknown }
       } catch {
-        return void jsonError(res, 400, '请求体不是合法的 JSON')
+        return void fail(req, res, 400, 'INVALID_JSON', '请求体不是合法的 JSON', 'Request body is not valid JSON')
       }
       const clientCwd = headerString(req, 'x-webgis-cwd')
         || url.searchParams.get('cwd')?.trim()
         || (typeof data.clientCwd === 'string' && data.clientCwd.trim() ? data.clientCwd.trim() : undefined)
+      const locale = requestLocale(req)
       const inputPath = typeof data.path === 'string' ? data.path.trim() : ''
-      if (!inputPath) return void jsonError(res, 400, '缺少地图文件路径 path')
-      const resolved = await resolveSessionFilePath(inputPath, sessionId, api)
+      if (!inputPath) return void fail(req, res, 400, 'PATH_REQUIRED', '缺少地图文件路径 path', 'Missing map file path (path)')
+      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, locale)
       if (isLegacyDuckmapFileName(resolved)) {
-        throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', LEGACY_DMAP_UNSUPPORTED_MESSAGE)
+        throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', legacyDmapUnsupportedMessage(locale))
       }
       if (isUnsupportedRgisFileName(resolved)) {
-        throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', RGIS_OPEN_UNSUPPORTED_MESSAGE)
+        throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
       }
       const info = await stat(resolved)
-      if (!info.isFile()) return void jsonError(res, 400, `地图工程必须是单个文件：${resolved}`)
+      if (!info.isFile()) {
+        return void fail(req, res, 400, 'PROJECT_NOT_FILE', `地图工程必须是单个文件：${resolved}`, `Map project must be a single file: ${resolved}`)
+      }
 
       // `.dmapkg` 无整包大小上限：直接按中央目录按需解压，不整体读入内存
       if (isDmapKgFileName(resolved)) {
@@ -1465,27 +1742,33 @@ export const handleLoadMapLocal: RouteHandler = (req, res, url, _pathname, sessi
           startedAt,
           routePath: '/webgis/load-map-local',
           ...(clientCwd ? { clientCwd } : {}),
+          locale,
         })
         return void json(res, body)
       }
 
       if (isDmapFileName(resolved) && info.size > DMAP_FILE_MAX_BYTES) {
-        throw new DmapExportError(
-          'DMAP_FILE_TOO_LARGE',
+        const msg = pickLocalized(
+          locale,
           `.dmap 文件过大（${Math.round(info.size / 1024 / 1024)} MiB，上限 32 MiB），请改用 .dmapkg`,
+          `.dmap file is too large (${Math.round(info.size / 1024 / 1024)} MiB; limit 32 MiB); use .dmapkg instead`,
         )
+        throw new DmapExportError('DMAP_FILE_TOO_LARGE', msg)
       }
       const maxBytes = 256 * 1024 * 1024
       if (info.size > maxBytes) {
-        return void jsonError(res, 400, `工程文件过大（${Math.round(info.size / 1024 / 1024)} MiB，上限 256 MiB）`)
+        return void fail(req, res, 400, 'PROJECT_TOO_LARGE', `工程文件过大（${Math.round(info.size / 1024 / 1024)} MiB，上限 256 MiB）`, `Project file is too large (${Math.round(info.size / 1024 / 1024)} MiB; limit 256 MiB)`)
       }
       const bytes = await readFile(resolved)
-      const format = await detectLocalProjectFormat(resolved, bytes)
+      const format = await detectLocalProjectFormat(resolved, bytes, locale)
       if (!format) {
-        return void jsonError(
+        return void fail(
+          req,
           res,
           400,
+          'PROJECT_FORMAT_UNKNOWN',
           `无法识别地图工程格式：${basename(resolved)}（支持 .dmap / .dmapkg / .rgispkg 或标准 MapLibre Style v8 JSON；旧 .duckmap 与纯 .rgis 暂不支持）`,
+          `Unrecognized map project format: ${basename(resolved)} (supported: .dmap / .dmapkg / .rgispkg or standard MapLibre Style v8 JSON; legacy .duckmap and plain .rgis are not supported)`,
         )
       }
       const body = await applyLocalProjectFromBytes({
@@ -1499,10 +1782,11 @@ export const handleLoadMapLocal: RouteHandler = (req, res, url, _pathname, sessi
         startedAt,
         routePath: '/webgis/load-map-local',
         ...(clientCwd ? { clientCwd } : {}),
+        locale,
       })
       return void json(res, body)
     } catch (err) {
-      return sendFormatError(res, err)
+      return sendFormatError(req, res, err)
     }
   })()
 }
@@ -1516,8 +1800,10 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
       try {
         raw = await readBody(req, 64 * 1024)
       } catch (e) {
-        return void jsonError(res, 400, e instanceof Error ? e.message : '请求体无效')
+        const msg = localizedErrorTextOr(e, requestLocale(req), '请求体无效', 'Invalid request body')
+        return void fail(req, res, 400, 'BAD_REQUEST', msg, msg)
       }
+      const locale = requestLocale(req)
       const data = JSON.parse(raw) as {
         path?: unknown; sheet?: unknown; geometryMode?: unknown; mode?: unknown; workspaceOnly?: unknown
         runId?: unknown; layers?: unknown; layer?: unknown; sourceCrs?: unknown; clientCwd?: unknown
@@ -1543,27 +1829,28 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
           ...(layerParam ? { layer: layerParam } : {}),
           ...(layersParam ? { layers: layersParam } : {}),
           ...(sourceCrs ? { sourceCrs } : {}),
+          locale: requestLocale(req),
         })
         return
       }
 
       const inputPath = typeof data.path === 'string' ? data.path.trim() : ''
-      if (!inputPath) return void jsonError(res, 400, '缺少文件路径 path')
-      const resolved = await resolveSessionFilePath(inputPath, sessionId, api)
+      if (!inputPath) return void fail(req, res, 400, 'PATH_REQUIRED', '缺少文件路径 path', 'Missing file path (path)')
+      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, locale)
       let workDir: string | null = null
       if (data.workspaceOnly === true) {
         workDir = (await api.runtime.workspace.resolveWorkdir(sessionId, clientCwd)) ?? null
         if (!workDir || !(await isRealPathInsideWorkspace(workDir, resolved))) {
-          return void jsonError(res, 403, '仅允许加载当前工作区内的文件', 'PATH_OUTSIDE_WORKSPACE')
+          return void fail(req, res, 403, 'PATH_OUTSIDE_WORKSPACE', '仅允许加载当前工作区内的文件', 'Only files inside the current workspace can be loaded')
         }
       }
 
       // 旧版 .duckmap / .duckmap.zip 与非打包 .rgis / .rgisx 拒绝
       if (isLegacyDuckmapFileName(resolved)) {
-        throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', LEGACY_DMAP_UNSUPPORTED_MESSAGE)
+        throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', legacyDmapUnsupportedMessage(locale))
       }
       if (isUnsupportedRgisFileName(resolved)) {
-        throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', RGIS_OPEN_UNSUPPORTED_MESSAGE)
+        throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
       }
 
       // `.dmapkg` 本地工程（无整包大小上限）：流式按需解压并打开
@@ -1579,6 +1866,7 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
           startedAt,
           routePath: '/webgis/load-local',
           ...(clientCwd ? { clientCwd } : {}),
+          locale,
         })
         return void json(res, body)
       }
@@ -1588,7 +1876,7 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
       if (isDmapFileName(resolved) || /\.rgispkg$/i.test(resolved) || /\.zip$/i.test(resolved) || /\.json$/i.test(resolved)) {
         const probeStat = await stat(resolved)
         if (isDmapFileName(resolved) && probeStat.isFile() && probeStat.size > DMAP_FILE_MAX_BYTES) {
-          throw new DmapExportError('DMAP_FILE_TOO_LARGE', `.dmap 文件过大（${Math.round(probeStat.size / 1024 / 1024)} MiB，上限 32 MiB），请改用 .dmapkg`)
+          throw new DmapExportError('DMAP_FILE_TOO_LARGE', pickLocalized(locale, `.dmap 文件过大（${Math.round(probeStat.size / 1024 / 1024)} MiB，上限 32 MiB），请改用 .dmapkg`, `.dmap file is too large (${Math.round(probeStat.size / 1024 / 1024)} MiB; limit 32 MiB); use .dmapkg instead`))
         }
         if (probeStat.isFile() && probeStat.size <= 32 * 1024 * 1024) {
           localBytesForProbe = await readFile(resolved)
@@ -1597,7 +1885,7 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
         }
       }
       if (localBytesForProbe) {
-        const projectFormat = await detectLocalProjectFormat(resolved, localBytesForProbe)
+        const projectFormat = await detectLocalProjectFormat(resolved, localBytesForProbe, locale)
         if (projectFormat) {
           const body = await applyLocalProjectFromBytes({
             format: projectFormat,
@@ -1610,6 +1898,7 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
             startedAt,
             routePath: '/webgis/load-local',
             ...(clientCwd ? { clientCwd } : {}),
+            locale,
           })
           return void json(res, body)
         }
@@ -1634,7 +1923,7 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
               name: layer.name,
               featureCount: 0,
               bbox: null,
-              message: `已加载 3D Tiles 图层：${layer.name}`,
+              message: pickLocalized(locale, `已加载 3D Tiles 图层：${layer.name}`, `Loaded 3D Tiles layer: ${layer.name}`),
             })
           }
         } catch {
@@ -1666,6 +1955,7 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
           ...(layerParam ? { layer: layerParam } : {}),
           ...(layersParam ? { layers: layersParam } : {}),
           ...(sourceCrs ? { sourceCrs } : {}),
+          locale: requestLocale(req),
         })
         return
       }
@@ -1702,6 +1992,7 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
       layer.sourcePath = resolved
       state.layers = appendLayer(state.layers, layer)
       api.bumpActivateGis(sessionId)
+      const note = localizeRuntimeText(ds.note ?? '', locale)
       json(res, {
         ok: true,
         status: 'loaded',
@@ -1709,11 +2000,15 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
         name: layer.name,
         featureCount: layer.featureCount,
         bbox: layer.bbox,
-        note: ds.note ?? '',
-        message: `已上图 ${baseName}：${layer.featureCount} 个要素${ds.note ? `（${ds.note}）` : ''}`,
+        note,
+        message: pickLocalized(
+          locale,
+          `已上图 ${baseName}：${layer.featureCount} 个要素${note ? `（${note}）` : ''}`,
+          `Loaded ${baseName}: ${layer.featureCount} features${note ? ` (${note})` : ''}`,
+        ),
       })
     } catch (err) {
-      return sendFormatError(res, err)
+      return sendFormatError(req, res, err)
     }
   })()
 }
@@ -1834,12 +2129,12 @@ async function countFilteredInDuck(layer: GisLayer): Promise<number | null> {
 // 图层摘要里的过滤后数量：未物化的 DuckDB 图层按全表统计（见 geo-processing.summarize） / Filtered count in layer summaries: unmaterialized DuckDB layers count over the whole table (see geo-processing.summarize)
 setDuckFilteredCounter(countFilteredInDuck)
 
-export const handleLayerMeta: RouteHandler = (_req, res, url, _pathname, _sessionId, state) => {
+export const handleLayerMeta: RouteHandler = (req, res, url, _pathname, _sessionId, state) => {
   const id = url.searchParams.get('id') ?? ''
   const layer = state.layers.find((l) => l.id === id)
-  if (!layer) return void notFound(res, 'unknown gis layer')
+  if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
   return void (async () => {
-    const meta = inspectLayerMetadata(layer)
+    const meta = inspectLayerMetadata(layer, requestLocale(req))
     // 大图层的过滤后数量：抽样计数不准，改为在 DuckDB 全表上统计 / Large layers: sampled counts are inaccurate, so count over the full DuckDB table instead
     if (meta.filteredCount !== undefined) {
       const n = await countFilteredInDuck(layer)
@@ -1858,6 +2153,7 @@ export const handleLayerMeta: RouteHandler = (_req, res, url, _pathname, _sessio
  */
 export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessionId, state, api) => {
   return void (async () => {
+    const locale = requestLocale(req)
     try {
       const raw = await readBody(req, 2 * 1024 * 1024)
       const data = JSON.parse(raw) as {
@@ -1873,12 +2169,12 @@ export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessi
       }
       const id = typeof data.id === 'string' ? data.id : ''
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void jsonError(res, 404, `图层 ${id} 不存在`)
+      if (!layer) return void fail(req, res, 404, 'LAYER_NOT_FOUND', `图层 ${id} 不存在`, `Layer ${id} not found`)
       if (layer.mode === 'tile') {
-        return void jsonError(res, 400, '瓦片图层不支持要素导出')
+        return void fail(req, res, 400, 'EXPORT_LAYER_UNSUPPORTED', '瓦片图层不支持要素导出', 'Feature export is not supported for tile layers')
       }
       if (layer.mode === 'tile3d' || layer.mode === 'raster') {
-        return void jsonError(res, 400, '当前图层不支持要素导出')
+        return void fail(req, res, 400, 'EXPORT_LAYER_UNSUPPORTED', '当前图层不支持要素导出', 'Feature export is not supported for this layer')
       }
 
       const format = data.format === 'csv' || data.format === 'shp' ? data.format : 'geojson'
@@ -1923,20 +2219,20 @@ export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessi
             }
             const rids = [...ridSet].sort((a, b) => a - b)
             if (rids.length === 0) {
-              return void jsonError(res, 400, '该图层当前没有可导出的选中要素')
+              return void fail(req, res, 400, 'EXPORT_SELECTION_EMPTY', '该图层当前没有可导出的选中要素', 'No selected features to export in this layer')
             }
             if (rids.length > MAX_DUCK_LAYER_EXPORT_FEATURES) {
-              return void jsonError(res, 400, `选中要素数（${rids.length}）超过单次导出上限 ${MAX_DUCK_LAYER_EXPORT_FEATURES}`)
+              return void fail(req, res, 400, 'EXPORT_SELECTION_TOO_LARGE', `选中要素数（${rids.length}）超过单次导出上限 ${MAX_DUCK_LAYER_EXPORT_FEATURES}`, `Selected feature count (${rids.length}) exceeds the single-export limit of ${MAX_DUCK_LAYER_EXPORT_FEATURES}`)
             }
             const features = await fetchDuckLayerFeatures(ctx, { rids })
             if (features.length === 0) {
-              return void jsonError(res, 400, '该图层当前没有可导出的选中要素')
+              return void fail(req, res, 400, 'EXPORT_SELECTION_EMPTY', '该图层当前没有可导出的选中要素', 'No selected features to export in this layer')
             }
             fc = { type: 'FeatureCollection', features }
           } else {
             const total = await countDuckLayerRows(ctx)
             if (total > MAX_DUCK_LAYER_EXPORT_FEATURES) {
-              return void jsonError(res, 400, `图层要素数（${total}）超过单次导出上限 ${MAX_DUCK_LAYER_EXPORT_FEATURES}，请先设置定义查询筛选或仅导出选中要素`)
+              return void fail(req, res, 400, 'EXPORT_TOO_LARGE', `图层要素数（${total}）超过单次导出上限 ${MAX_DUCK_LAYER_EXPORT_FEATURES}，请先设置定义查询筛选或仅导出选中要素`, `Layer feature count (${total}) exceeds the single-export limit of ${MAX_DUCK_LAYER_EXPORT_FEATURES}; narrow with a definition query or export selected features only`)
             }
             const features = await fetchDuckLayerFeatures(ctx)
             fc = { type: 'FeatureCollection', features }
@@ -1973,7 +2269,7 @@ export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessi
             }
           }
           if (filtered.length === 0) {
-            return void jsonError(res, 400, '该图层当前没有可导出的选中要素')
+            return void fail(req, res, 400, 'EXPORT_SELECTION_EMPTY', '该图层当前没有可导出的选中要素', 'No selected features to export in this layer')
           }
           fc = { type: 'FeatureCollection', features: filtered }
         }
@@ -1994,7 +2290,7 @@ export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessi
       if (destination === 'workspace') {
         const clientCwd = typeof data.clientCwd === 'string' ? data.clientCwd.trim() : undefined
         const workDir = await api.runtime.workspace.resolveWorkdir(sessionId, clientCwd)
-        if (!workDir) return void jsonError(res, 400, '未检测到当前会话工作区目录，请改用「下载到本地」')
+        if (!workDir) return void fail(req, res, 400, 'WORKSPACE_NOT_FOUND', '未检测到当前会话工作区目录，请改用「下载到本地」', 'No workspace directory found for this session; use "Download locally" instead')
         await mkdir(workDir, { recursive: true })
         const absPath = join(workDir, finalFileName)
         await writeFile(absPath, payloadBuf)
@@ -2004,7 +2300,7 @@ export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessi
           fileName: finalFileName,
           filePath: absPath,
           featureCount: fc.features.length,
-          message: `已导出 ${fc.features.length} 个要素至 ${finalFileName}`,
+          message: pickLocalized(locale, `已导出 ${fc.features.length} 个要素至 ${finalFileName}`, `Exported ${fc.features.length} features to ${finalFileName}`),
         })
       }
 
@@ -2022,19 +2318,21 @@ export const handleExportLayer: RouteHandler = (req, res, _url, _pathname, sessi
         featureCount: fc.features.length,
       })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '导出图层失败')
+      const msg = err instanceof Error ? localizedErrorText(err, locale) : pickLocalized(locale, '导出图层失败', 'Failed to export layer')
+      fail(req, res, 400, 'EXPORT_LAYER_FAILED', msg, msg)
     }
   })()
 }
 
-export const handleExport: RouteHandler = (_req, res, url, _pathname, _sessionId, state) => {
+export const handleExport: RouteHandler = (req, res, url, _pathname, _sessionId, state) => {
+  const locale = requestLocale(req)
   return void (async () => {
     try {
       // 导出图层：format=geojson|csv|shp，附件下载；shp 为 zip 包。 / Export a layer: format=geojson|csv|shp as an attachment download; shp is delivered as a zip archive.
       const id = url.searchParams.get('id') ?? ''
       const format = url.searchParams.get('format') ?? 'geojson'
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
       let fc: FeatureCollection = layer.geojson
       // 未物化 DuckDB 图层：导出 duckTable 全量数据（含定义查询），而非 geojson 抽样预览。
       // Unmaterialized DuckDB layers: export full duckTable data (with definition query) instead of the geojson sample preview.
@@ -2044,7 +2342,7 @@ export const handleExport: RouteHandler = (_req, res, url, _pathname, _sessionId
         if (ctx) {
           const total = await countDuckLayerRows(ctx)
           if (total > MAX_DUCK_LAYER_EXPORT_FEATURES) {
-            return void jsonError(res, 400, `图层要素数（${total}）超过单次导出上限 ${MAX_DUCK_LAYER_EXPORT_FEATURES}，请先设置定义查询筛选或使用图层导出对话框仅导出选中要素`)
+            return void fail(req, res, 400, 'EXPORT_TOO_LARGE', `图层要素数（${total}）超过单次导出上限 ${MAX_DUCK_LAYER_EXPORT_FEATURES}，请先设置定义查询筛选或使用图层导出对话框仅导出选中要素`, `Layer feature count (${total}) exceeds the single-export limit of ${MAX_DUCK_LAYER_EXPORT_FEATURES}; narrow with a definition query or use the layer export dialog to export selected features only`)
           }
           fc = { type: 'FeatureCollection', features: await fetchDuckLayerFeatures(ctx) }
         }
@@ -2059,10 +2357,11 @@ export const handleExport: RouteHandler = (_req, res, url, _pathname, _sessionId
         const fn = exportName(layer.name, 'zip')
         download(res, toShpZip(fc, fn.asciiBase), fn.ascii, fn.utf8enc, 'application/zip')
       } else {
-        return void jsonError(res, 400, `未知导出格式 ${format}（geojson/csv/shp）`)
+        return void fail(req, res, 400, 'EXPORT_FORMAT_UNKNOWN', `未知导出格式 ${format}（geojson/csv/shp）`, `Unknown export format: ${format} (geojson/csv/shp)`)
       }
     } catch (err) {
-      jsonError(res, 500, `导出图层失败：${err instanceof Error ? err.message : String(err)}`)
+      const detail = localizedErrorText(err, locale)
+      fail(req, res, 500, 'EXPORT_LAYER_FAILED', `导出图层失败：${detail}`, `Failed to export layer: ${detail}`)
     }
   })()
 }
@@ -2123,6 +2422,7 @@ async function writeRgisProjectToPath(
     overlayServices: Awaited<ReturnType<typeof readServices>>
     basemap: SessionBasemapSpec | RgisBasemapMeta | null | undefined
     baseTileUrl: string | undefined
+    locale?: DuckMapLocale
   },
 ): Promise<{
   format: 'rgis' | 'rgispkg'
@@ -2145,6 +2445,7 @@ async function writeRgisProjectToPath(
     overlayServices: opts.overlayServices,
     basemap: opts.basemap,
     baseTileUrl: opts.baseTileUrl,
+    locale: opts.locale ?? 'zh',
     ...(opts.session ? { session: opts.session } : {}),
   })
   const payload = format === 'rgispkg' && serialized.pkgBytes
@@ -2153,7 +2454,10 @@ async function writeRgisProjectToPath(
   const overwritten = existsSync(outPath)
   const bytes = await writeFileAtomicLocal(outPath, payload)
   const fileName = basename(outPath)
-  const noteText = serialized.notices.length > 0 ? `（${serialized.notices.length} 条提示）` : ''
+  const locale = opts.locale ?? 'zh'
+  const noteText = serialized.notices.length > 0
+    ? pickLocalized(locale, `（${serialized.notices.length} 条提示）`, ` (${serialized.notices.length} notice(s))`)
+    : ''
   return {
     format,
     projectName: opts.projectName,
@@ -2163,10 +2467,18 @@ async function writeRgisProjectToPath(
     tableCount: serialized.tableCount,
     bytes,
     overwritten,
-    notices: serialized.notices,
+    notices: localizeRuntimeList(serialized.notices, locale) ?? [],
     message: overwritten
-      ? `已保存「${fileName}」（${serialized.layerCount} 个图层，${Math.max(1, Math.round(bytes / 1024))} KB）${noteText}`
-      : `已保存至：${outPath}（${serialized.layerCount} 个图层）${noteText}`,
+      ? pickLocalized(
+        locale,
+        `已保存「${fileName}」（${serialized.layerCount} 个图层，${Math.max(1, Math.round(bytes / 1024))} KB）${noteText}`,
+        `Saved "${fileName}" (${serialized.layerCount} layers, ${Math.max(1, Math.round(bytes / 1024))} KB)${noteText}`,
+      )
+      : pickLocalized(
+        locale,
+        `已保存至：${outPath}（${serialized.layerCount} 个图层）${noteText}`,
+        `Saved to: ${outPath} (${serialized.layerCount} layers)${noteText}`,
+      ),
   }
 }
 
@@ -2207,9 +2519,12 @@ async function finalizeDmapSave(
     workDirSource?: string
     /** 便携包导出落盘（.dmapkg 等）不改变当前工作区 .dmap 绑定与自动保存状态。 */
     preserveBinding?: boolean
+    locale?: DuckMapLocale
   },
 ): Promise<Record<string, unknown>> {
   const { api, state, sessionId, startedAt, workDir, workDirSource, preserveBinding } = ctx
+  const locale = ctx.locale ?? 'zh'
+  const localized = localizeSavedProject(saved, locale)
   api.runtime.logger?.info?.(
     `[webgis] project-save: session=${sessionId ?? 'anon'} format=${saved.format} path=${saved.projectPath} layers=${saved.layerCount} overwritten=${saved.overwritten}`,
   )
@@ -2236,24 +2551,26 @@ async function finalizeDmapSave(
   const durationMs = performance.now() - startedAt
   api.messages?.record(sessionId, {
     category: 'info',
-    title: `地图已保存：${saved.fileName}`,
-    detail: saved.message,
+    title: pickLocalized(locale, `地图已保存：${saved.fileName}`, `Map saved: ${saved.fileName}`),
+    detail: localized.message,
     source: '/webgis/project-save',
     sourceKind: 'route',
     code: 'PROJECT_SAVED',
     durationMs,
     request: 'POST /webgis/project-save',
+    locale,
   })
   if (saved.notices.some((n) => /元数据占位|未内联且无本地/.test(n))) {
     api.messages?.record(sessionId, {
       category: 'warning',
-      title: '地图已保存，但部分内存图层仅保存了元数据占位',
-      detail: saved.notices.join('\n'),
+      title: pickLocalized(locale, '地图已保存，但部分内存图层仅保存了元数据占位', 'Map saved, but some in-memory layers only saved metadata placeholders'),
+      detail: (localized.notices ?? []).join('\n'),
       source: '/webgis/project-save',
       sourceKind: 'route',
       code: 'DMAP_MEMORY_PLACEHOLDER',
       durationMs,
       request: 'POST /webgis/project-save',
+      locale,
     })
   }
   let messagesSaved = false
@@ -2262,20 +2579,21 @@ async function finalizeDmapSave(
   let messagesError: string | undefined
   if (saved.format === 'dmap') {
     try {
-      const side = await saveMessagesSidecar(api.messages, sessionId, saved.projectPath, { projectName: saved.projectName })
+      const side = await saveMessagesSidecar(api.messages, sessionId, saved.projectPath, { projectName: saved.projectName, locale })
       messagesSaved = true
       messagesPath = side.path
     } catch (err) {
       messagesError = err instanceof Error ? err.message : String(err)
       api.messages?.record(sessionId, {
         category: 'warning',
-        title: '消息日志未能随地图保存',
-        detail: `目标：${messagesPath ?? saved.projectPath}\n${messagesError}`,
+        title: pickLocalized(locale, '消息日志未能随地图保存', 'Message log could not be saved with the map'),
+        detail: pickLocalized(locale, `目标：${messagesPath ?? saved.projectPath}\n${messagesError}`, `Target: ${messagesPath ?? saved.projectPath}\n${messagesError}`),
         source: '/webgis/project-save',
         sourceKind: 'route',
         code: 'MESSAGES_SAVE_FAILED',
         durationMs: performance.now() - startedAt,
         request: 'POST /webgis/project-save',
+        locale,
       })
     }
   } else if (saved.messagesEmbedded) {
@@ -2301,9 +2619,9 @@ async function finalizeDmapSave(
     overwritten: saved.overwritten,
     dataFiles: saved.dataFiles,
     packagedLayerIds: saved.packagedLayerIds,
-    externalDependencies: saved.externalDependencies,
-    notices: saved.notices,
-    message: saved.message,
+    externalDependencies: localized.externalDependencies ?? saved.externalDependencies,
+    notices: localized.notices ?? saved.notices,
+    message: localized.message ?? saved.message,
     messagesSaved,
     messagesEmbedded,
     ...(messagesPath ? { messagesPath } : {}),
@@ -2314,20 +2632,21 @@ async function finalizeDmapSave(
   }
 }
 
-export const handleProjectExportOptions: RouteHandler = (_req, res, url, _pathname, sessionId, state, api) => {
+export const handleProjectExportOptions: RouteHandler = (req, res, url, _pathname, sessionId, state, api) => {
   return void (async () => {
     try {
-      const clientCwd = url.searchParams.get('clientCwd')?.trim() || headerString(_req, 'x-webgis-cwd')?.trim()
+      const clientCwd = url.searchParams.get('clientCwd')?.trim() || headerString(req, 'x-webgis-cwd')?.trim()
       const workDir = (await api.runtime.workspace.resolveWorkdir(sessionId, clientCwd)) ?? undefined
       const plan = await analyzeDmapExportPlan(state, workDir ? { baseDir: workDir } : {})
-      json(res, { ok: true, plan })
+      json(res, { ok: true, plan: localizeDmapPlan(plan, requestLocale(req)) })
     } catch (err) {
-      jsonError(res, 500, err instanceof Error ? err.message : '生成导出计划失败')
+      const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '生成导出计划失败', 'Failed to build export plan')
+      fail(req, res, 500, 'EXPORT_OPTIONS_FAILED', msg, msg)
     }
   })()
 }
 
-export const handleProjectSidecar: RouteHandler = (_req, res, url, _pathname, sessionId, state, api) => {
+export const handleProjectSidecar: RouteHandler = (req, res, url, _pathname, sessionId, state, api) => {
   try {
     const rawName = (url.searchParams.get('name') ?? '').trim() || state.mapName?.trim() || 'DuckMap-Project'
     const safe = sanitizeProjectFileBase(rawName, 'DuckMap_Project')
@@ -2339,11 +2658,13 @@ export const handleProjectSidecar: RouteHandler = (_req, res, url, _pathname, se
       content,
     })
   } catch (err) {
-    jsonError(res, 500, err instanceof Error ? err.message : '生成消息日志失败')
+    const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '生成消息日志失败', 'Failed to generate message log')
+    fail(req, res, 500, 'MESSAGES_SIDECAR_FAILED', msg, msg)
   }
 }
 
 export const handleProjectExport: RouteHandler = (req, res, url, _pathname, sessionId, state, api) => {
+  const locale = requestLocale(req)
   // 另存为导出：
   // - dmap：轻量 MapLibre Style v8 单文件（超出 2000 要素/4MiB/16MiB/32MiB 规则见规范）
   // - dmapkg：ZIP 便携地图包，按 selectedPackLayers 打包数据，内嵌 .dmap.logs/messages.json
@@ -2357,7 +2678,7 @@ export const handleProjectExport: RouteHandler = (req, res, url, _pathname, sess
         try {
           bodyObj = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
         } catch {
-          return void jsonError(res, 400, '请求体不是合法的 JSON')
+          return void fail(req, res, 400, 'INVALID_JSON', '请求体不是合法的 JSON', 'Request body is not valid JSON')
         }
       }
       const getParam = (key: string): string => {
@@ -2368,10 +2689,11 @@ export const handleProjectExport: RouteHandler = (req, res, url, _pathname, sess
       }
       const rawFmt = (getParam('format') || 'dmap').trim().toLowerCase()
       if (rawFmt === 'duckmap' || rawFmt === 'duckmap-package' || rawFmt === 'duckmap-zip') {
-        return void jsonError(res, 400, LEGACY_DMAP_UNSUPPORTED_MESSAGE, 'LEGACY_FORMAT_UNSUPPORTED')
+        const msg = legacyDmapUnsupportedMessage(locale)
+        return void fail(req, res, 400, 'LEGACY_FORMAT_UNSUPPORTED', msg, msg)
       }
       if (rawFmt !== 'dmap' && rawFmt !== 'dmapkg' && rawFmt !== 'rgis' && rawFmt !== 'rgispkg') {
-        return void jsonError(res, 400, `不支持的导出格式 ${rawFmt}（支持 dmap / dmapkg / rgis / rgispkg）`)
+        return void fail(req, res, 400, 'EXPORT_FORMAT_UNSUPPORTED', `不支持的导出格式 ${rawFmt}（支持 dmap / dmapkg / rgis / rgispkg）`, `Unsupported export format: ${rawFmt} (supported: dmap / dmapkg / rgis / rgispkg)`)
       }
       const rawName = (getParam('name') ?? '').trim() || 'DuckMap-Project'
       const lng = Number(getParam('lng'))
@@ -2411,8 +2733,9 @@ export const handleProjectExport: RouteHandler = (req, res, url, _pathname, sess
         })
         // 另存为导出是便携副本，不改变当前工作区地图绑定与自动保存状态
         res.setHeader('X-Dmap-Export-Format', saved.format)
-        if (saved.notices.length > 0) {
-          res.setHeader('X-Dmap-Export-Notice', encodeURIComponent(saved.notices.join('；').slice(0, 1500)))
+        const savedNotices = localizeRuntimeList(saved.notices, locale) ?? saved.notices
+        if (savedNotices.length > 0) {
+          res.setHeader('X-Dmap-Export-Notice', encodeURIComponent(savedNotices.join(locale === 'en' ? '; ' : '；').slice(0, 1500)))
         }
         if (saved.format === 'dmapkg') res.setHeader('X-Dmap-Messages-Embedded', saved.messagesEmbedded ? '1' : '0')
         const cleanupDir = tempDir
@@ -2436,10 +2759,12 @@ export const handleProjectExport: RouteHandler = (req, res, url, _pathname, sess
         overlayServices: services,
         basemap: reqBasemap ?? state.basemap,
         baseTileUrl,
+        locale,
       })
       // 另存为导出是便携副本，不改变当前工作区地图绑定与自动保存状态
       res.setHeader('X-Dmap-Export-Format', out.format)
-      if (out.notices.length > 0) res.setHeader('X-Dmap-Export-Notice', encodeURIComponent(out.notices.join('；').slice(0, 1500)))
+      const outNotices = localizeRuntimeList(out.notices, locale) ?? out.notices
+      if (outNotices.length > 0) res.setHeader('X-Dmap-Export-Notice', encodeURIComponent(outNotices.join(locale === 'en' ? '; ' : '；').slice(0, 1500)))
       if ((out.format === 'rgispkg') && out.pkgBytes) {
         const fn = exportName(out.projectName, out.format)
         download(res, out.pkgBytes, fn.ascii, fn.utf8enc, 'application/zip')
@@ -2453,8 +2778,12 @@ export const handleProjectExport: RouteHandler = (req, res, url, _pathname, sess
         if (!res.writableEnded) res.end()
         return
       }
-      if (err instanceof DmapExportError) return void jsonError(res, 400, err.message, err.code)
-      jsonError(res, 500, err instanceof Error ? err.message : '导出工程失败')
+      if (err instanceof DmapExportError) {
+        const msg = localizedDmapExportError(err, locale)
+        return void fail(req, res, 400, err.code, msg, msg)
+      }
+      const msg = err instanceof Error ? localizedErrorText(err, locale) : pickLocalized(locale, '导出工程失败', 'Failed to export project')
+      fail(req, res, 500, 'PROJECT_EXPORT_FAILED', msg, msg)
     }
   })()
 }
@@ -2463,6 +2792,7 @@ export const handleProjectSave: RouteHandler = (req, res, _url, _pathname, sessi
   // 「保存地图」：已绑定原文件时原地覆写（.dmap/.dmapkg/.rgis/.rgispkg 同格式）；未绑定时在工作区创建新文件。
   // 消息日志：.dmap 写入同级 `<name>.dmap.logs/messages.json`；.dmapkg 内嵌到 ZIP 包内。
   return void (async () => {
+    const locale = requestLocale(req)
     const startedAt = performance.now()
     let overwriteAttempted = false
     try {
@@ -2486,7 +2816,7 @@ export const handleProjectSave: RouteHandler = (req, res, _url, _pathname, sessi
       const overwriteRequested = data.overwriteExisting === true && Boolean(boundPath)
       const rawName = typeof data.name === 'string' && data.name.trim()
         ? data.name.trim()
-        : (state.mapName?.trim() || 'DuckMap项目')
+        : (state.mapName?.trim() || pickLocalized(locale, 'DuckMap项目', 'DuckMap Project'))
       const lng = typeof data.lng === 'number' ? data.lng : Number.NaN
       const lat = typeof data.lat === 'number' ? data.lat : Number.NaN
       const zoom = typeof data.zoom === 'number' ? data.zoom : Number.NaN
@@ -2501,10 +2831,13 @@ export const handleProjectSave: RouteHandler = (req, res, _url, _pathname, sessi
         && Boolean(boundPath && resolved && isInsideWorkspaceMaps(resolved.dir, boundPath))
       overwriteAttempted = overwriteExisting
       if (!resolved && !overwriteExisting) {
-        return void jsonError(
+        return void fail(
+          req,
           res,
           400,
+          'WORKSPACE_NOT_BOUND',
           '未检测到当前会话绑定的本地工作区目录，请先绑定工作区或使用「文件 → 另存为」保存到本地',
+          'No local workspace directory is bound to this session; bind a workspace first or use File → Save As to save locally',
         )
       }
       const baseTileUrl = api.baseTileUrl ?? api.config.baseTileUrl
@@ -2538,6 +2871,7 @@ export const handleProjectSave: RouteHandler = (req, res, _url, _pathname, sessi
             api, state, sessionId, startedAt,
             ...(resolved ? { workDir: resolved.dir, workDirSource: resolved.source } : { workDir: dirname(boundPath) }),
             ...(format === 'dmapkg' ? { preserveBinding: true } : {}),
+            locale,
           }))
         }
         const saved = await writeRgisProjectToPath(state, boundPath, {
@@ -2547,16 +2881,18 @@ export const handleProjectSave: RouteHandler = (req, res, _url, _pathname, sessi
           overlayServices: services,
           basemap: reqBasemap ?? state.basemap,
           baseTileUrl,
+          locale,
         })
         api.messages?.record(sessionId, {
           category: 'info',
-          title: `地图已保存：${saved.fileName}`,
+          title: pickLocalized(locale, `地图已保存：${saved.fileName}`, `Map saved: ${saved.fileName}`),
           detail: saved.message,
           source: '/webgis/project-save',
           sourceKind: 'route',
           code: 'PROJECT_SAVED',
           durationMs: performance.now() - startedAt,
           request: 'POST /webgis/project-save',
+          locale,
         })
         return void json(res, {
           ok: true,
@@ -2579,16 +2915,18 @@ export const handleProjectSave: RouteHandler = (req, res, _url, _pathname, sessi
           overlayServices: services,
           basemap: reqBasemap ?? state.basemap,
           baseTileUrl,
+          locale,
         })
         api.messages?.record(sessionId, {
           category: 'info',
-          title: `地图已保存：${saved.fileName}`,
+          title: pickLocalized(locale, `地图已保存：${saved.fileName}`, `Map saved: ${saved.fileName}`),
           detail: saved.message,
           source: '/webgis/project-save',
           sourceKind: 'route',
           code: 'PROJECT_SAVED',
           durationMs: performance.now() - startedAt,
           request: 'POST /webgis/project-save',
+          locale,
         })
         return void json(res, {
           ok: true,
@@ -2617,27 +2955,38 @@ export const handleProjectSave: RouteHandler = (req, res, _url, _pathname, sessi
       return void json(res, await finalizeDmapSave(saved, {
         api, state, sessionId, startedAt, workDir, workDirSource: resolved!.source,
         ...(saved.format === 'dmapkg' ? { preserveBinding: true } : {}),
+        locale,
       }))
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '保存到工作目录失败'
+      const rawMsg = err instanceof DmapExportError
+        ? localizedDmapExportError(err, locale)
+        : (err instanceof Error ? localizedErrorText(err, locale) : pickLocalized(locale, '保存到工作目录失败', 'Failed to save to the working directory'))
+      const msg = rawMsg
       api.runtime.logger?.warn?.(`[webgis] project-save failed: session=${sessionId ?? 'anon'} error=${msg}`)
       const explicitCode = err instanceof DmapExportError ? err.code : undefined
       const category = explicitCode ? 'error' : overwriteAttempted ? 'data_loss' : 'error'
       const code = explicitCode ?? (overwriteAttempted ? 'OVERWRITE_SAVE_FAILED' : 'PROJECT_SAVE_FAILED')
       api.messages?.record(sessionId, {
         category,
-        title: overwriteAttempted ? `覆盖保存地图失败：${msg}` : `保存地图失败：${msg}`,
+        title: overwriteAttempted
+          ? pickLocalized(locale, `覆盖保存地图失败：${msg}`, `Failed to overwrite map: ${msg}`)
+          : pickLocalized(locale, `保存地图失败：${msg}`, `Failed to save map: ${msg}`),
         detail: overwriteAttempted && !explicitCode
-          ? `目标工程：${state.projectPath ?? '(unknown)'}\n${msg}\n覆盖写入失败可能导致原工程不完整，请检查磁盘空间与文件权限后重试。`
+          ? pickLocalized(
+            locale,
+            `目标工程：${state.projectPath ?? '(unknown)'}\n${msg}\n覆盖写入失败可能导致原工程不完整，请检查磁盘空间与文件权限后重试。`,
+            `Target project: ${state.projectPath ?? '(unknown)'}\n${msg}\nA failed overwrite may leave the original project incomplete. Check disk space and file permissions, then retry.`,
+          )
           : msg,
         source: '/webgis/project-save',
         sourceKind: 'route',
         code,
         durationMs: performance.now() - startedAt,
         request: 'POST /webgis/project-save',
+        locale,
       })
       markResponseLogged(res)
-      jsonError(res, err instanceof DmapExportError ? 400 : 500, msg, code)
+      fail(req, res, err instanceof DmapExportError ? 400 : 500, code, msg, msg)
     }
   })()
 }

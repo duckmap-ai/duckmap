@@ -18,6 +18,8 @@ import { errMessage } from '../../tiles/errors.js'
 import { isRemoteUrl, clampToolThreshold, looksLikeNewFormatSource, resolveToolLocalPath, stageRemoteFile } from './format-io.js'
 import type { JsonValue } from '../../runtime/tool-def.js'
 import { text, type DuckToolDeps } from '../tools-shared.js'
+import { pickLocalized } from '@duckmap/shared/locale'
+import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 
 export function registerListDatasetLayersTool(ctx: Context, deps: DuckToolDeps): void {
   const { engine, multiLayerThreshold } = deps
@@ -45,13 +47,16 @@ export function registerListDatasetLayersTool(ctx: Context, deps: DuckToolDeps):
     timeoutMs: 60000,
     isConcurrencySafe: () => true,
     async execute(args, exec) {
+      const locale = exec.locale ?? 'zh'
+      const tr = (zh: string, en: string): string => pickLocalized(locale, zh, en)
+      const loc = (text: string): string => localizeRuntimeText(text, locale)
       let staged: Awaited<ReturnType<typeof stageRemoteFile>> | null = null
       try {
         const source = typeof args.url === 'string' ? args.url.trim() : ''
-        if (!source) throw new Error('url 不能为空')
+        if (!source) throw new Error(tr('url 不能为空', 'url cannot be empty'))
         const remote = isRemoteUrl(source)
         if (remote && !looksLikeNewFormatSource(source)) {
-          throw new Error('不支持的远程格式：仅支持 ≤32MB 的 GeoParquet/KML/KMZ/GPX/TopoJSON/GeoJSONL/FGB/GPKG 等空间数据文件')
+          throw new Error(tr('不支持的远程格式：仅支持 ≤32MB 的 GeoParquet/KML/KMZ/GPX/TopoJSON/GeoJSONL/FGB/GPKG 等空间数据文件', 'Unsupported remote format: only spatial data files ≤32MB such as GeoParquet/KML/KMZ/GPX/TopoJSON/GeoJSONL/FGB/GPKG are supported'))
         }
         let localPath: string
         let fileName: string
@@ -74,15 +79,21 @@ export function registerListDatasetLayersTool(ctx: Context, deps: DuckToolDeps):
           displayPath,
           fileName,
         })
-        const layerNames = inspect.layers.slice(0, 30).map((l) => l.title && l.title !== l.name ? `${l.name}（${l.title}）` : l.name)
-        let message = `文件「${fileName}」：格式 ${inspect.format}，共 ${inspect.layerCount} 个图层，有效空间图层 ${inspect.effectiveSpatialLayers} 个（自动加载阈值 ${inspect.threshold}）`
+        const layerNames = inspect.layers.slice(0, 30).map((l) => l.title && l.title !== l.name ? tr(`${l.name}（${l.title}）`, `${l.name} (${l.title})`) : l.name)
+        let message = tr(
+          `文件「${fileName}」：格式 ${inspect.format}，共 ${inspect.layerCount} 个图层，有效空间图层 ${inspect.effectiveSpatialLayers} 个（自动加载阈值 ${inspect.threshold}）`,
+          `File "${fileName}": format ${inspect.format}, ${inspect.layerCount} layers, ${inspect.effectiveSpatialLayers} valid spatial layers (auto-load threshold ${inspect.threshold})`,
+        )
         if (inspect.exceedsThreshold) {
-          message += `；图层数超过阈值，请用 layers 参数指定要加载的图层，例如 {"layers":["${inspect.layers.find((l) => l.spatial)?.name ?? 'layer'}"], "url": "..."}。`
+          message += tr(
+            `；图层数超过阈值，请用 layers 参数指定要加载的图层，例如 {"layers":["${inspect.layers.find((l) => l.spatial)?.name ?? 'layer'}"], "url": "..."}。`,
+            `; layer count exceeds the threshold. Use the layers parameter to specify layers to load, e.g. {"layers":["${inspect.layers.find((l) => l.spatial)?.name ?? 'layer'}"], "url": "..."}.`,
+          )
         } else {
-          message += '；可直接用 webgis_load_dataset 加载。'
+          message += tr('；可直接用 webgis_load_dataset 加载。', '; load directly with webgis_load_dataset.')
         }
-        message += `候选图层：${layerNames.join('、')}`
-        if (inspect.warnings?.length) message += `；提示：${inspect.warnings.join('；')}`
+        message += tr(`候选图层：${layerNames.join('、')}`, `Candidate layers: ${layerNames.join(', ')}`)
+        if (inspect.warnings?.length) message += tr(`；提示：${inspect.warnings.map(loc).join('；')}`, `; Notes: ${inspect.warnings.map(loc).join('; ')}`)
         return {
           ok: true,
           format: inspect.format,
@@ -99,7 +110,7 @@ export function registerListDatasetLayersTool(ctx: Context, deps: DuckToolDeps):
           message,
         }
       } catch (err) {
-        return { ok: false, message: `图层探测失败: ${errMessage(err)}` }
+        return { ok: false, message: tr(`图层探测失败: ${loc(errMessage(err))}`, `Layer inspection failed: ${loc(errMessage(err))}`) }
       } finally {
         if (staged) await rm(staged.tempDir, { recursive: true, force: true }).catch(() => {})
       }

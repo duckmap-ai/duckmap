@@ -21,7 +21,10 @@ import { isAbsolute, relative, resolve as resolvePath } from 'node:path'
 import { bbox as turfBbox } from '@turf/bbox'
 import { booleanIntersects } from '@turf/boolean-intersects'
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson'
-import { headerString, json, jsonError, notFound, readBody, safeJsonStringify } from './http-utils.js'
+import { headerString, json, notFound, readBody, safeJsonStringify } from './http-utils.js'
+import { fail, requestLocale, say } from './i18n.js'
+import { localizedErrorText } from './runtime-error-i18n.js'
+import { pickLocalized } from '@duckmap/shared/locale'
 import { toGeoJSON } from './geo-export.js'
 import { appendLayer, makeResultLayer, type GisLayer } from './geo-processing.js'
 import {
@@ -37,7 +40,7 @@ import type { GeoJson, ServerSelectionToken, SessionBasemapSpec, WebgisState } f
 import type { RouteHandler } from './route-shared.js'
 import {
   collectWhereIdentifiers, compileWhereToDuckSql, evaluateWhereExpr,
-  layerWherePredicate, parseLayerWhere, parseWhereExpr, WhereExprError,
+  layerWherePredicate, localizeWhereExprMessage, parseLayerWhere, parseWhereExpr, WhereExprError,
 } from './where-expr.js'
 
 /** 请求体上限（空间/属性选择与导出列表）。 / Max request body size for spatial/attribute selection and export lists. */
@@ -415,7 +418,7 @@ export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname,
         attribution?: unknown
       }
       const id = typeof data.id === 'string' ? data.id.trim() : ''
-      if (!id) return void jsonError(res, 400, '缺少底图标识 id')
+      if (!id) return void fail(req, res, 400, 'BASEMAP_ID_REQUIRED', '缺少底图标识 id', 'Missing basemap id')
       const nextSeq = Math.max(state.basemap?.seq ?? 0, api.seqs.basemapSeq ?? 0) + 1
       api.seqs.basemapSeq = nextSeq
       const kind = data.kind === 'raster' || data.kind === 'style' ? data.kind : undefined
@@ -445,7 +448,8 @@ export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname,
       state.basemap = next
       json(res, { ok: true, basemap: next })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '底图状态同步失败')
+      const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '底图状态同步失败', 'Basemap state sync failed')
+      fail(req, res, 400, 'BASEMAP_SYNC_FAILED', msg, msg)
     }
 }
 
@@ -454,12 +458,12 @@ export const handleBasemapSync: RouteHandler = async (req, res, _url, _pathname,
  * 获取图层字段清单与推断类型；传入 sampleField 时返回该字段前 100 个唯一值。
  * Get layer field list with inferred types; returns up to 100 distinct sample values when `sampleField` is given.
  */
-export const handleLayerFields: RouteHandler = async (_req, res, url, _pathname, _sessionId, state) => {
+export const handleLayerFields: RouteHandler = async (req, res, url, _pathname, _sessionId, state) => {
     try {
       const id = url.searchParams.get('id') ?? ''
       const sampleField = (url.searchParams.get('sampleField') ?? '').trim()
       const layer = state.layers.find((l) => l.id === id)
-      if (!layer) return void notFound(res, 'unknown gis layer')
+      if (!layer) return void notFound(res, say(req, '图层不存在', 'Layer not found'))
 
       if (hasDuckQueryableTable(layer) && isUnmaterializedDuckLayer(layer)) {
         const engine = getDuckDb()
@@ -473,7 +477,7 @@ export const handleLayerFields: RouteHandler = async (_req, res, url, _pathname,
         if (sampleField) {
           const validCol = fields.some((f) => f.name === sampleField)
           if (!validCol) {
-            return void jsonError(res, 400, `未知字段："${sampleField}"`)
+            return void fail(req, res, 400, 'FIELD_UNKNOWN', `未知字段："${sampleField}"`, `Unknown field: "${sampleField}"`)
           }
           const colQ = quoteIdent(sampleField)
           const rows = await engine.run(
@@ -500,7 +504,7 @@ export const handleLayerFields: RouteHandler = async (_req, res, url, _pathname,
       let samples: Array<string | number> | undefined
       if (sampleField) {
         if (!fields.some((f) => f.name === sampleField)) {
-          return void jsonError(res, 400, `未知字段："${sampleField}"`)
+          return void fail(req, res, 400, 'FIELD_UNKNOWN', `未知字段："${sampleField}"`, `Unknown field: "${sampleField}"`)
         }
         samples = collectGeoJsonSamples(layer, sampleField, 100)
       }
@@ -512,7 +516,8 @@ export const handleLayerFields: RouteHandler = async (_req, res, url, _pathname,
         ...(samples !== undefined ? { samples } : {}),
       })
     } catch (err) {
-      jsonError(res, 500, err instanceof Error ? err.message : '读取图层字段失败')
+      const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '读取图层字段失败', 'Failed to read layer fields')
+      fail(req, res, 500, 'LAYER_FIELDS_READ_FAILED', msg, msg)
     }
 }
 
@@ -534,7 +539,7 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
       }
       const queryPoly = parseSelectionPolygon(data.geometry)
       if (!queryPoly) {
-        return void jsonError(res, 400, 'geometry 需为合法的 GeoJSON Polygon 或 MultiPolygon（WGS-84）')
+        return void fail(req, res, 400, 'SELECT_GEOMETRY_INVALID', 'geometry 需为合法的 GeoJSON Polygon 或 MultiPolygon（WGS-84）', 'geometry must be a valid GeoJSON Polygon or MultiPolygon (WGS-84)')
       }
       const mode: 'new' | 'add' | 'remove' =
         data.mode === 'add' || data.mode === 'remove' ? data.mode : 'new'
@@ -551,7 +556,7 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
         .filter((l) => l.selectable !== false)
 
       const wkt = geojsonToWkt(queryPoly)
-      if (!wkt) return void jsonError(res, 400, '空间选择范围无法转换为 WKT')
+      if (!wkt) return void fail(req, res, 400, 'SELECT_GEOMETRY_INVALID', '空间选择范围无法转换为 WKT', 'Spatial selection geometry cannot be converted to WKT')
 
       const results: Array<{
         layerId: string
@@ -568,7 +573,7 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
         if (hasDuckQueryableTable(layer) && isUnmaterializedDuckLayer(layer)) {
           const engine = getDuckDb()
           if (!(await engine.ensureSpatial())) {
-            return void jsonError(res, 500, '大图层空间选择需要 DuckDB spatial 扩展（当前不可用）')
+            return void fail(req, res, 500, 'EXTENSION_UNAVAILABLE', '大图层空间选择需要 DuckDB spatial 扩展（当前不可用）', 'Spatial selection on large layers requires the DuckDB spatial extension (currently unavailable)')
           }
           const geomExpr = rowGeomExprOf(
             layer.duckGeom ? { geom: layer.duckGeom } : { coords: layer.duckCoords },
@@ -620,7 +625,8 @@ export const handleSelectSpatial: RouteHandler = async (req, res, _url, _pathnam
 
       json(res, { ok: true, mode, results })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '空间选择失败')
+      const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '空间选择失败', 'Spatial selection failed')
+      fail(req, res, 400, 'SELECT_SPATIAL_FAILED', msg, msg)
     }
 }
 
@@ -641,11 +647,11 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
         currentServerSelectionId?: unknown
       }
       const layerId = typeof data.layerId === 'string' ? data.layerId.trim() : ''
-      if (!layerId) return void jsonError(res, 400, '缺少目标图层 layerId')
+      if (!layerId) return void fail(req, res, 400, 'LAYER_ID_REQUIRED', '缺少目标图层 layerId', 'Missing target layerId')
       const layer = state.layers.find((l) => l.id === layerId)
-      if (!layer) return void notFound(res, `图层 ${layerId} 不存在`)
+      if (!layer) return void notFound(res, say(req, `图层 ${layerId} 不存在`, `Layer ${layerId} not found`))
       if (layer.selectable === false) {
-        return void jsonError(res, 400, `图层「${layer.name}」已设为不可选，无法按属性选择要素`)
+        return void fail(req, res, 400, 'LAYER_NOT_SELECTABLE', `图层「${layer.name}」已设为不可选，无法按属性选择要素`, `Layer "${layer.name}" is not selectable; attribute selection is unavailable`)
       }
 
       const whereText = typeof data.where === 'string' ? data.where : ''
@@ -653,8 +659,8 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
       try {
         ast = parseWhereExpr(whereText)
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '条件表达式语法错误'
-        return void jsonError(res, 400, msg)
+        const msg = localizeWhereExprMessage(err instanceof Error ? err.message : '条件表达式语法错误', requestLocale(req))
+        return void fail(req, res, 400, 'WHERE_EXPR_INVALID', msg, msg)
       }
 
       const rawType = data.selectionType
@@ -670,8 +676,8 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
         try {
           sqlWhere = compileWhereToDuckSql(ast, allowed, new Map(desc.map((c) => [c.name, c.type])))
         } catch (err) {
-          const msg = err instanceof Error ? err.message : '条件表达式编译失败'
-          return void jsonError(res, 400, msg)
+          const msg = localizeWhereExprMessage(err instanceof Error ? err.message : '条件表达式编译失败', requestLocale(req))
+          return void fail(req, res, 400, 'WHERE_EXPR_INVALID', msg, msg)
         }
         // 图层定义查询与本次选择条件用 AND 连接：定义查询之外的要素不可选 / AND layer definition query with selection predicate so filtered-out features cannot be selected
         const defSql = await layerWhereSqlOf(layer, engine)
@@ -709,7 +715,7 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
         }
         for (const ident of collectWhereIdentifiers(ast)) {
           if (!knownKeys.has(ident)) {
-            return void jsonError(res, 400, `图层「${layer.name}」不存在字段 "${ident}"`)
+            return void fail(req, res, 400, 'FIELD_UNKNOWN', `图层「${layer.name}」不存在字段 "${ident}"`, `Layer "${layer.name}" has no field "${ident}"`)
           }
         }
       }
@@ -737,7 +743,11 @@ export const handleSelectAttr: RouteHandler = async (req, res, _url, _pathname, 
       })
     } catch (err) {
       const status = err instanceof WhereExprError ? 400 : 500
-      jsonError(res, status, err instanceof Error ? err.message : '按属性选择失败')
+      const locale = requestLocale(req)
+      const msg = err instanceof Error
+        ? localizeWhereExprMessage(err.message, locale)
+        : pickLocalized(locale, '按属性选择失败', 'Attribute selection failed')
+      fail(req, res, status, err instanceof WhereExprError ? 'WHERE_EXPR_INVALID' : 'SELECT_ATTR_FAILED', msg, msg)
     }
 }
 
@@ -779,7 +789,8 @@ export const handleSelectClear: RouteHandler = async (req, res, _url, _pathname,
       }
       json(res, { ok: true, cleared })
     } catch (err) {
-      jsonError(res, 400, err instanceof Error ? err.message : '清空选择失败')
+      const msg = err instanceof Error ? localizedErrorText(err, requestLocale(req)) : say(req, '清空选择失败', 'Failed to clear selection')
+      fail(req, res, 400, 'SELECT_CLEAR_FAILED', msg, msg)
     }
 }
 
@@ -799,7 +810,7 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
         addToMap?: unknown
       }
       if (!Array.isArray(data.items) || data.items.length === 0) {
-        return void jsonError(res, 400, '请至少选择一个包含已选要素的图层')
+        return void fail(req, res, 400, 'EXPORT_SELECTION_EMPTY', '请至少选择一个包含已选要素的图层', 'Select at least one layer containing selected features')
       }
       const addToMap = data.addToMap === true
 
@@ -808,7 +819,7 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
         : undefined) ?? headerString(req, 'x-webgis-cwd')?.trim()
       const resolved = await resolveSessionWorkDirDetailed(api.runtime, sessionId, clientCwd)
       if (!resolved) {
-        return void jsonError(res, 400, '未检测到当前会话绑定的本地工作区目录，请先在左侧添加工作区')
+        return void fail(req, res, 400, 'WORKSPACE_NOT_FOUND', '未检测到当前会话绑定的本地工作区目录，请先在左侧添加工作区', 'No local workspace directory is bound to this session; add a workspace from the left panel first')
       }
 
       const workDirAbs = resolvePath(resolved.dir)
@@ -835,9 +846,9 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
           serverSelectionId?: unknown
         }
         const layerId = typeof item.layerId === 'string' ? item.layerId.trim() : ''
-        if (!layerId) return void jsonError(res, 400, '导出项缺少 layerId')
+        if (!layerId) return void fail(req, res, 400, 'LAYER_ID_REQUIRED', '导出项缺少 layerId', 'Export item is missing layerId')
         const layer = state.layers.find((l) => l.id === layerId)
-        if (!layer) return void jsonError(res, 404, `图层 ${layerId} 不存在`)
+        if (!layer) return void fail(req, res, 404, 'LAYER_NOT_FOUND', `图层 ${layerId} 不存在`, `Layer ${layerId} not found`)
 
         let features: Feature[] = []
         const hasDuckSelection = hasDuckQueryableTable(layer) && (
@@ -849,26 +860,26 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
         if (hasDuckSelection) {
           const rids = resolveCurrentRids(state, layer, item.rids, item.serverSelectionId)
           if (rids.length === 0) {
-            return void jsonError(res, 400, `图层「${layer.name}」没有可导出的选中要素`)
+            return void fail(req, res, 400, 'EXPORT_SELECTION_EMPTY', `图层「${layer.name}」没有可导出的选中要素`, `Layer "${layer.name}" has no selected features to export`)
           }
           if (rids.length > MAX_EXPORT_FEATURES) {
-            return void jsonError(res, 400, `图层「${layer.name}」选中要素数（${rids.length}）超过单次导出上限 ${MAX_EXPORT_FEATURES}`)
+            return void fail(req, res, 400, 'EXPORT_SELECTION_TOO_LARGE', `图层「${layer.name}」选中要素数（${rids.length}）超过单次导出上限 ${MAX_EXPORT_FEATURES}`, `Layer "${layer.name}" has ${rids.length} selected features, exceeding the per-export limit of ${MAX_EXPORT_FEATURES}`)
           }
           features = await fetchDuckFeaturesByRids(layer, rids, false)
         } else {
           const feats = layer.geojson.features
           const indices = normalizeIndexList(item.rowIndices, feats.length)
           if (indices.length === 0) {
-            return void jsonError(res, 400, `图层「${layer.name}」没有可导出的选中要素`)
+            return void fail(req, res, 400, 'EXPORT_SELECTION_EMPTY', `图层「${layer.name}」没有可导出的选中要素`, `Layer "${layer.name}" has no selected features to export`)
           }
           if (indices.length > MAX_EXPORT_FEATURES) {
-            return void jsonError(res, 400, `图层「${layer.name}」选中要素数（${indices.length}）超过单次导出上限 ${MAX_EXPORT_FEATURES}`)
+            return void fail(req, res, 400, 'EXPORT_SELECTION_TOO_LARGE', `图层「${layer.name}」选中要素数（${indices.length}）超过单次导出上限 ${MAX_EXPORT_FEATURES}`, `Layer "${layer.name}" has ${indices.length} selected features, exceeding the per-export limit of ${MAX_EXPORT_FEATURES}`)
           }
           features = indices.map((idx) => feats[idx]!).filter((f): f is Feature => Boolean(f))
         }
 
         if (features.length === 0) {
-          return void jsonError(res, 400, `图层「${layer.name}」没有可导出的选中要素`)
+          return void fail(req, res, 400, 'EXPORT_SELECTION_EMPTY', `图层「${layer.name}」没有可导出的选中要素`, `Layer "${layer.name}" has no selected features to export`)
         }
 
         // 文件名净化 + 批次内重名去重 + 路径穿越守卫 / Filename sanitization + intra-batch duplicate suffixing + path traversal guard
@@ -885,7 +896,7 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
         const absPath = resolvePath(workDirAbs, fileName)
         const rel = relative(workDirAbs, absPath)
         if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-          return void jsonError(res, 400, `导出文件名非法（不允许跳出工作区目录）：${fileName}`)
+          return void fail(req, res, 400, 'EXPORT_FILENAME_INVALID', `导出文件名非法（不允许跳出工作区目录）：${fileName}`, `Invalid export file name (must stay inside the workspace directory): ${fileName}`)
         }
 
         const fc: FeatureCollection = { type: 'FeatureCollection', features }
@@ -931,11 +942,12 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
       }
 
       if (exportedFiles.length === 0) {
-        return void jsonError(res, 400, '没有可导出的有效图层项')
+        return void fail(req, res, 400, 'EXPORT_SELECTION_EMPTY', '没有可导出的有效图层项', 'No valid layers to export')
       }
 
       if (addToMap) api.bumpActivateGis(sessionId)
-      const names = exportedFiles.map((f) => f.fileName).join('、')
+      const locale = requestLocale(req)
+      const names = exportedFiles.map((f) => f.fileName).join(locale === 'en' ? ', ' : '、')
       api.runtime.logger?.info?.(
         `[webgis] export-selected-features: session=${sessionId ?? 'anon'} workDir=${workDirAbs} workDirSource=${resolved.source} addToMap=${addToMap} files=${names}`,
       )
@@ -945,11 +957,12 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
         workDir: workDirAbs,
         workDirSource: resolved.source,
         files: exportedFiles,
-        message: `所选空间要素已导出：${names}`,
+        message: pickLocalized(requestLocale(req), `所选空间要素已导出：${names}`, `Selected features exported: ${names}`),
       })
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '导出选中要素失败'
+      const locale = requestLocale(req)
+      const msg = err instanceof Error ? localizedErrorText(err, locale) : pickLocalized(locale, '导出选中要素失败', 'Failed to export selected features')
       api.runtime.logger?.warn?.(`[webgis] export-selected-features failed: session=${sessionId ?? 'anon'} error=${msg}`)
-      jsonError(res, 500, msg)
+      fail(req, res, 500, 'EXPORT_SELECTED_FAILED', msg, msg)
     }
 }

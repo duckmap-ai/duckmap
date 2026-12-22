@@ -8,6 +8,7 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 
+import { apiFetch } from '../api-client.js'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from '../icons/ChevronDownIcon.js'
@@ -87,7 +88,7 @@ export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
     setStatusMsg('')
     try {
       const next = !cfg.enabled
-      const res = await fetch('/webgis/telemetry-config', {
+      const res = await apiFetch('/webgis/telemetry-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ enabled: next, consentStatus: next ? 'granted' : 'declined' }),
@@ -109,7 +110,7 @@ export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
     setError('')
     setStatusMsg('')
     try {
-      const res = await fetch('/webgis/telemetry-config', {
+      const res = await apiFetch('/webgis/telemetry-config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'reset-uid' }),
@@ -131,7 +132,7 @@ export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
     setError('')
     setStatusMsg('')
     try {
-      const res = await fetch('/webgis/telemetry/privacy-delete', {
+      const res = await apiFetch('/webgis/telemetry/privacy-delete', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: '{}',
@@ -165,7 +166,7 @@ export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
     setFbError('')
     setFbStatus('')
     try {
-      const res = await fetch('/webgis/telemetry/feedback', {
+      const res = await apiFetch('/webgis/telemetry/feedback', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
