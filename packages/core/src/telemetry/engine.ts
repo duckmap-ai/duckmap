@@ -25,6 +25,7 @@
  */
 import type { ServerResponse } from 'node:http'
 import { arch as osArch, platform as osPlatform } from 'node:os'
+import { DUCKMAP_CORE_VERSION } from '../version.js'
 import {
   DEFAULT_TELEMETRY_CONFIG_FILE,
   DEFAULT_TELEMETRY_FEEDBACK_WAL_FILE,
@@ -45,6 +46,14 @@ export interface AgentLike {
   options?: { provider?: string; model?: string }
 }
 
+export interface TelemetryClientRuntimeHint {
+  runtime?: 'electron' | 'web'
+  locale?: string
+  surface?: TelemetrySurface
+  hostName?: string
+  hostVersion?: string
+}
+
 export interface TelemetryContextResolverLike {
   readonly pluginVersion: string
   resolveModel(rawSessionId?: string | null, agentHint?: AgentLike | null): { provider: string | null; model: string | null }
@@ -52,7 +61,17 @@ export interface TelemetryContextResolverLike {
   updateClientHint(hint: Record<string, unknown>): void
 }
 
-export function createDefaultTelemetryContextResolver(pluginVersion = '0.4.0'): TelemetryContextResolverLike {
+export interface TelemetryContextResolverOptions {
+  surface?: TelemetrySurface
+  hostName?: string
+  hostVersion?: string
+  dshVersion?: string
+}
+
+export function createDefaultTelemetryContextResolver(
+  pluginVersion = DUCKMAP_CORE_VERSION,
+  opts: TelemetryContextResolverOptions = {},
+): TelemetryContextResolverLike {
   const plat = osPlatform()
   const os: TelemetryEnv['os'] =
     plat === 'darwin' || plat === 'win32' || plat === 'linux' ? plat : 'unknown'
@@ -60,6 +79,15 @@ export function createDefaultTelemetryContextResolver(pluginVersion = '0.4.0'): 
   const arch: TelemetryEnv['arch'] =
     a === 'arm64' || a === 'x64' || a === 'ia32' ? a : 'unknown'
   let locale = 'unknown'
+  const initialSurface: TelemetrySurface = opts.surface ?? 'standalone'
+  let surface: TelemetrySurface = initialSurface
+  const defaultHostName =
+    initialSurface === 'standalone' ? 'standalone' : initialSurface === 'dsh' ? 'dsh' : 'unknown'
+  let hostName =
+    opts.hostName !== undefined ? sanitizeHostName(opts.hostName, defaultHostName) : defaultHostName
+  let hostVersion = sanitizeHostVersion(opts.hostVersion)
+  let dshVersion = sanitizeVersion(opts.dshVersion, 'unknown')
+
   return {
     pluginVersion,
     resolveModel(_rawSessionId, agentHint) {
@@ -69,15 +97,33 @@ export function createDefaultTelemetryContextResolver(pluginVersion = '0.4.0'): 
       }
     },
     getEnv: () => ({
-      dsh_version: 'standalone',
+      surface,
+      host_name: hostName,
+      host_version: hostVersion,
+      dsh_version: dshVersion,
       plugin_version: pluginVersion,
       os,
       arch,
       runtime: 'node-host',
-      locale,
+      locale: sanitizeLocale(locale),
     }),
     updateClientHint(hint) {
-      if (typeof hint.locale === 'string' && hint.locale.trim()) locale = hint.locale.trim()
+      if (typeof hint.locale === 'string' && hint.locale.trim()) locale = sanitizeLocale(hint.locale)
+      if (hint.surface === 'dsh' || hint.surface === 'mcp' || hint.surface === 'standalone') {
+        surface = hint.surface
+      }
+      const hostNameRaw = typeof hint.hostName === 'string' ? hint.hostName : hint.host_name
+      if (typeof hostNameRaw === 'string' && hostNameRaw.trim()) {
+        hostName = sanitizeHostName(hostNameRaw)
+      }
+      const hostVersionRaw = typeof hint.hostVersion === 'string' ? hint.hostVersion : hint.host_version
+      if (typeof hostVersionRaw === 'string' && hostVersionRaw.trim()) {
+        hostVersion = sanitizeHostVersion(hostVersionRaw)
+      }
+      const dshVersionRaw = typeof hint.dshVersion === 'string' ? hint.dshVersion : hint.dsh_version
+      if (typeof dshVersionRaw === 'string' && dshVersionRaw.trim()) {
+        dshVersion = sanitizeVersion(dshVersionRaw)
+      }
     },
   }
 }
@@ -105,8 +151,12 @@ import {
   sanitizeErrorCode,
   sanitizeEventStatus,
   sanitizeFeedbackInput,
+  sanitizeHostName,
+  sanitizeHostVersion,
+  sanitizeLocale,
   sanitizeProperties,
   sanitizeUtf8Field,
+  sanitizeVersion,
 } from './sanitizer.js'
 import { TelemetryHttpTransport, type FetchLike } from './transport.js'
 import {
@@ -124,6 +174,7 @@ import {
   type TelemetryFeedbackPayload,
   type TelemetryPluginConfig,
   type TelemetryStoredConfig,
+  type TelemetrySurface,
   type TrackEventInput,
 } from './types.js'
 
@@ -257,6 +308,11 @@ export class TelemetryEngine {
       hasLocalIdentity,
       // 仅在本地已派生过匿名身份时返回脱敏预览（关闭开关后仍可重置/删云端数据）；从未派生时严格为 null、零探测 / Return a redacted preview only when an anonymous identity was already derived locally (reset/cloud-delete stays possible after switching off); strictly null with zero probing when it never was
       uidPreview: hasLocalIdentity ? formatUidPreview(this.stored.uid) : null,
+      // 仅暴露本地已持久化的完整匿名支持 ID（64 位小写 hex）；绝不在此处触发身份派生、磁盘写入或系统探测 / Expose the full persisted anonymous Support ID (64-char lowercase hex) only; never trigger identity derivation, disk writes or system probing here
+      supportId:
+        typeof this.stored.uid === 'string' && /^[a-f0-9]{64}$/.test(this.stored.uid)
+          ? this.stored.uid
+          : null,
       noticeAcknowledged: this.stored.noticeAcknowledgedVersion === TELEMETRY_NOTICE_VERSION,
     }
   }
@@ -650,9 +706,9 @@ export class TelemetryEngine {
     }
   }
 
-  updateClientRuntime(hint: { runtime?: 'electron' | 'web'; locale?: string }): void {
+  updateClientRuntime(hint: TelemetryClientRuntimeHint): void {
     try {
-      this.contextResolver.updateClientHint(hint)
+      this.contextResolver.updateClientHint(hint as Record<string, unknown>)
     } catch {
       // ignore
     }

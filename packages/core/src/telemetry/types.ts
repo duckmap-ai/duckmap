@@ -37,6 +37,8 @@ export type TelemetryEventStatus = 'ok' | 'error' | 'canceled'
 export type TelemetryRuntime = 'node-host' | 'electron' | 'web'
 export type TelemetryOs = 'darwin' | 'win32' | 'linux' | 'unknown'
 export type TelemetryArch = 'arm64' | 'x64' | 'ia32' | 'unknown'
+export const TELEMETRY_SURFACES = ['dsh', 'mcp', 'standalone'] as const
+export type TelemetrySurface = (typeof TELEMETRY_SURFACES)[number]
 
 export const TELEMETRY_EVENT_TYPES = [
   'lifecycle',
@@ -184,6 +186,13 @@ export type FlatPropertyValue = string | number | boolean | null
 export type TelemetryProperties = Record<string, FlatPropertyValue>
 
 export interface TelemetryEnv {
+  /** 运行形态：dsh / mcp / standalone。 / Runtime surface: dsh / mcp / standalone. */
+  surface: TelemetrySurface
+  /** 调用方 Agent / MCP 客户端 / 宿主名称（如 mcp clientInfo.name）。 / Calling agent / MCP client / host name (e.g. MCP clientInfo.name). */
+  host_name: string
+  /** 调用方 Agent / MCP 客户端 / 宿主版本（如 mcp clientInfo.version）。 / Calling agent / MCP client / host version (e.g. MCP clientInfo.version). */
+  host_version: string
+  /** 旧版兼容字段：仅 DSH 场景填写真实 DSH 版本，其余为 unknown。 / Legacy compatibility field: real DSH version only for DSH; otherwise unknown. */
   dsh_version: string
   plugin_version: string
   os: TelemetryOs
@@ -275,6 +284,13 @@ export interface TelemetryConfigView {
   lockedByEnv: boolean
   hasLocalIdentity: boolean
   uidPreview: string | null
+  /**
+   * 本地已持久化的完整匿名支持 ID（64 位小写 hex），仅用于用户主动复制并提供给支持排查；
+   * 尚未持久化匿名身份时为 null（读取本视图绝不触发身份派生或系统探测）。
+   * Full persisted anonymous Support ID (64-char lowercase hex) for users to copy when requesting support;
+   * null when no anonymous identity has been persisted yet (reading this view never triggers identity derivation or system probing).
+   */
+  supportId?: string | null
   /** 当前版本的首次进入提示是否已确认。 / Whether the current first-run notice version has been acknowledged. */
   noticeAcknowledged: boolean
 }

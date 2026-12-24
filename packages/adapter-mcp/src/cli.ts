@@ -14,6 +14,7 @@
  * 严格约束：stdout 仅归 MCP JSON-RPC 协议使用，一切人类可读诊断日志全部写入 stderr。
  */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { isUnsafeDefaultWorkdir } from '@duckmap/core'
 import { resolve } from 'node:path'
 import { createDuckMapMcpServer, DUCKMAP_MCP_VERSION } from './mcp-server.js'
 import type { McpWorkbenchOptions } from './local-workbench.js'
@@ -22,6 +23,7 @@ interface CliOptions extends McpWorkbenchOptions {
   help?: boolean
   idleTimeoutMs?: number
   dynamicWorkdir?: boolean
+  explicitWorkdir?: boolean
 }
 
 function parsePositiveInt(raw: string | undefined): number | undefined {
@@ -35,7 +37,8 @@ function parseCliArgs(argv: string[]): CliOptions {
     host: '127.0.0.1',
     // 默认留空：交由 local-workbench 优先走 DUCKMAP_PORT -> 18920..18939 端口池 -> 0 随机端口；仅显式 `--port 0` 直接随机
     port: undefined,
-    workdir: process.cwd(),
+    // 未显式传 `--workdir` 时在解析结束后按 cwd 安全性决定（GUI 宿主常以 `/` 或 `~` 启动，必须保持未绑定）。
+    workdir: undefined,
     verbose: false,
     idleTimeoutMs: parsePositiveInt(process.env.DUCKMAP_IDLE_TIMEOUT_MS),
   }
@@ -51,7 +54,10 @@ function parseCliArgs(argv: string[]): CliOptions {
     else if (a === '--verbose') opts.verbose = true
     else if (a === '--port' && argv[i + 1]) opts.port = Number(argv[++i])
     else if (a === '--host' && argv[i + 1]) opts.host = argv[++i]
-    else if (a === '--workdir' && argv[i + 1]) opts.workdir = resolve(argv[++i]!)
+    else if (a === '--workdir' && argv[i + 1]) {
+      opts.workdir = resolve(argv[++i]!)
+      opts.explicitWorkdir = true
+    }
     else if (a === '--dynamic-workdir') opts.dynamicWorkdir = true
     else if (a === '--data-dir' && argv[i + 1]) opts.dataDir = resolve(argv[++i]!)
     else if (a === '--session' && argv[i + 1]) opts.sessionId = argv[++i]
@@ -67,7 +73,14 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.lang = argv[++i] as 'zh' | 'en'
     }
   }
-  if (opts.dynamicWorkdir) opts.workdir = null
+  if (opts.dynamicWorkdir) {
+    opts.workdir = null
+  } else if (!opts.explicitWorkdir) {
+    // GUI 宿主（Claude Desktop 等）常以 `/` 或 `~` 作为 cwd：不安全时保持未绑定，
+    // 交由 MCP roots/list 或 webgis_session(set_workdir) 显式绑定。
+    const cwd = process.cwd()
+    opts.workdir = isUnsafeDefaultWorkdir(cwd) ? null : cwd
+  }
   return opts
 }
 

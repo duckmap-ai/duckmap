@@ -10,8 +10,9 @@
 
 import { apiFetch } from '../api-client.js'
 import type { JSX } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDownIcon as IconChevronDownOutlineMedium } from '../icons/ChevronDownIcon.js'
+import { copyTextToClipboard } from '../messages/messages-api.js'
 import type { WebgisT } from '../webgis-i18n.js'
 import styles from '../webgis.module.css'
 import tStyles from './telemetry.module.css'
@@ -28,8 +29,11 @@ const INITIAL_CFG: ClientTelemetryConfigView = {
   lockedByEnv: false,
   hasLocalIdentity: false,
   uidPreview: null,
+  supportId: null,
   noticeAcknowledged: false,
 }
+
+const SUPPORT_ID_RE = /^[a-f0-9]{64}$/
 
 /**
  * DuckMap 设置卡片内的「使用统计与意见反馈」子区：
@@ -52,6 +56,8 @@ export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [statusMsg, setStatusMsg] = useState('')
   const [error, setError] = useState('')
+  const [supportCopied, setSupportCopied] = useState(false)
+  const supportCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // 显式反馈表单态 / Explicit feedback form state
   const [fbCategory, setFbCategory] = useState<FeedbackCategory>('feature')
@@ -80,6 +86,33 @@ export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
       unsub()
     }
   }, [])
+
+  useEffect(() => {
+    return () => {
+      if (supportCopyTimer.current) clearTimeout(supportCopyTimer.current)
+    }
+  }, [])
+
+  const supportId =
+    typeof cfg.supportId === 'string' && SUPPORT_ID_RE.test(cfg.supportId) ? cfg.supportId : null
+  const supportPreview = supportId
+    ? (cfg.uidPreview ?? `${supportId.slice(0, 8)}…${supportId.slice(-4)}`)
+    : null
+
+  const copySupportId = async (): Promise<void> => {
+    if (!supportId) return
+    const ok = await copyTextToClipboard(supportId)
+    if (supportCopyTimer.current) clearTimeout(supportCopyTimer.current)
+    if (!ok) {
+      setSupportCopied(false)
+      return
+    }
+    setSupportCopied(true)
+    supportCopyTimer.current = setTimeout(() => {
+      supportCopyTimer.current = null
+      setSupportCopied(false)
+    }, 2000)
+  }
 
   const toggleTelemetry = async (): Promise<void> => {
     if (cfg.lockedByEnv) return
@@ -282,6 +315,26 @@ export function TelemetryConfigSection({ t }: { t: WebgisT }): JSX.Element {
               </div>
             </div>
           )}
+
+          <div className={tStyles.supportRow} data-telemetry-support-id="">
+            <span className={tStyles.supportLabel}>{t('telemetry.supportIdLabel')}</span>
+            {supportId && supportPreview ? (
+              <>
+                <code className={tStyles.uidCode}>{supportPreview}</code>
+                <button
+                  type="button"
+                  className={styles.settingsAction}
+                  onClick={() => void copySupportId()}
+                  data-telemetry-support-copy=""
+                >
+                  {supportCopied ? t('telemetry.supportIdCopied') : t('telemetry.supportIdCopy')}
+                </button>
+              </>
+            ) : (
+              <span className={tStyles.supportEmpty}>{t('telemetry.supportIdEmpty')}</span>
+            )}
+          </div>
+          <p className={tStyles.supportHint}>{t('telemetry.supportIdHint')}</p>
 
           {statusMsg && <p className={styles.settingsStatus}>{statusMsg}</p>}
           {error && <p className={styles.settingsFailed}>{error}</p>}

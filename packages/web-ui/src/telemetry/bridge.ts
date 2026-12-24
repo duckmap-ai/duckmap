@@ -23,6 +23,7 @@
  */
 
 import { apiFetch } from '../api-client.js'
+import { CLIENT_TELEMETRY_GLOBAL_KEY } from './support-id.js'
 export type ClientEventType =
   | 'lifecycle'
   | 'session'
@@ -43,6 +44,8 @@ export interface ClientTelemetryConfigView {
   lockedByEnv: boolean
   hasLocalIdentity: boolean
   uidPreview: string | null
+  /** 本地已持久化的完整匿名支持 ID（64 位小写 hex）；尚未持久化时为 null。 / Full persisted anonymous Support ID (64-char lowercase hex); null when none is persisted yet. */
+  supportId?: string | null
   noticeAcknowledged: boolean
 }
 
@@ -72,7 +75,7 @@ export interface ClientTelemetryBridge {
   dispose(): void
 }
 
-const SINGLETON_KEY = '__dshDuckmapTelemetry' as const
+const SINGLETON_KEY = CLIENT_TELEMETRY_GLOBAL_KEY
 const MAX_CLIENT_BUFFER = 50
 const CLIENT_FLUSH_BATCH = 10
 const CLIENT_FLUSH_INTERVAL_MS = 10_000

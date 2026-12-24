@@ -19,6 +19,7 @@ import { json, readBody } from '../http-utils.js'
 import { fail, requestLocale } from '../i18n.js'
 import { localizedErrorText, localizeRuntimeText } from '../runtime-error-i18n.js'
 import type { TelemetryEngine } from './engine.js'
+import { sanitizeLocale } from './sanitizer.js'
 import type { ConsentStatus, FeedbackCategory, TelemetryEventStatus, TelemetryEventType } from './types.js'
 
 const MAX_TELEMETRY_CONFIG_BODY = 8 * 1024
@@ -42,10 +43,11 @@ function updateClientHintFromReq(engine: TelemetryEngine, req: IncomingMessage, 
   const localeRaw =
     (typeof body?.locale === 'string' ? body.locale : undefined) ??
     url?.searchParams.get('locale') ??
-    (typeof req.headers['accept-language'] === 'string' ? req.headers['accept-language'].split(',')[0] : undefined)
+    (typeof req.headers['accept-language'] === 'string' ? req.headers['accept-language'] : undefined)
+  const locale = localeRaw ? sanitizeLocale(localeRaw) : undefined
   const runtime = runtimeRaw === 'electron' || runtimeRaw === 'web' ? runtimeRaw : undefined
-  if (runtime || localeRaw) {
-    engine.updateClientRuntime({ ...(runtime ? { runtime } : {}), ...(localeRaw ? { locale: localeRaw } : {}) })
+  if (runtime || locale) {
+    engine.updateClientRuntime({ ...(runtime ? { runtime } : {}), ...(locale ? { locale } : {}) })
   }
 }
 

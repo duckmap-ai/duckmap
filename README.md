@@ -9,7 +9,7 @@
 | `packages/shared` (`@duckmap/shared`) | MIT | Zero-Node / zero-DOM shared models, locale-aware basemaps (OpenFreeMap / Amap / Tianditu / Esri), CRS (WGS-84 ↔ GCJ-02), `.dmap` / `.dmapkg` protocol, style presets, SQL Console doc schemas |
 | `packages/core` (`@duckmap/core`) | MIT | Host-agnostic spatial engine (`HostRuntime`, `DuckMapExtension`, DuckDB engine with `spatial`/`h3`/`httpfs`, 66 cross-host tools, 60+ HTTP routes, Nominatim + Amap geocoding, standalone server) |
 | `packages/web-ui` (`@duckmap/web-ui`) | MIT | Standalone React + MapLibre GL + Deck.gl (`GeoArrow`) + SQL Console + neutral UI extension slots (`ClientUiExtension`) + bilingual `zh`/`en` UI |
-| `packages/adapter-mcp` (`duckmap-mcp`) | MIT | Official STDIO MCP Server for Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, and Antigravity (71 spatial tools) |
+| `packages/adapter-mcp` (`duckmap-mcp`) | MIT | Official STDIO MCP Server for Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, Windsurf, Antigravity, and WorkBuddy (71 spatial tools) |
 | `packages/adapter-dsh` (`@duckmap/adapter-dsh`) | MIT | Thin bridge mounting `@duckmap/core` + `@duckmap/web-ui` inside DeepSeek Harness (DSH) |
 | `packages/skills` (`@duckmap/skills`) | MIT | Cross-platform Spatial Analyst Skills for Claude Code, Codex CLI, and DSH with one-command installer |
 
@@ -43,6 +43,8 @@ pnpm --filter @duckmap/skills run install:all
 ```bash
 claude mcp add -s user duckmap -- node "$(pwd)/packages/adapter-mcp/dist/cli.js"
 ```
+
+Other MCP clients use the same stdio entry. For WorkBuddy, pin `--session`, `--resume`, and `--port` and use an absolute Node 24 path; after editing `mcp.json`, click **Trust** on `duckmap` in WorkBuddy's MCP/connectors list. See the WorkBuddy setup and FAQ in [`packages/adapter-mcp/README.md`](./packages/adapter-mcp/README.md#4-workbuddy-workbuddymcpjson).
 
 ## Documentation
 

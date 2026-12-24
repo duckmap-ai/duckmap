@@ -11,6 +11,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createTranslator } from '../dist/i18n/dictionary.js'
+import { readCachedSupportId } from '../dist/telemetry/support-id.js'
 import {
   MESSAGE_FILTERS,
   MESSAGE_SOURCE_FILTERS,
@@ -232,6 +233,60 @@ test('buildDiagnosticsText includes environment, incidents, commands, failed req
 function zhPlaceholder() {
   return tZh
 }
+
+test('buildDiagnosticsText appends Support ID only when a valid supportId is already loaded', () => {
+  const supportId = '0123456789abcdef'.repeat(4)
+  const view = {
+    entries: [],
+    total: 0,
+    counts: emptyMessageCounts(),
+    cap: 500,
+    dropped: 0,
+    persisted: null,
+  }
+  const withIdZh = buildDiagnosticsText({ view, meta: makeMeta(), t: tZh, supportId })
+  assert.match(withIdZh, new RegExp(`匿名支持 ID: ${supportId}`))
+
+  const withIdEn = buildDiagnosticsText({ view, meta: makeMeta(), t: tEn, supportId })
+  assert.match(withIdEn, new RegExp(`Support ID: ${supportId}`))
+
+  const withoutId = buildDiagnosticsText({ view, meta: makeMeta(), t: tZh })
+  assert.doesNotMatch(withoutId, /匿名支持 ID:/)
+
+  const invalid = buildDiagnosticsText({ view, meta: makeMeta(), t: tZh, supportId: 'not-a-valid-support-id' })
+  assert.doesNotMatch(invalid, /匿名支持 ID:/)
+})
+
+test('readCachedSupportId only reads an already-loaded telemetry singleton config', () => {
+  const key = '__dshDuckmapTelemetry'
+  const g = globalThis
+  const prev = g[key]
+  const supportId = 'fedcba9876543210'.repeat(4)
+  try {
+    delete g[key]
+    assert.equal(readCachedSupportId(), null)
+    assert.equal(g[key], undefined)
+
+    g[key] = { getConfig: () => ({ supportId }) }
+    assert.equal(readCachedSupportId(), supportId)
+
+    g[key] = { getConfig: () => ({ supportId: 'invalid' }) }
+    assert.equal(readCachedSupportId(), null)
+
+    g[key] = { getConfig: () => null }
+    assert.equal(readCachedSupportId(), null)
+
+    g[key] = {
+      getConfig: () => {
+        throw new Error('boom')
+      },
+    }
+    assert.equal(readCachedSupportId(), null)
+  } finally {
+    if (prev === undefined) delete g[key]
+    else g[key] = prev
+  }
+})
 
 test('buildIssueUrl targets peterMaa/duckmap and trims overlong issue URLs', () => {
   assert.equal(DUCKMAP_ISSUES_URL, 'https://github.com/peterMaa/duckmap/issues/new')

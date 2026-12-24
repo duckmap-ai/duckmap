@@ -10,7 +10,7 @@
  * 宿主无关的工作区目录校验类型与安全辅助函数（零 Cordis / DSH 运行时依赖）。
  */
 import { homedir } from 'node:os'
-import { isAbsolute, relative, resolve as resolvePath } from 'node:path'
+import { isAbsolute, parse as parsePath, relative, resolve as resolvePath } from 'node:path'
 import type { HostRuntime } from './runtime/host-runtime.js'
 
 export type WorkDirSource =
@@ -20,7 +20,9 @@ export type WorkDirSource =
   | 'session-query-header'
   | 'agent-workdir'
   | 'session-query-projection'
+  | 'session-explicit'
   | 'host-session-workdir'
+  | 'mcp-roots'
   | 'client-cwd-hint'
   | 'default-directory'
 
@@ -51,6 +53,39 @@ export function isInternalDshDir(candidate: string): boolean {
   } catch {
     // 忽略路径解析异常
   }
+  return false
+}
+
+/**
+ * 判断候选路径是否是不安全的“默认工作区”：
+ * - 空字符串 / 相对路径；
+ * - 文件系统根目录（`/`、Windows 盘符根如 `C:\`）；
+ * - 用户主目录本身（`resolve(candidate) === resolve(homedir())`）；
+ * - `~/.duckmap` 及其任意子目录；
+ * - DSH 内部目录（`isInternalDshDir`）。
+ *
+ * 这些目录绝不能作为未绑定会话的隐式工作区，避免 GUI 宿主把地图/中间数据写进 `/`、`~` 或内部状态目录。
+ */
+export function isUnsafeDefaultWorkdir(candidate: string): boolean {
+  const trimmed = typeof candidate === 'string' ? candidate.trim() : ''
+  if (!trimmed) return true
+  if (!isAbsolute(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed)) return true
+  // Windows 盘符根（如 `C:\` / `C:/` / `C:`）；在 POSIX 主机上同样应被识别为不安全。
+  if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) return true
+  let resolved: string
+  try {
+    resolved = resolvePath(trimmed)
+  } catch {
+    return true
+  }
+  if (resolved === parsePath(resolved).root) return true
+  const home = resolvePath(homedir())
+  if (resolved === home) return true
+  const duckmapHome = resolvePath(home, '.duckmap')
+  if (resolved === duckmapHome) return true
+  const relToDuckmap = relative(duckmapHome, resolved)
+  if (relToDuckmap && !relToDuckmap.startsWith('..') && !isAbsolute(relToDuckmap)) return true
+  if (isInternalDshDir(trimmed) || isInternalDshDir(resolved)) return true
   return false
 }
 

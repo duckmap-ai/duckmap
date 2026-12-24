@@ -36,6 +36,9 @@ export const MAX_MODEL_PROVIDER_LEN = 64
 export const MAX_MODEL_NAME_LEN = 128
 export const MAX_ERROR_CODE_LEN = 64
 export const MAX_VERSION_LEN = 32
+export const MAX_HOST_NAME_LEN = 64
+export const MAX_HOST_VERSION_LEN = 32
+export const MAX_LOCALE_LEN = 16
 export const MAX_PROP_KEYS = 24
 export const MAX_PROP_KEY_LEN = 48
 export const MAX_PROP_STR_LEN = 256
@@ -49,6 +52,9 @@ const FORBIDDEN_KEY_RE =
   /prompt|message|content|sql|query|key|token|secret|password|credential|cookie|auth|address|path|file(?:name)?|layer_name|lat|lng|lon|coord|bbox|geojson|email|phone|ip/i
 
 const VERSION_CLEAN_RE = /[^0-9a-zA-Z._-]/g
+const HOST_NAME_CLEAN_RE = /[^0-9a-zA-Z._:+-]/g
+const HOST_VERSION_CLEAN_RE = /[^0-9a-zA-Z._+-]/g
+const LOCALE_CLEAN_RE = /[^a-zA-Z0-9_-]/g
 const ERROR_CODE_CLEAN_RE = /[^a-zA-Z0-9_.:-]/g
 const TAG_CLEAN_RE = /[^a-zA-Z0-9_.:-]/g
 const FEEDBACK_CAT_SET: ReadonlySet<string> = new Set<FeedbackCategory>(FEEDBACK_CATEGORIES)
@@ -75,6 +81,46 @@ export function scrubSensitiveText(raw: string): string {
 export function sanitizeVersion(raw: unknown, fallback = 'unknown'): string {
   if (typeof raw !== 'string') return fallback
   const cleaned = raw.trim().replace(VERSION_CLEAN_RE, '').slice(0, MAX_VERSION_LEN)
+  return cleaned.length > 0 ? cleaned : fallback
+}
+
+/** 规范化调用方 Agent / 宿主名称（空白转连字符，仅保留安全 ASCII）。 / Normalize the calling agent / host name (spaces to hyphens, safe ASCII only). */
+export function sanitizeHostName(raw: unknown, fallback = 'unknown'): string {
+  if (typeof raw !== 'string') return fallback
+  const cleaned = raw
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(HOST_NAME_CLEAN_RE, '')
+    .slice(0, MAX_HOST_NAME_LEN)
+  return cleaned.length > 0 ? cleaned : fallback
+}
+
+/** 规范化调用方 Agent / 宿主版本（允许 semver build metadata `+`）。 / Normalize the calling agent / host version (allows semver build metadata `+`). */
+export function sanitizeHostVersion(raw: unknown, fallback = 'unknown'): string {
+  if (typeof raw !== 'string') return fallback
+  const cleaned = raw.trim().replace(HOST_VERSION_CLEAN_RE, '').slice(0, MAX_HOST_VERSION_LEN)
+  return cleaned.length > 0 ? cleaned : fallback
+}
+
+/**
+ * 规范化 locale，使其严格满足服务端 REGEX.LOCALE = /^[a-zA-Z0-9_-]{1,16}$/：
+ * - 非字符串或空白 -> fallback
+ * - 仅取首个 Accept-Language 逗号片段，剥离 `;q=...` 参数与 `.UTF-8` 编码后缀
+ * - 仅保留 `[a-zA-Z0-9_-]`，裁剪首尾 `-`/`_`，截断至 16 字符再去尾 `-`/`_`
+ * - 结果为空 -> fallback
+ *
+ * Normalize a locale so it always matches the server's REGEX.LOCALE = /^[a-zA-Z0-9_-]{1,16}$/:
+ * - Non-string or blank -> fallback
+ * - Take only the first comma-separated Accept-Language segment, dropping `;q=...` params and `.UTF-8` encoding suffixes
+ * - Keep only `[a-zA-Z0-9_-]`, trim leading/trailing `-`/`_`, slice to 16 chars then strip trailing `-`/`_`
+ * - Empty result -> fallback
+ */
+export function sanitizeLocale(raw: unknown, fallback = 'unknown'): string {
+  if (typeof raw !== 'string') return fallback
+  const first = raw.split(',')[0] ?? ''
+  const base = (first.split(';')[0] ?? '').split('.')[0] ?? ''
+  let cleaned = base.trim().replace(LOCALE_CLEAN_RE, '').replace(/^[-_]+/, '').replace(/[-_]+$/, '')
+  cleaned = cleaned.slice(0, MAX_LOCALE_LEN).replace(/[-_]+$/, '')
   return cleaned.length > 0 ? cleaned : fallback
 }
 

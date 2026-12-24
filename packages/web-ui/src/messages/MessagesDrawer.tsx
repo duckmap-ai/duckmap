@@ -23,6 +23,7 @@ import {
   type SessionMessagesResponse,
 } from '@duckmap/shared/messages'
 import type { WebgisT } from '../i18n/keys.js'
+import { readCachedSupportId } from '../telemetry/support-id.js'
 import css from './messages.module.css'
 import { useClientErrorCapture } from './client-capture.js'
 import { copyTextToClipboard } from './messages-api.js'
@@ -450,7 +451,14 @@ function ReportIssueModal({
 }): ReactNode {
   const [includeSql, setIncludeSql] = useState(initialIncludeSql)
   const buildAuto = useCallback(
-    (withSql: boolean) => buildDiagnosticsText({ view, meta: view.meta, t, includeSql: withSql }),
+    (withSql: boolean) =>
+      buildDiagnosticsText({
+        view,
+        meta: view.meta,
+        t,
+        includeSql: withSql,
+        supportId: readCachedSupportId(),
+      }),
     [view, t],
   )
   const [text, setText] = useState(() => buildAuto(initialIncludeSql))
@@ -700,7 +708,15 @@ export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, ent
 
   const handleCopyDiagnostics = async (): Promise<void> => {
     if (!view) return
-    const ok = await copyTextToClipboard(buildDiagnosticsText({ view, meta: view.meta, t, includeSql: includeSqlDiag }))
+    const ok = await copyTextToClipboard(
+      buildDiagnosticsText({
+        view,
+        meta: view.meta,
+        t,
+        includeSql: includeSqlDiag,
+        supportId: readCachedSupportId(),
+      }),
+    )
     setDiagCopy(ok ? 'ok' : 'fail')
     if (diagTimer.current) clearTimeout(diagTimer.current)
     diagTimer.current = setTimeout(() => setDiagCopy(null), 2000)

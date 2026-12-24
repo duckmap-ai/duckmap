@@ -12,18 +12,24 @@
  */
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { homedir, totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  createDefaultTelemetryContextResolver,
   createStandaloneRuntime,
+  isUnsafeDefaultWorkdir,
   loadExternalExtensions,
+  resolveWorkspaceMapsDir,
   startStandaloneDuckMapServer,
   type DuckMapExtension,
   type HostLogger,
+  type ResolvedWorkDir,
   type StandaloneDuckMapServer,
+  type WorkDirSource,
 } from '@duckmap/core'
+import { DUCKMAP_MCP_VERSION } from './version.js'
 
 /** 将全部 Core 日志安全定向到 stderr，防止污染 MCP STDIO JSON-RPC 通道。 */
 export function createStderrLogger(verbose = false): HostLogger {
@@ -147,6 +153,22 @@ export interface McpWorkbenchOptions {
   verbose?: boolean
 }
 
+/** 当前会话工作区诊断快照（严格按会话维度解析，绝不跨会话共享）。 */
+export interface McpWorkspaceInfo {
+  /** 当前生效的工作区目录；未绑定为 `null`。 */
+  dir: string | null
+  /** 生效来源：`session-explicit` > `host-session-workdir` > `mcp-roots` > `default-directory`。 */
+  source: WorkDirSource | null
+  /** `<dir>/maps` 输出目录（未绑定为 `null`，绝不主动创建）。 */
+  mapsDir: string | null
+  /** 当前 MCP 客户端 `roots/list` 提供的有效根目录列表。 */
+  roots: string[]
+  /** 未绑定会话加载本地文件后推断出的候选目录（Option A；仅未绑定时返回）。 */
+  candidateDir: string | null
+  /** 当前会话已绑定的地图工程路径。 */
+  projectPath: string | null
+}
+
 export interface McpWorkbenchHandle {
   readonly server: StandaloneDuckMapServer
   readonly instanceId: string
@@ -169,13 +191,32 @@ export interface McpWorkbenchHandle {
   isSystemBrowserSuppressed(): boolean
   /**
    * 绑定宿主注入的当前工作区（如 DSH 随 MCP 工具调用传入的当前会话工作区）。
-   * 同时更新指定会话与全局兜底绑定，使自动保存、数据加载与工作区地图路由落到用户当前工作区。
+   * 仅作用于 `sessionId`（缺省为当前活跃会话），绝不写入全局兜底绑定，避免跨会话串用目录。
    */
   bindHostWorkdir(cwd: string, sessionId?: string): boolean
   /**
-   * 清除宿主工作区绑定（用于宿主明确告知当前会话无工作区时，避免沿用旧会话的工作区目录）。
+   * 仅清除指定会话（缺省为当前活跃会话）的宿主工作区绑定，绝不影响其他会话。
    */
   clearHostWorkdir(sessionId?: string): void
+  /**
+   * 显式绑定会话工作区（最高优先级，来源 `session-explicit`）；传 `null` 解除该会话的显式绑定。
+   * 拒绝非绝对路径、根目录、用户主目录、`~/.duckmap` 与宿主内部目录；仅作用于目标会话。
+   */
+  setExplicitWorkdir(dir: string | null, sessionId?: string): boolean
+  /**
+   * 更新 MCP `roots/list` 提供的根目录列表（仅当会话没有显式/宿主绑定时生效，来源 `mcp-roots`）。
+   */
+  setMcpRoots(roots: string[]): void
+  /** 读取指定会话（缺省为当前活跃会话）的工作区解析结果与诊断信息。 */
+  getWorkspaceInfo(sessionId?: string): McpWorkspaceInfo
+  /**
+   * Option A：未绑定会话加载本地文件时，记录该文件父目录为候选工作区（来源仅用于向用户确认）。
+   * 仅接受绝对且存在的本地文件路径；父目录不安全（根/主目录/`~/.duckmap`/内部目录）或会话已绑定时忽略。
+   * 绝不创建任何目录，也绝不覆盖显式/宿主/roots 绑定。
+   */
+  recordCandidateWorkdirFromPath(filePath: string, sessionId?: string): void
+  /** 清理已关闭会话的全部工作区绑定与候选目录状态。 */
+  disposeSessionWorkdir(sessionId: string): void
   close(): Promise<void>
 }
 
@@ -220,7 +261,10 @@ export async function startMcpWorkbench(
   const resumeId = opts.resumeSessionId?.trim() || undefined
   const initialSessionId = resolveMcpSessionId(opts.sessionId ?? resumeId)
   const dataDir = opts.dataDir ?? join(homedir(), '.duckmap')
-  const workdir = opts.workdir === undefined ? process.cwd() : opts.workdir
+  // 隐式默认 cwd 仅在安全时作为兜底；显式传入的 `--workdir` 始终保留为静态回退。
+  const fallbackWorkdir: string | null = opts.workdir === undefined
+    ? (isUnsafeDefaultWorkdir(process.cwd()) ? null : resolve(process.cwd()))
+    : (opts.workdir?.trim() ? resolve(opts.workdir.trim()) : null)
   const spaDir = opts.spaDir ?? resolveDefaultSpaDir()
   const autoOpen = resolveMcpAutoOpen(opts.autoOpen)
   const launchInBrowser = opts.browserLauncher ?? openUrlInBrowser
@@ -235,15 +279,69 @@ export async function startMcpWorkbench(
   let hostKind: string | null = null
   let server: StandaloneDuckMapServer | null = null
   const systemBrowserSuppressed = (): boolean => isHostManagedBrowserHost(hostKind)
+  // 全部工作区状态严格按 sessionId 隔离；不存在任何进程级全局兜底绑定。
+  const sessionExplicitWorkdirs = new Map<string, string>()
   const sessionHostWorkdirs = new Map<string, string>()
-  let globalHostWorkdir: string | null = null
+  const sessionCandidateDirs = new Map<string, string>()
+  let mcpRoots: string[] = []
 
   const getActiveSessionId = (): string =>
     server?.app.sessionRegistry.activeSessionId ?? initialSessionId
 
+  const normalizeSafeWorkdir = (raw: string | null | undefined): string | null => {
+    const trimmed = typeof raw === 'string' ? raw.trim() : ''
+    if (!trimmed) return null
+    if (isUnsafeDefaultWorkdir(trimmed)) return null
+    try {
+      return resolve(trimmed)
+    } catch {
+      return null
+    }
+  }
+
+  const resolveWorkdirForSession = (sessionId?: string): ResolvedWorkDir | null => {
+    const sid = sessionId?.trim() || getActiveSessionId()
+    const explicit = sessionExplicitWorkdirs.get(sid)
+    if (explicit) return { dir: explicit, source: 'session-explicit' }
+    const hostBound = sessionHostWorkdirs.get(sid)
+    if (hostBound) return { dir: hostBound, source: 'host-session-workdir' }
+    for (const root of mcpRoots) {
+      if (!isUnsafeDefaultWorkdir(root)) return { dir: root, source: 'mcp-roots' }
+    }
+    if (fallbackWorkdir) return { dir: fallbackWorkdir, source: 'default-directory' }
+    return null
+  }
+
+  const deriveCandidateWorkdir = (filePath: string): string | null => {
+    let raw = typeof filePath === 'string' ? filePath.trim() : ''
+    if (!raw) return null
+    if (/^file:\/\//i.test(raw)) {
+      try {
+        raw = fileURLToPath(raw)
+      } catch {
+        return null
+      }
+    } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
+      return null
+    }
+    if (raw === '~') return null
+    if (raw.startsWith('~/') || raw.startsWith('~\\')) raw = join(homedir(), raw.slice(2))
+    if (!isAbsolute(raw) && !/^[a-zA-Z]:[\\/]/.test(raw)) return null
+    try {
+      const resolvedFile = resolve(raw)
+      if (!existsSync(resolvedFile)) return null
+      const parentDir = dirname(resolvedFile)
+      if (!parentDir || !existsSync(parentDir) || !statSync(parentDir).isDirectory()) return null
+      if (isUnsafeDefaultWorkdir(parentDir)) return null
+      return resolve(parentDir)
+    } catch {
+      return null
+    }
+  }
+
   const resolveUrlCwd = (sessionId?: string): string | undefined => {
     const sid = sessionId?.trim() || getActiveSessionId()
-    return sessionHostWorkdirs.get(sid) ?? globalHostWorkdir ?? undefined
+    return resolveWorkdirForSession(sid)?.dir ?? undefined
   }
 
   const buildUrlFor = (urlOpts?: {
@@ -268,7 +366,7 @@ export async function startMcpWorkbench(
   const runtime = createStandaloneRuntime({
     hostKind: 'mcp',
     dataDir,
-    workdir,
+    workdir: fallbackWorkdir,
     logger,
     onActivateMapSurface(sid) {
       if (autoOpen && !openedOnce && server && !systemBrowserSuppressed()) {
@@ -276,6 +374,16 @@ export async function startMcpWorkbench(
         launchInBrowser(buildUrlFor({ sessionId: sid, mode: 'desktop' }))
       }
     },
+  })
+
+  // 让 @duckmap/core 的所有工具/路由（自动保存、listWorkspaceMaps、SQL Console 等）复用同一套严格按会话的优先级：
+  // session-explicit > host-session-workdir > mcp-roots > default-directory > 未绑定（null）。
+  runtime.workspace.resolveWorkdir = async (sessionId) => resolveWorkdirForSession(sessionId)?.dir ?? null
+  runtime.workspace.resolveWorkdirDetailed = async (sessionId) => resolveWorkdirForSession(sessionId)
+
+  // 以 MCP 形态启动：surface=mcp + 真实 duckmap-mcp 包版本；host_name/host_version 在 initialize 后由 clientInfo 注入。
+  const telemetryContextResolver = createDefaultTelemetryContextResolver(DUCKMAP_MCP_VERSION, {
+    surface: 'mcp',
   })
 
   const extensions: DuckMapExtension[] = [
@@ -292,6 +400,7 @@ export async function startMcpWorkbench(
         spaDir,
         runtime,
         extensions,
+        telemetryContextResolver,
         defaultLocale: opts.lang ?? 'zh',
         ...(strictSession ? { strictSessionId: initialSessionId } : {}),
         ...(typeof opts.maxSessions === 'number' ? { maxSessions: opts.maxSessions } : {}),
@@ -341,25 +450,83 @@ export async function startMcpWorkbench(
     },
     isSystemBrowserSuppressed: systemBrowserSuppressed,
     bindHostWorkdir(cwd, sessionId) {
-      const dir = cwd?.trim()
+      const dir = normalizeSafeWorkdir(cwd)
       const setter = runtime.workspace.setSessionWorkdir
       if (!dir || typeof setter !== 'function') return false
       const targetSid = sessionId?.trim() || getActiveSessionId()
       setter.call(runtime.workspace, targetSid, dir)
-      setter.call(runtime.workspace, undefined, dir)
       sessionHostWorkdirs.set(targetSid, dir)
-      globalHostWorkdir = dir
+      sessionCandidateDirs.delete(targetSid)
       return true
     },
     clearHostWorkdir(sessionId) {
       const targetSid = sessionId?.trim() || getActiveSessionId()
       const setter = runtime.workspace.setSessionWorkdir
-      if (typeof setter === 'function') {
-        setter.call(runtime.workspace, targetSid, null)
-        setter.call(runtime.workspace, undefined, null)
-      }
+      if (typeof setter === 'function') setter.call(runtime.workspace, targetSid, null)
       sessionHostWorkdirs.delete(targetSid)
-      globalHostWorkdir = null
+      sessionCandidateDirs.delete(targetSid)
+    },
+    setExplicitWorkdir(dir, sessionId) {
+      const targetSid = sessionId?.trim() || getActiveSessionId()
+      const setter = runtime.workspace.setSessionWorkdir
+      if (dir === null) {
+        sessionExplicitWorkdirs.delete(targetSid)
+        if (typeof setter === 'function') setter.call(runtime.workspace, targetSid, null)
+        return true
+      }
+      const clean = normalizeSafeWorkdir(dir)
+      if (!clean) return false
+      sessionExplicitWorkdirs.set(targetSid, clean)
+      sessionCandidateDirs.delete(targetSid)
+      if (typeof setter === 'function') setter.call(runtime.workspace, targetSid, clean)
+      return true
+    },
+    setMcpRoots(roots) {
+      const seen = new Set<string>()
+      const cleaned: string[] = []
+      for (const raw of Array.isArray(roots) ? roots : []) {
+        const clean = normalizeSafeWorkdir(raw)
+        if (!clean || seen.has(clean)) continue
+        seen.add(clean)
+        cleaned.push(clean)
+      }
+      mcpRoots = cleaned
+    },
+    getWorkspaceInfo(sessionId) {
+      const sid = sessionId?.trim() || getActiveSessionId()
+      const resolved = resolveWorkdirForSession(sid)
+      const dir = resolved?.dir ?? null
+      let projectPath: string | null = null
+      try {
+        projectPath = srv.app.routeApi.stateFor(sid).projectPath ?? null
+      } catch {
+        projectPath = null
+      }
+      return {
+        dir,
+        source: resolved?.source ?? null,
+        mapsDir: dir ? resolveWorkspaceMapsDir(dir) : null,
+        roots: [...mcpRoots],
+        candidateDir: dir === null ? (sessionCandidateDirs.get(sid) ?? null) : null,
+        projectPath,
+      }
+    },
+    recordCandidateWorkdirFromPath(filePath, sessionId) {
+      const sid = sessionId?.trim() || getActiveSessionId()
+      // 绝不覆盖或掩盖任何显式/宿主/roots/静态回退绑定。
+      if (resolveWorkdirForSession(sid)) return
+      const candidate = deriveCandidateWorkdir(filePath)
+      if (!candidate) return
+      sessionCandidateDirs.set(sid, candidate)
+    },
+    disposeSessionWorkdir(sessionId) {
+      const sid = sessionId?.trim()
+      if (!sid) return
+      sessionExplicitWorkdirs.delete(sid)
+      sessionHostWorkdirs.delete(sid)
+      sessionCandidateDirs.delete(sid)
+      const setter = runtime.workspace.setSessionWorkdir
+      if (typeof setter === 'function') setter.call(runtime.workspace, sid, null)
     },
     async close() {
       await srv.close()

@@ -22,4 +22,24 @@ export * from './session-commit.js'
 export * from './session-registry.js'
 export * from './session-snapshots.js'
 export * from './workspace-autosave.js'
+export {
+  isInternalDshDir,
+  isUnsafeDefaultWorkdir,
+  readSessionTitle,
+  readSessionTitleSafe,
+  resolveSessionWorkDir,
+  resolveSessionWorkDirDetailed,
+  resolveWorkdirDetailed,
+  type ResolvedWorkDir,
+  type WorkDirSource,
+} from './host-workdir.js'
+export {
+  createDefaultTelemetryContextResolver,
+  TelemetryEngine,
+  type TelemetryClientRuntimeHint,
+  type TelemetryContextResolverLike,
+  type TelemetryContextResolverOptions,
+} from './telemetry/engine.js'
+export type { TelemetryEnv, TelemetrySurface } from './telemetry/types.js'
+export { MAX_LOCALE_LEN, sanitizeLocale } from './telemetry/sanitizer.js'
 export { DUCKMAP_CORE_VERSION } from './version.js'

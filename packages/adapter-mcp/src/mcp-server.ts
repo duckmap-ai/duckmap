@@ -21,14 +21,29 @@ import {
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
+  RootsListChangedNotificationSchema,
   type CallToolResult,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js'
-import { coreToolToJsonSchema, SessionRegistryError, type CoreToolSpec } from '@duckmap/core'
+import { statSync } from 'node:fs'
+import { isAbsolute, resolve as resolvePath } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  coreToolToJsonSchema,
+  isUnsafeDefaultWorkdir,
+  SessionRegistryError,
+  type CoreToolSpec,
+} from '@duckmap/core'
 import { extractIdempotencyKey, IdempotencyCache } from './idempotency.js'
-import { startMcpWorkbench, type McpWorkbenchHandle, type McpWorkbenchOptions } from './local-workbench.js'
+import {
+  startMcpWorkbench,
+  type McpWorkbenchHandle,
+  type McpWorkbenchOptions,
+  type McpWorkspaceInfo,
+} from './local-workbench.js'
+import { DUCKMAP_MCP_VERSION } from './version.js'
 
-export const DUCKMAP_MCP_VERSION = '0.4.0-dev.0' as const
+export { DUCKMAP_MCP_VERSION } from './version.js'
 
 export interface DuckMapMcpActivity {
   inFlightTools: number
@@ -110,18 +125,22 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_session',
     description:
-      'Manage isolated map canvases within this DuckMap MCP process (hybrid multi-session model, up to 8 sessions). Use action="list" to inspect active sessions and resumable snapshots; "create" to open a fresh blank comparison canvas (activate=false by default) or isolate a new conversation in persistent MCP hosts (activate=true); "switch" to move Agent focus to another registered session; "resume" to restore a saved ~/.duckmap/sessions/<id>.dmap snapshot after restart/idle; "close" to dispose an unused canvas.',
+      'Manage isolated map canvases within this DuckMap MCP process (hybrid multi-session model, up to 8 sessions). Use action="list" to inspect active sessions and resumable snapshots; "create" to open a fresh blank comparison canvas (activate=false by default) or isolate a new conversation in persistent MCP hosts (activate=true); "switch" to move Agent focus to another registered session; "resume" to restore a saved ~/.duckmap/sessions/<id>.dmap snapshot after restart/idle; "close" to dispose an unused canvas; "set_workdir" to bind this session\'s workspace directory (maps/*.dmap and intermediate data are stored under <workdir>/maps/). Workspace priority: set_workdir > host context > MCP roots/list > optional --workdir fallback.',
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'create', 'switch', 'resume', 'close'],
+          enum: ['list', 'create', 'switch', 'resume', 'close', 'set_workdir'],
           description: 'Session lifecycle action to execute.',
         },
         sessionId: {
           type: 'string',
-          description: 'Target sessionId (optional for create; required for switch, resume, close).',
+          description: 'Target sessionId (optional for create; required for switch, resume, close; defaults to the active session for set_workdir).',
+        },
+        workdir: {
+          type: 'string',
+          description: 'Absolute directory path to bind as this session\'s workspace (maps/*.dmap and intermediate data will be stored under <workdir>/maps/).',
         },
         label: {
           type: 'string',
@@ -148,6 +167,8 @@ export const DUCKMAP_HOST_CONTEXT_ARG = '__duckmapHostContext'
 export interface DuckMapHostContext {
   /** 宿主类型（如 `dsh`）。 */
   host?: string
+  /** 宿主应用版本（可选；若提供则优先于 MCP clientInfo.version 作为 host_version）。 */
+  hostVersion?: string
   /** 调用方宿主的当前工作区/工作目录绝对路径；为 null 表示当前宿主会话没有绑定工作区。 */
   cwd: string | null
   /** 调用方宿主会话 ID（仅用于诊断）。 */
@@ -179,6 +200,8 @@ export function extractHostContext(rawArgs: Record<string, unknown>): {
   const cwd = typeof rec.cwd === 'string' ? rec.cwd.trim() : ''
   const workspaceUnavailable = rec.workspaceAvailable === false
   const host = typeof rec.host === 'string' && rec.host.trim() ? rec.host.trim() : undefined
+  const hostVersion =
+    typeof rec.hostVersion === 'string' && rec.hostVersion.trim() ? rec.hostVersion.trim() : undefined
   if (!cwd && !workspaceUnavailable && !host) return { hostContext: null, cleanArgs }
   const sessionId = typeof rec.sessionId === 'string' && rec.sessionId.trim() ? rec.sessionId.trim() : undefined
   const workspaceId = typeof rec.workspaceId === 'string' && rec.workspaceId.trim() ? rec.workspaceId.trim() : undefined
@@ -186,6 +209,7 @@ export function extractHostContext(rawArgs: Record<string, unknown>): {
     hostContext: {
       cwd: cwd || null,
       ...(host ? { host } : {}),
+      ...(hostVersion ? { hostVersion } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(workspaceUnavailable ? { workspaceAvailable: false } : {}),
@@ -194,6 +218,56 @@ export function extractHostContext(rawArgs: Record<string, unknown>): {
   }
 }
 
+/** 构建 Option A 未绑定工作区提示（仅当会话未绑定且已推断出候选目录时返回）。 */
+function workspaceHintFor(workspace: McpWorkspaceInfo): string | undefined {
+  if (workspace.dir !== null || !workspace.candidateDir) return undefined
+  return `No workspace bound for this session. Ask the user to confirm saving maps and intermediate data to ${workspace.candidateDir}/maps/, then call webgis_session(action="set_workdir", workdir="${workspace.candidateDir}").`
+}
+
+type WorkdirValidation =
+  | { ok: true; dir: string }
+  | { ok: false; message: string }
+
+function validateRequestedWorkdir(raw: unknown): WorkdirValidation {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { ok: false, message: 'workdir is required and must be an absolute directory path.' }
+  }
+  const trimmed = raw.trim()
+  if (!isAbsolute(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed)) {
+    return { ok: false, message: `workdir must be an absolute directory path: "${trimmed}"` }
+  }
+  let resolvedDir: string
+  try {
+    resolvedDir = resolvePath(trimmed)
+  } catch {
+    return { ok: false, message: `workdir is not a valid path: "${trimmed}"` }
+  }
+  if (isUnsafeDefaultWorkdir(resolvedDir)) {
+    return {
+      ok: false,
+      message: `workdir is not allowed (root, home directory, ~/.duckmap, or internal host storage): "${resolvedDir}"`,
+    }
+  }
+  try {
+    if (!statSync(resolvedDir).isDirectory()) {
+      return { ok: false, message: `workdir is not a directory: "${resolvedDir}"` }
+    }
+  } catch {
+    return { ok: false, message: `workdir does not exist or is not accessible: "${resolvedDir}"` }
+  }
+  return { ok: true, dir: resolvedDir }
+}
+
+function invalidWorkdirResult(message: string): CallToolResult {
+  return {
+    isError: true,
+    content: [{ type: 'text', text: JSON.stringify({ ok: false, code: 'INVALID_WORKDIR', message }) }],
+  }
+}
+
+/** 核心工具参数中可能携带本地数据文件路径的字段（Option A 候选工作区推断用）。 */
+const CANDIDATE_PATH_ARG_KEYS = ['path', 'filePath', 'file', 'sourcePath', 'inputPath', 'url', 'source'] as const
+
 function buildStateSummary(workbench: McpWorkbenchHandle) {
   const st = workbench.server.app.routeApi.stateFor(workbench.sessionId)
   const serverSelected = [...st.selectionTokens.values()].reduce((acc, tok) => acc + tok.totalCount, 0)
@@ -201,11 +275,15 @@ function buildStateSummary(workbench: McpWorkbenchHandle) {
     ? Math.max(st.viewport.selectionCount, serverSelected)
     : serverSelected
   const clientConnected = st.lastClientPollAt !== null && (Date.now() - st.lastClientPollAt) < 15_000
+  const workspace = workbench.getWorkspaceInfo(workbench.sessionId)
+  const workspaceHint = workspaceHintFor(workspace)
   return {
     ok: true,
     sessionId: workbench.sessionId,
     workbenchUrl: workbench.workbenchUrl,
     embeddedWorkbenchUrl: workbench.getWorkbenchUrl({ mode: 'embedded' }),
+    workspace,
+    ...(workspaceHint ? { workspaceHint } : {}),
     clientConnected,
     viewport: st.viewport ?? null,
     selectionTotal,
@@ -241,15 +319,29 @@ function coreToolToMcpTool(spec: CoreToolSpec): Tool {
   }
 }
 
-function formatCoreToolOutput(spec: CoreToolSpec, args: Record<string, unknown>, result: unknown): CallToolResult {
+function formatCoreToolOutput(
+  spec: CoreToolSpec,
+  args: Record<string, unknown>,
+  result: unknown,
+  workspaceHint?: string,
+): CallToolResult {
   const isError =
     typeof result === 'object'
     && result !== null
     && (result as { ok?: unknown }).ok === false
+  // Safely attach Option A hint only to structured JSON objects with ok: true.
+  const enriched = !isError
+    && workspaceHint
+    && typeof result === 'object'
+    && result !== null
+    && !Array.isArray(result)
+    && (result as { ok?: unknown }).ok === true
+    ? { ...(result as Record<string, unknown>), workspaceHint }
+    : result
 
   if (spec.output?.render) {
     try {
-      const rendered = spec.output.render(args, result)
+      const rendered = spec.output.render(args, enriched)
       if (typeof rendered === 'string') {
         return {
           content: [{ type: 'text', text: rendered }],
@@ -275,7 +367,7 @@ function formatCoreToolOutput(spec: CoreToolSpec, args: Record<string, unknown>,
   }
 
   return {
-    content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }],
+    content: [{ type: 'text', text: typeof enriched === 'string' ? enriched : JSON.stringify(enriched) }],
     ...(isError ? { isError: true } : {}),
   }
 }
@@ -288,13 +380,9 @@ export async function createDuckMapMcpServer(
   const idempotency = new IdempotencyCache()
   let inFlightTools = 0
   let lastActivityAt = Date.now()
-  let lastHostWorkdir: string | null = null
+  let initialRootsRefresh: Promise<void> | null = null
   const touchActivity = () => {
     lastActivityAt = Date.now()
-  }
-  const bindHostWorkdirForSession = (sessionId?: string): void => {
-    if (!lastHostWorkdir) return
-    workbench.bindHostWorkdir(lastHostWorkdir, sessionId)
   }
   const hostBrowserResultFields = (): Record<string, unknown> =>
     workbench.isSystemBrowserSuppressed()
@@ -318,8 +406,61 @@ export async function createDuckMapMcpServer(
     },
   )
 
+  // 将 MCP initialize.clientInfo（Agent/客户端自报名称与版本）注入遥测上下文；
+  // 宿主桥接提供 hostVersion 时优先作为 host_version。Fail-open，绝不阻塞 MCP 请求。
+  const syncTelemetryClientIdentity = (hostContext?: DuckMapHostContext | null): void => {
+    try {
+      const clientInfo = mcpServer.getClientVersion()
+      const hostName = clientInfo?.name?.trim() || hostContext?.host?.trim()
+      const hostVersion = hostContext?.hostVersion?.trim() || clientInfo?.version?.trim()
+      app.telemetry.updateClientRuntime({
+        surface: 'mcp',
+        ...(hostName ? { hostName } : {}),
+        ...(hostVersion ? { hostVersion } : {}),
+      })
+    } catch {
+      // ignore
+    }
+  }
+  // 读取 MCP 客户端声明的 roots/list（file:// 根目录），过滤不安全路径后同步到 workbench。
+  // Fail-open：失败只写 stderr，绝不阻塞或破坏 JSON-RPC 通道。
+  const refreshMcpRoots = async (): Promise<string[]> => {
+    try {
+      const capabilities = mcpServer.getClientCapabilities?.()
+      if (!capabilities?.roots) return []
+      const result = await mcpServer.listRoots(undefined, { timeout: 2000 })
+      const dirs: string[] = []
+      for (const root of result.roots ?? []) {
+        if (typeof root.uri !== 'string' || !root.uri.startsWith('file://')) continue
+        try {
+          const rootPath = fileURLToPath(root.uri)
+          if (!isUnsafeDefaultWorkdir(rootPath)) dirs.push(rootPath)
+        } catch {
+          // 忽略无法解析的 file:// URI
+        }
+      }
+      workbench.setMcpRoots(dirs)
+      return dirs
+    } catch (err) {
+      process.stderr.write(
+        `[duckmap-mcp:warn] Failed to refresh MCP roots: ${err instanceof Error ? err.message : String(err)}\n`,
+      )
+      return []
+    }
+  }
+  mcpServer.setNotificationHandler(RootsListChangedNotificationSchema, () => {
+    void refreshMcpRoots()
+  })
+  mcpServer.oninitialized = () => {
+    syncTelemetryClientIdentity()
+    // 非阻塞刷新；首个工具调用前会短暂等待其完成以避免启动竞态。
+    initialRootsRefresh = refreshMcpRoots().then(() => {}, () => {})
+    void initialRootsRefresh
+  }
+
   // ---- Tools: List & Call ----
   mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
+    syncTelemetryClientIdentity()
     const coreTools = app.tools.list().map(coreToolToMcpTool)
     return {
       tools: [...MCP_ORCHESTRATION_TOOLS, ...coreTools],
@@ -335,14 +476,18 @@ export async function createDuckMapMcpServer(
         arguments?: Record<string, unknown>
       })
       const { hostContext, cleanArgs } = extractHostContext(argsWithoutIdem)
+      syncTelemetryClientIdentity(hostContext)
+      if (initialRootsRefresh) {
+        await initialRootsRefresh.catch(() => {})
+        initialRootsRefresh = null
+      }
       if (hostContext) {
         if (hostContext.host) workbench.setHostKind(hostContext.host)
         if (hostContext.cwd) {
-          lastHostWorkdir = hostContext.cwd
+          // 严格绑定到当前活跃会话，绝不泄露到其他/新建会话。
           workbench.bindHostWorkdir(hostContext.cwd)
         } else if (hostContext.workspaceAvailable === false) {
-          // 当前宿主会话没有工作区：清除旧会话遗留的绑定，后续自动保存/打开工作台绝不复用别的会话目录
-          lastHostWorkdir = null
+          // 仅清除当前活跃会话的绑定，绝不清除其他会话。
           workbench.clearHostWorkdir()
         }
       }
@@ -375,11 +520,16 @@ export async function createDuckMapMcpServer(
       try {
         if (action === 'list') {
           const snapshots = await app.listSnapshots()
-          const sessions = app.sessionRegistry.list().map((rec) => ({
-            ...rec,
-            active: rec.id === workbench.sessionId,
-            workbenchUrl: workbench.getWorkbenchUrl({ sessionId: rec.id, mode: 'desktop' }),
-          }))
+          const sessions = app.sessionRegistry.list().map((rec) => {
+            const ws = workbench.getWorkspaceInfo(rec.id)
+            return {
+              ...rec,
+              active: rec.id === workbench.sessionId,
+              workbenchUrl: workbench.getWorkbenchUrl({ sessionId: rec.id, mode: 'desktop' }),
+              workspaceDir: ws.dir,
+              workspaceSource: ws.source,
+            }
+          })
           return {
             content: [
               {
@@ -397,6 +547,12 @@ export async function createDuckMapMcpServer(
           }
         }
         if (action === 'create') {
+          let requestedWorkdir: string | null = null
+          if (args.workdir !== undefined) {
+            const checked = validateRequestedWorkdir(args.workdir)
+            if (!checked.ok) return invalidWorkdirResult(checked.message)
+            requestedWorkdir = checked.dir
+          }
           const activate = args.activate === true
           const rec = app.sessionRegistry.create({
             id: targetId,
@@ -404,7 +560,8 @@ export async function createDuckMapMcpServer(
             activate,
             role: activate ? 'agent' : 'manual',
           })
-          bindHostWorkdirForSession(rec.id)
+          // 新会话绝不继承其他会话的宿主/显式工作区；仅在显式传入 workdir 时绑定。
+          if (requestedWorkdir) workbench.setExplicitWorkdir(requestedWorkdir, rec.id)
           const targetUrl = workbench.getWorkbenchUrl({ sessionId: rec.id, mode: 'desktop' })
           const launched = openInBrowser ? workbench.openBrowser({ sessionId: rec.id, mode: 'desktop' }) : false
           return {
@@ -433,7 +590,7 @@ export async function createDuckMapMcpServer(
           }
           const rec = app.sessionRegistry.switchActive(targetId)
           await ensureSessionHydrated(rec.id)
-          bindHostWorkdirForSession(rec.id)
+          // 切换会话只改变焦点，不复制任何其他会话的工作区绑定。
           const targetUrl = workbench.getWorkbenchUrl({ sessionId: rec.id, mode: 'desktop' })
           const launched = openInBrowser ? workbench.openBrowser({ sessionId: rec.id, mode: 'desktop' }) : false
           return {
@@ -454,6 +611,12 @@ export async function createDuckMapMcpServer(
           }
         }
         if (action === 'resume') {
+          let requestedWorkdir: string | null = null
+          if (args.workdir !== undefined) {
+            const checked = validateRequestedWorkdir(args.workdir)
+            if (!checked.ok) return invalidWorkdirResult(checked.message)
+            requestedWorkdir = checked.dir
+          }
           const snapshots = await app.listSnapshots()
           const chosenId = targetId || snapshots[0]?.sessionId
           if (!chosenId) {
@@ -464,7 +627,7 @@ export async function createDuckMapMcpServer(
           }
           const activate = args.activate !== false
           const resumed = await app.resumeSession(chosenId, { activate, label })
-          bindHostWorkdirForSession(chosenId)
+          if (requestedWorkdir) workbench.setExplicitWorkdir(requestedWorkdir, chosenId)
           const targetUrl = workbench.getWorkbenchUrl({ sessionId: chosenId, mode: 'desktop' })
           const launched = openInBrowser ? workbench.openBrowser({ sessionId: chosenId, mode: 'desktop' }) : false
           return {
@@ -494,6 +657,7 @@ export async function createDuckMapMcpServer(
           }
           app.sessionRegistry.remove(targetId)
           app.disposeSession(targetId)
+          workbench.disposeSessionWorkdir(targetId)
           return {
             content: [
               {
@@ -504,6 +668,28 @@ export async function createDuckMapMcpServer(
                   closedSessionId: targetId,
                   activeSessionId: workbench.sessionId,
                   workbenchUrl: workbench.workbenchUrl,
+                }),
+              },
+            ],
+          }
+        }
+        if (action === 'set_workdir') {
+          const checked = validateRequestedWorkdir(args.workdir)
+          if (!checked.ok) return invalidWorkdirResult(checked.message)
+          const targetSid = targetId || workbench.sessionId
+          if (!workbench.setExplicitWorkdir(checked.dir, targetSid)) {
+            return invalidWorkdirResult(`Unable to bind workdir "${checked.dir}".`)
+          }
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  ok: true,
+                  action: 'set_workdir',
+                  sessionId: targetSid,
+                  workspace: workbench.getWorkspaceInfo(targetSid),
+                  workbenchUrl: workbench.getWorkbenchUrl({ sessionId: targetSid, mode: 'desktop' }),
                 }),
               },
             ],
@@ -551,7 +737,6 @@ export async function createDuckMapMcpServer(
         }
       }
       await ensureSessionHydrated(targetSid)
-      bindHostWorkdirForSession(targetSid)
       const mode = args.mode === 'embedded' ? 'embedded' : 'desktop'
       const topbar = typeof args.topbar === 'boolean' ? args.topbar : undefined
       const shouldOpen = typeof args.openInBrowser === 'boolean'
@@ -677,11 +862,24 @@ export async function createDuckMapMcpServer(
 
     try {
       await ensureSessionHydrated(workbench.sessionId)
+      // Option A: 未绑定会话加载本地文件时，仅推断候选目录，绝不自动创建 maps/ 或写入任何文件。
+      if (workbench.getWorkspaceInfo(workbench.sessionId).dir === null) {
+        for (const key of CANDIDATE_PATH_ARG_KEYS) {
+          const value = args[key]
+          if (typeof value === 'string' && value.trim()) {
+            workbench.recordCandidateWorkdirFromPath(value, workbench.sessionId)
+          }
+        }
+      }
       const result = await coreTool.execute(args, {
         agent: { id: workbench.sessionId },
         locale: opts.lang ?? 'zh',
       })
-      return formatCoreToolOutput(coreTool, args, result)
+      const afterInfo = workbench.getWorkspaceInfo(workbench.sessionId)
+      const workspaceHint = afterInfo.dir === null && afterInfo.candidateDir
+        ? workspaceHintFor(afterInfo)
+        : undefined
+      return formatCoreToolOutput(coreTool, args, result, workspaceHint)
     } catch (err) {
       return {
         isError: true,
@@ -699,24 +897,28 @@ export async function createDuckMapMcpServer(
   }
 
   // ---- Resources: Live Map State & Workbench URL ----
-  mcpServer.setRequestHandler(ListResourcesRequestSchema, async () => ({
-    resources: [
-      {
-        uri: 'duckmap://state',
-        name: 'DuckMap Live Session State',
-        description: 'Current map layers, counts, bounding boxes, and basemap metadata.',
-        mimeType: 'application/json',
-      },
-      {
-        uri: 'duckmap://workbench/url',
-        name: 'DuckMap Local Workbench URL',
-        description: 'Local browser URL for the live interactive MapLibre + Deck.gl + SQL Console workbench.',
-        mimeType: 'text/plain',
-      },
-    ],
-  }))
+  mcpServer.setRequestHandler(ListResourcesRequestSchema, async () => {
+    syncTelemetryClientIdentity()
+    return {
+      resources: [
+        {
+          uri: 'duckmap://state',
+          name: 'DuckMap Live Session State',
+          description: 'Current map layers, counts, bounding boxes, and basemap metadata.',
+          mimeType: 'application/json',
+        },
+        {
+          uri: 'duckmap://workbench/url',
+          name: 'DuckMap Local Workbench URL',
+          description: 'Local browser URL for the live interactive MapLibre + Deck.gl + SQL Console workbench.',
+          mimeType: 'text/plain',
+        },
+      ],
+    }
+  })
 
   mcpServer.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    syncTelemetryClientIdentity()
     const { uri } = request.params
     if (uri === 'duckmap://state') {
       return {
@@ -745,6 +947,7 @@ export async function createDuckMapMcpServer(
 
   // ---- Prompts: Spatial Analyst Guide & GIS Assistant ----
   mcpServer.setRequestHandler(ListPromptsRequestSchema, async () => {
+    syncTelemetryClientIdentity()
     const prompts = [
       {
         name: 'gis-assistant',
@@ -761,6 +964,7 @@ export async function createDuckMapMcpServer(
   })
 
   mcpServer.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    syncTelemetryClientIdentity()
     const { name } = request.params
     if (name === 'gis-assistant') {
       const content =

@@ -20,7 +20,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { ExportImageRef } from '@duckmap/shared/wire-types'
 import { writeFileAtomic } from '../fs-atomic.js'
-import { isInternalDshDir, type ResolvedWorkDir } from '../host-workdir.js'
+import { isInternalDshDir, type ResolvedWorkDir, type WorkDirSource } from '../host-workdir.js'
 
 export type HostKind = 'dsh' | 'mcp' | 'studio' | 'standalone'
 
@@ -69,6 +69,11 @@ export interface WorkspaceBridge {
    * `sessionId` 为空时更新全局兜底绑定；传 `null` 解除绑定。显式 `clientCwd` 仍优先于该绑定。
    */
   setSessionWorkdir?(sessionId: string | undefined, dir: string | null): void
+  /**
+   * 可选：绑定会话工作区并显式记录来源（如 `session-explicit` / `mcp-roots`），
+   * 使 `resolveWorkdirDetailed` 能准确回报来源；缺省实现可回退到 `setSessionWorkdir`。
+   */
+  setSessionWorkdirWithSource?(sessionId: string | undefined, dir: string | null, source: WorkDirSource): void
   /** 读取当前会话标题（用于导出工程默认文件名）。 */
   readSessionTitle?(sessionId?: string): Promise<string | null>
   /** 将地图截图或成图交付给当前会话（DSH 写入附件服务；MCP/Studio 落盘或转交会话）。 */
@@ -163,7 +168,9 @@ export function createStandaloneRuntime(opts: {
   const fixedWorkdir = opts.workdir === undefined ? process.cwd() : opts.workdir
   const imageStore = new Map<string, Buffer>()
   const sessionWorkdirs = new Map<string, string>()
+  const sessionWorkdirSources = new Map<string, WorkDirSource>()
   let boundWorkdir: string | null = null
+  let boundWorkdirSource: WorkDirSource = 'host-session-workdir'
   let imgSeq = 0
 
   const normalizeBoundWorkdir = (dir: string | null | undefined): string | null => {
@@ -173,9 +180,31 @@ export function createStandaloneRuntime(opts: {
     if (isInternalDshDir(trimmed)) return null
     return trimmed
   }
-  const resolveBoundWorkdir = (sessionId?: string): string | null => {
+  const applySessionWorkdir = (
+    sessionId: string | undefined,
+    dir: string | null,
+    source: WorkDirSource,
+  ): void => {
     const sid = sessionId?.trim()
-    return (sid ? sessionWorkdirs.get(sid) : undefined) ?? boundWorkdir
+    if (dir === null) {
+      if (sid) {
+        sessionWorkdirs.delete(sid)
+        sessionWorkdirSources.delete(sid)
+      } else {
+        boundWorkdir = null
+        boundWorkdirSource = 'host-session-workdir'
+      }
+      return
+    }
+    const clean = normalizeBoundWorkdir(dir)
+    if (!clean) return
+    if (sid) {
+      sessionWorkdirs.set(sid, clean)
+      sessionWorkdirSources.set(sid, source)
+    } else {
+      boundWorkdir = clean
+      boundWorkdirSource = source
+    }
   }
 
   return {
@@ -191,22 +220,18 @@ export function createStandaloneRuntime(opts: {
     config: opts.config ?? new LocalFileConfigStore(dataDir),
     workspace: {
       setSessionWorkdir(sessionId, dir) {
-        const sid = sessionId?.trim()
-        if (dir === null) {
-          if (sid) sessionWorkdirs.delete(sid)
-          else boundWorkdir = null
-          return
-        }
-        const clean = normalizeBoundWorkdir(dir)
-        if (!clean) return
-        if (sid) sessionWorkdirs.set(sid, clean)
-        else boundWorkdir = clean
+        applySessionWorkdir(sessionId, dir, 'host-session-workdir')
+      },
+      setSessionWorkdirWithSource(sessionId, dir, source) {
+        applySessionWorkdir(sessionId, dir, source)
       },
       async resolveWorkdir(sessionId, clientCwd) {
         const clientHint = normalizeBoundWorkdir(clientCwd)
         if (clientHint) return clientHint
-        const bound = resolveBoundWorkdir(sessionId)
-        if (bound) return bound
+        const sid = sessionId?.trim()
+        const perSession = sid ? sessionWorkdirs.get(sid) : undefined
+        if (perSession) return perSession
+        if (boundWorkdir) return boundWorkdir
         return fixedWorkdir
       },
       async resolveWorkdirDetailed(sessionId, clientCwd) {
@@ -214,8 +239,12 @@ export function createStandaloneRuntime(opts: {
         if (clientHint) {
           return { dir: clientHint, source: 'client-cwd-hint' }
         }
-        const bound = resolveBoundWorkdir(sessionId)
-        if (bound) return { dir: bound, source: 'host-session-workdir' }
+        const sid = sessionId?.trim()
+        const perSession = sid ? sessionWorkdirs.get(sid) : undefined
+        if (perSession) {
+          return { dir: perSession, source: sessionWorkdirSources.get(sid!) ?? 'host-session-workdir' }
+        }
+        if (boundWorkdir) return { dir: boundWorkdir, source: boundWorkdirSource }
         return fixedWorkdir ? { dir: fixedWorkdir, source: 'default-directory' } : null
       },
       async readSessionTitle() {

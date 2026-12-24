@@ -497,6 +497,8 @@ export interface DiagnosticsInput {
   generatedAt?: number
   /** 是否在诊断信息中包含 SQL 预览（默认不包含）。 */
   includeSql?: boolean
+  /** 已加载的匿名支持 ID（64 位小写 hex）；仅在已加载且合法时追加到诊断信息，不会触发额外读取或派生。 */
+  supportId?: string | null
 }
 
 function currentLocale(explicit?: string): string {
@@ -518,6 +520,9 @@ export function buildDiagnosticsText(input: DiagnosticsInput): string {
   lines.push(t('messages.diag.host', { value: meta.hostKind }))
   lines.push(t('messages.diag.system', { value: `${meta.platform} ${meta.arch} · Node ${meta.nodeVersion}` }))
   lines.push(t('messages.diag.locale', { value: locale }))
+  if (typeof input.supportId === 'string' && /^[a-f0-9]{64}$/.test(input.supportId)) {
+    lines.push(t('messages.diag.supportId', { value: input.supportId }))
+  }
   if (meta.sessionId) lines.push(t('messages.diag.session', { value: meta.sessionId }))
   const projectValue = meta.mapName
     ? t('messages.diag.projectValue', { name: meta.mapName, layers: meta.layerCount, visible: meta.visibleLayerCount })

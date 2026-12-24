@@ -15,6 +15,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { createDuckMapMcpServer, DUCKMAP_MCP_VERSION } from '../dist/mcp-server.js'
 
 // 1x1 transparent PNG data URL for verifying native MCP image return
 const TINY_PNG_DATA_URL =
@@ -170,6 +172,59 @@ test('duckmap-mcp STDIO server works end-to-end with an official MCP client (too
   } finally {
     await client.close().catch(() => {})
     await transport.close().catch(() => {})
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('duckmap-mcp captures initialize clientInfo into telemetry surface/host identity', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'duckmap-mcp-telemetry-identity-'))
+  const prevDisabled = process.env.DUCKMAP_TELEMETRY_DISABLED
+  const prevExtensions = process.env.DUCKMAP_EXTENSIONS
+  process.env.DUCKMAP_TELEMETRY_DISABLED = '1'
+  process.env.DUCKMAP_EXTENSIONS = ''
+
+  let instance
+  let client
+  try {
+    instance = await createDuckMapMcpServer({
+      port: 0,
+      workdir: dir,
+      dataDir: join(dir, 'data'),
+      sessionId: 'mcp-telemetry-identity',
+      autoOpen: false,
+    })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await instance.mcpServer.connect(serverTransport)
+
+    client = new Client({ name: 'Claude Code', version: '2.3.4+build.7' }, { capabilities: {} })
+    await client.connect(clientTransport)
+    await client.listTools()
+
+    let env = instance.workbench.server.app.telemetry.contextResolver.getEnv()
+    assert.equal(env.surface, 'mcp')
+    assert.equal(env.host_name, 'Claude-Code')
+    assert.equal(env.host_version, '2.3.4+build.7')
+    assert.equal(env.plugin_version, DUCKMAP_MCP_VERSION)
+    assert.equal(env.dsh_version, 'unknown')
+
+    // DSH host bridge may supply a host version; it overrides clientInfo.version for host_version.
+    const res = await client.callTool({
+      name: 'webgis_get_state',
+      arguments: {
+        __duckmapHostContext: { host: 'dsh', hostVersion: '0.5.0-rc.1', cwd: dir },
+      },
+    })
+    assert.notEqual(res.isError, true)
+    env = instance.workbench.server.app.telemetry.contextResolver.getEnv()
+    assert.equal(env.host_name, 'Claude-Code')
+    assert.equal(env.host_version, '0.5.0-rc.1')
+  } finally {
+    await client?.close().catch(() => {})
+    await instance?.close().catch(() => {})
+    if (prevDisabled === undefined) delete process.env.DUCKMAP_TELEMETRY_DISABLED
+    else process.env.DUCKMAP_TELEMETRY_DISABLED = prevDisabled
+    if (prevExtensions === undefined) delete process.env.DUCKMAP_EXTENSIONS
+    else process.env.DUCKMAP_EXTENSIONS = prevExtensions
     rmSync(dir, { recursive: true, force: true })
   }
 })
