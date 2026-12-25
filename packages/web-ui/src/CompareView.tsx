@@ -15,12 +15,21 @@ import maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature, MapMouseEvent, StyleSpecification } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
 import { AMAP_VEC_TILES, fillBasemapKeys, isGcj02Basemap, type BaseMapDef } from '@duckmap/shared/basemaps'
-import { transformGeoJsonCoords, wgs84ToGcj02, gcj02ToWgs84 } from '@duckmap/shared/crs-gcj02'
+import { transformGeoJsonCoords, wgs84ToGcj02 } from '@duckmap/shared/crs-gcj02'
 import { applyBaseMap, baseStyle, ensureDataLayers, EMPTY_COLLECTION } from './map-style.js'
 import { createLayerSync, type LayerSync } from './layer-sync.js'
-import type { DeckController } from './deck/controller.js'
+import { ensure } from './chunk-loader.js'
+import type { DeckController, DeckControllerHost } from './deck/controller.js'
 import type { OverlayService } from '@duckmap/shared/webgis-services'
-import { compareSummaries, clampComparePct, type CompareMode } from './compare-logic.js'
+import {
+  clampComparePct,
+  compareCamerasNearlyEqual,
+  compareSummaries,
+  convertCompareCenter,
+  detectCompareCrsMismatch,
+  effectiveCompareSyncView,
+  type CompareMode,
+} from './compare-logic.js'
 import { RENDER_LAYER_KEY, RENDER_ROW_KEY } from './map-render-spec.js'
 import { buildClusterPopupContent, buildPopupContent } from './map-popup.js'
 import { isSelectionLayerId } from './map-highlight.js'
@@ -34,6 +43,19 @@ export interface CompareInitialView {
   zoom: number
   bearing: number
   pitch: number
+}
+
+export interface CompareCaptureInfo {
+  mode: CompareMode
+  splitPct: number
+  syncView: boolean
+  leftBaseMap: BaseMapDef
+  rightBaseMap: BaseMapDef
+  showBasemap: boolean
+  leftIds: string[]
+  rightIds: string[]
+  leftLabel: string
+  rightLabel: string
 }
 
 export interface CompareViewProps {
@@ -52,15 +74,23 @@ export interface CompareViewProps {
   onExit: () => void
   onToggleBasemap: (show: boolean) => void
   onCameraSync?: (view: CompareInitialView) => void
-  /** P1 预留：布局模式；P0 仅实现卷帘（sideBySide 仍按卷帘渲染）。 / P1: layout mode; P0 renders swipe even when sideBySide is requested. */
+  /** 对比布局模式：卷帘（swipe）或并排双屏（sideBySide）。 / Compare layout mode: swipe or side-by-side. */
   mode?: CompareMode
-  /** 左右相机同步开关（默认 true）。 / Left-to-right camera sync toggle (default true). */
+  /** 左右相机同步开关（swipe 恒 true；sideBySide 可实时切换）。 / Camera sync toggle (always true in swipe; toggleable in side-by-side). */
   syncView?: boolean
-  /** P1 预留：每侧独立底图；缺省回落 baseMap。 / P1: per-side basemap; falls back to baseMap. */
+  /** 每侧独立底图；缺省回落主底图 baseMap。 / Per-side basemap; falls back to baseMap. */
   leftBaseMap?: BaseMapDef
   rightBaseMap?: BaseMapDef
-  /** P1 预留：允许 Deck 图层参与对比。 / P1: allow Deck layers in compare. */
+  /** 可选底图列表（用于顶栏左右独立切换）。 / Available basemaps for inline left/right switching. */
+  baseMaps?: readonly BaseMapDef[]
+  leftBaseMapId?: string | null
+  rightBaseMapId?: string | null
+  /** 允许 Deck.gl 图层参与对比（默认 true）。 / Allow Deck.gl layers in compare (default true). */
   allowDeck?: boolean
+  onChangeMode?: (mode: CompareMode) => void
+  onChangeSyncView?: (sync: boolean) => void
+  onChangeSideBaseMap?: (side: 'left' | 'right', baseMapId: string | null) => void
+  onQuickExport?: (action: 'download' | 'copy') => void
 }
 
 export interface CompareViewHandle {
@@ -68,6 +98,7 @@ export interface CompareViewHandle {
   getSplitPct(): number
   setSplitPct(pct: number): void
   resetSplit(): void
+  getCaptureInfo(): CompareCaptureInfo
 }
 
 type GisSeenMap = Record<string, {
@@ -82,6 +113,7 @@ type GisSeenMap = Record<string, {
 }>
 
 interface CompareSideRuntime {
+  side: 'left' | 'right'
   map: MapLibreMap
   sync: LayerSync
   gisSeen: MutableRefObject<GisSeenMap>
@@ -90,6 +122,10 @@ interface CompareSideRuntime {
   clusterLayerIds: MutableRefObject<Set<string>>
   styleRebuildPending: MutableRefObject<boolean>
   datasetSeen: MutableRefObject<string>
+  deckRef: MutableRefObject<DeckController | null>
+  deckPromiseRef: MutableRefObject<Promise<DeckController | null> | null>
+  isGcj02: MutableRefObject<boolean>
+  viewportTimer: ReturnType<typeof setTimeout> | null
   datasetRev: number | null
   datasetActive: boolean
   styleReady: boolean
@@ -131,9 +167,44 @@ function compareMapStyle(def: BaseMapDef, showBasemap: boolean): StyleSpecificat
   return def.kind === 'style' ? def.url : baseStyle([def.url], def.labelUrl ? [def.labelUrl] : undefined)
 }
 
+/** 切换单张地图的鼠标/键盘交互能力（swipe 下禁用右图交互，sideBySide 下双图可交互）。 / Enable or disable interactive handlers on a map instance. */
+function setMapInteractive(map: MapLibreMap, enabled: boolean): void {
+  const handlers = [
+    map.scrollZoom,
+    map.boxZoom,
+    map.dragRotate,
+    map.dragPan,
+    map.keyboard,
+    map.doubleClickZoom,
+    map.touchZoomRotate,
+  ]
+  for (const h of handlers) {
+    try {
+      if (enabled) h.enable()
+      else h.disable()
+    } catch { /* ignore */ }
+  }
+}
+
+/** 释放单侧 DeckController、定时器与状态引用，防 WebGL 上下文与监听泄漏。 / Dispose a side's DeckController, timers, and references cleanly. */
+function disposeSideRuntime(rt: CompareSideRuntime | null): void {
+  if (!rt) return
+  rt.disposed = true
+  if (rt.viewportTimer != null) {
+    clearTimeout(rt.viewportTimer)
+    rt.viewportTimer = null
+  }
+  try {
+    rt.deckRef.current?.dispose()
+  } catch { /* ignore */ }
+  rt.deckRef.current = null
+  rt.deckPromiseRef.current = null
+}
+
 /**
- * 图层卷帘对比视图：两张叠放的 MapLibre 地图（左交互、右展示裁剪），
- * 仅渲染各自选中的普通矢量/栅格图层，相机同步，中间竖向拉动条，属性点选。
+ * 图层对比视图：支持卷帘（swipe）与并排双屏（sideBySide）两种布局、
+ * 实时切换相机联动/独立漫游、左右独立底图与 WGS-84/GCJ-02 自动换算提示、
+ * 两侧按需懒加载 DeckController（支持 arc/trips/wall/radial/hex 及大数据 deck 层），以及属性点选。
  */
 export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(function CompareView({
   sessionId,
@@ -155,7 +226,14 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
   syncView = true,
   leftBaseMap,
   rightBaseMap,
-  allowDeck = false,
+  baseMaps,
+  leftBaseMapId = null,
+  rightBaseMapId = null,
+  allowDeck = true,
+  onChangeMode,
+  onChangeSyncView,
+  onChangeSideBaseMap,
+  onQuickExport,
 }: CompareViewProps, ref): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
   const leftElRef = useRef<HTMLDivElement>(null)
@@ -174,30 +252,84 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
   const sliderDraggingRef = useRef(false)
 
   const leftSummaries = useMemo(
-    () => compareSummaries(layers, leftIds, { allowDeck }),
+    () => compareSummaries(layers, leftIds, { allowDeck }).map((l) => ({ ...l, visible: true })),
     [layers, leftIds, allowDeck],
   )
   const rightSummaries = useMemo(
-    () => compareSummaries(layers, rightIds, { allowDeck }),
+    () => compareSummaries(layers, rightIds, { allowDeck }).map((l) => ({ ...l, visible: true })),
     [layers, rightIds, allowDeck],
   )
   const summariesRef = useRef<{ left: LayerSummary[]; right: LayerSummary[] }>({ left: leftSummaries, right: rightSummaries })
   summariesRef.current = { left: leftSummaries, right: rightSummaries }
   const tRef = useRef(t)
   tRef.current = t
+  const modeRef = useRef<CompareMode>(mode)
+  modeRef.current = mode
   const syncViewRef = useRef(syncView)
   syncViewRef.current = syncView
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
   const onCameraSyncRef = useRef(onCameraSync)
   onCameraSyncRef.current = onCameraSync
-  const isGcj02Ref = useRef<boolean>(false)
   const leftStyleSigRef = useRef('')
   const rightStyleSigRef = useRef('')
   const datasetCacheRef = useRef<{ rev: number | null; data: FeatureCollection | null }>({ rev: null, data: null })
   const datasetPromiseRef = useRef<Promise<FeatureCollection | null> | null>(null)
   const runSideRef = useRef<(side: 'left' | 'right', force?: boolean) => Promise<void>>(async () => {})
-  const handleMapClickRef = useRef<(e: MapMouseEvent) => void>(() => {})
+  const syncCameraFromRef = useRef<(sourceSide: 'left' | 'right') => void>(() => {})
+  const handleMapClickRef = useRef<(sourceSide: 'left' | 'right', e: MapMouseEvent) => void>(() => {})
+
+  /** 左/右底图（可独立指定，缺省回落主底图）。 / Left/right basemaps (per-side override; defaults to baseMap). */
+  const leftEffectiveBaseMap = useMemo(
+    () => effectiveBaseMapOf(leftBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey),
+    [leftBaseMap, baseMap, baseTileUrl, tiandituKey, cartoKey],
+  )
+  const rightEffectiveBaseMap = useMemo(
+    () => effectiveBaseMapOf(rightBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey),
+    [rightBaseMap, baseMap, baseTileUrl, tiandituKey, cartoKey],
+  )
+  const mainIsGcj02 = useMemo(
+    () => isGcj02Basemap(effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey, cartoKey), baseTileUrl),
+    [baseMap, baseTileUrl, tiandituKey, cartoKey],
+  )
+  const mainIsGcj02Ref = useRef(mainIsGcj02)
+  mainIsGcj02Ref.current = mainIsGcj02
+
+  const leftIsGcj02 = isGcj02Basemap(leftEffectiveBaseMap, baseTileUrl)
+  const rightIsGcj02 = isGcj02Basemap(rightEffectiveBaseMap, baseTileUrl)
+  const crsMismatch = useMemo(
+    () => detectCompareCrsMismatch(leftIsGcj02, rightIsGcj02, mode, showBasemap),
+    [leftIsGcj02, rightIsGcj02, mode, showBasemap],
+  )
+
+  const nameSeparator = t('compare.nameSeparator')
+  const leftNames = leftSummaries.map((l) => l.name).join(nameSeparator)
+  const rightNames = rightSummaries.map((l) => l.name).join(nameSeparator)
+
+  const captureInfoRef = useRef<CompareCaptureInfo>({
+    mode,
+    splitPct,
+    syncView: effectiveCompareSyncView(mode, syncView),
+    leftBaseMap: leftEffectiveBaseMap,
+    rightBaseMap: rightEffectiveBaseMap,
+    showBasemap,
+    leftIds,
+    rightIds,
+    leftLabel: `${t('compare.leftLabel')}: ${leftNames || t('compare.leftEmpty')}`,
+    rightLabel: `${t('compare.rightLabel')}: ${rightNames || t('compare.rightEmpty')}`,
+  })
+  captureInfoRef.current = {
+    mode,
+    splitPct,
+    syncView: effectiveCompareSyncView(mode, syncView),
+    leftBaseMap: leftEffectiveBaseMap,
+    rightBaseMap: rightEffectiveBaseMap,
+    showBasemap,
+    leftIds,
+    rightIds,
+    leftLabel: `${t('compare.leftLabel')}: ${leftNames || t('compare.leftEmpty')}`,
+    rightLabel: `${t('compare.rightLabel')}: ${rightNames || t('compare.rightEmpty')}`,
+  }
 
   useImperativeHandle(ref, () => ({
     getMaps: () => ({ left: leftMapRef.current, right: rightMapRef.current }),
@@ -211,17 +343,9 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       splitPctRef.current = 50
       setSplitPct(50)
     },
+    getCaptureInfo: () => captureInfoRef.current,
   }), [])
 
-  /** 左/右底图（P1 可独立指定，缺省回落主底图）。 / Left/right basemaps (P1 per-side override; defaults to baseMap). */
-  const leftEffectiveBaseMap = useMemo(
-    () => effectiveBaseMapOf(leftBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey),
-    [leftBaseMap, baseMap, baseTileUrl, tiandituKey, cartoKey],
-  )
-  const rightEffectiveBaseMap = useMemo(
-    () => effectiveBaseMapOf(rightBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey),
-    [rightBaseMap, baseMap, baseTileUrl, tiandituKey, cartoKey],
-  )
   const sigOf = (def: BaseMapDef): string =>
     `${showBasemap ? '1' : '0'}|${def.id}|${def.kind}|${def.url}|${def.labelUrl ?? ''}|${baseTileUrl}|${tiandituKey}|${cartoKey}`
   const leftStyleSig = sigOf(leftEffectiveBaseMap)
@@ -236,19 +360,23 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     setSplitPct(clampComparePct(((clientX - rect.left) / Math.max(1, rect.width)) * 100))
   }
 
-  // 装载两张地图与两套 LayerSync / Mount two maps and their layer sync controllers
+  // 装载两张地图与两套独立 LayerSync + 懒加载 DeckController / Mount two maps with independent LayerSync and lazy DeckControllers
   useEffect(() => {
     const leftEl = leftElRef.current
     const rightEl = rightElRef.current
     if (!leftEl || !rightEl) return
+    const mainDef = effectiveBaseMapOf(baseMap, baseTileUrl, tiandituKey, cartoKey)
     const leftDef = effectiveBaseMapOf(leftBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey)
     const rightDef = effectiveBaseMapOf(rightBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey)
-    const gcj = isGcj02Basemap(leftDef, baseTileUrl)
-    isGcj02Ref.current = gcj
+    const mainGcj = isGcj02Basemap(mainDef, baseTileUrl)
+    const initLeftGcj = isGcj02Basemap(leftDef, baseTileUrl)
+    const initRightGcj = isGcj02Basemap(rightDef, baseTileUrl)
     leftStyleSigRef.current = sigOf(leftDef)
     rightStyleSigRef.current = sigOf(rightDef)
+
+    const leftInitCenter = convertCompareCenter(initialView.center, mainGcj, initLeftGcj)
+    const rightInitCenter = convertCompareCenter(initialView.center, mainGcj, initRightGcj)
     const common = {
-      center: initialView.center,
       zoom: initialView.zoom,
       bearing: initialView.bearing,
       pitch: initialView.pitch,
@@ -256,15 +384,16 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       localIdeographFontFamily: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif",
       canvasContextAttributes: { preserveDrawingBuffer: true },
     }
-    const left = new maplibregl.Map({ ...common, style: compareMapStyle(leftDef, showBasemap), container: leftEl })
-    const right = new maplibregl.Map({ ...common, style: compareMapStyle(rightDef, showBasemap), container: rightEl, interactive: false })
+    const left = new maplibregl.Map({ ...common, center: leftInitCenter, style: compareMapStyle(leftDef, showBasemap), container: leftEl })
+    const right = new maplibregl.Map({ ...common, center: rightInitCenter, style: compareMapStyle(rightDef, showBasemap), container: rightEl })
+    setMapInteractive(right, modeRef.current === 'sideBySide')
     leftMapRef.current = left
     rightMapRef.current = right
-    // 左侧交互地图提供缩放/指北控件（右侧保持纯展示）。 / Zoom/compass controls on the interactive left map only.
+    // 左侧交互地图提供缩放/指北控件（并排模式下右侧由独立 effect 挂载）。 / Zoom/compass controls on the interactive left map (side-by-side adds right controls dynamically).
     const navControl = new maplibregl.NavigationControl({ showZoom: true, showCompass: true, visualizePitch: false })
     left.addControl(navControl, 'top-right')
 
-    const createRuntime = (map: MapLibreMap): CompareSideRuntime => {
+    const createRuntime = (side: 'left' | 'right', map: MapLibreMap, initGcj: boolean): CompareSideRuntime => {
       const gisSeen = { current: {} as GisSeenMap }
       const dataCache = { current: {} as Record<string, FeatureCollection> }
       const renderCache = { current: {} as Record<string, FeatureCollection> }
@@ -273,10 +402,76 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       const datasetSeen = { current: '' }
       const overlaysRef = { current: [] as OverlayService[] }
       const deckRef = { current: null as DeckController | null }
+      const deckPromiseRef = { current: null as Promise<DeckController | null> | null }
+      const isGcj02 = { current: initGcj }
       const mapRef = { current: map }
       const sessionRefForMap = { current: sessionRef.current }
       const lastLayersRef = { current: [] as LayerSummary[] }
-      const sync = createLayerSync({
+
+      const rt: CompareSideRuntime = {
+        side,
+        map,
+        sync: null as unknown as LayerSync,
+        gisSeen,
+        dataCache,
+        renderCache,
+        clusterLayerIds,
+        styleRebuildPending,
+        datasetSeen,
+        deckRef,
+        deckPromiseRef,
+        isGcj02,
+        viewportTimer: null,
+        datasetRev: null,
+        datasetActive: false,
+        styleReady: false,
+        disposed: false,
+        syncing: false,
+        dirty: false,
+        forcePending: false,
+      }
+
+      const ensureSideDeck = async (targetMap: MapLibreMap): Promise<DeckController | null> => {
+        if (rt.disposed) return null
+        if (deckRef.current) return deckRef.current
+        if (deckPromiseRef.current) return deckPromiseRef.current
+        const p = ensure('deck')
+          .then((m) => {
+            if (rt.disposed) return null
+            const factory = m.createDeckController as ((host: DeckControllerHost) => DeckController) | undefined
+            if (typeof factory !== 'function') throw new Error('deck chunk missing createDeckController')
+            const ctrl = factory({
+              getSessionId: () => sessionRef.current,
+              getCachedData: (id) => dataCache.current[id] ?? renderCache.current[id],
+              onArrowFallbackGeojson: (id, fc) => { dataCache.current[id] = fc },
+              onOverlayUnavailable: (reason) => {
+                console.warn('[CompareView] deck overlay unavailable', side, reason)
+              },
+            })
+            ctrl.setMap(targetMap)
+            ctrl.ensureOverlay()
+            if (!targetMap.isStyleLoaded() && !targetMap.loaded()) {
+              targetMap.once('idle', () => {
+                if (rt.disposed) return
+                deckRef.current?.ensureOverlay()
+                deckRef.current?.syncLayers()
+              })
+            }
+            deckRef.current = ctrl
+            return ctrl
+          })
+          .catch((err) => {
+            console.warn('[CompareView] deck chunk load failed', side, err)
+            return null
+          })
+          .finally(() => {
+            if (deckPromiseRef.current === p) deckPromiseRef.current = null
+          })
+        deckPromiseRef.current = p
+        return p
+      }
+
+      rt.sync = createLayerSync({
         gisSeen,
         dataCache,
         renderCache,
@@ -287,33 +482,19 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
         deckRef,
         mapRef,
         sessionRef: sessionRefForMap,
-        ensureDeck: async () => null,
+        ensureDeck: ensureSideDeck,
         restoreMeasure: () => {},
         restoreSelection: () => {},
         loadDataset: async () => {},
         lastLayersRef,
-        isGcj02Ref,
+        isGcj02Ref: isGcj02,
       })
-      return {
-        map,
-        sync,
-        gisSeen,
-        dataCache,
-        renderCache,
-        clusterLayerIds,
-        styleRebuildPending,
-        datasetSeen,
-        datasetRev: null,
-        datasetActive: false,
-        styleReady: false,
-        disposed: false,
-        syncing: false,
-        dirty: false,
-        forcePending: false,
-      }
+      return rt
     }
-    leftRtRef.current = createRuntime(left)
-    rightRtRef.current = createRuntime(right)
+    const leftRt = createRuntime('left', left, initLeftGcj)
+    const rightRt = createRuntime('right', right, initRightGcj)
+    leftRtRef.current = leftRt
+    rightRtRef.current = rightRt
 
     const loadCompareDataset = async (rt: CompareSideRuntime, rev: number | null): Promise<void> => {
       const cached = datasetCacheRef.current
@@ -325,13 +506,13 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
             .finally(() => { datasetPromiseRef.current = null })
         }
         const data = await datasetPromiseRef.current
-        if (!data) return
+        if (!data || rt.disposed) return
         datasetCacheRef.current = { rev, data }
       }
       const raw = datasetCacheRef.current.data
-      if (!raw) return
+      if (!raw || rt.disposed) return
       rt.dataCache.current.dataset = raw
-      const projected = isGcj02Ref.current ? transformGeoJsonCoords(raw, wgs84ToGcj02) : raw
+      const projected = rt.isGcj02.current ? transformGeoJsonCoords(raw, wgs84ToGcj02) : raw
       const displayed: FeatureCollection = {
         ...projected,
         features: projected.features.map((f, idx) => ({
@@ -374,9 +555,6 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       const rt = side === 'left' ? leftRtRef.current : rightRtRef.current
       if (!rt || rt.disposed) return
       const summaries = summariesRef.current[side]
-      // 注意：不能用 map.isStyleLoaded() 作为门禁——它要求全部底图 source 瓦片/字体加载完成，
-      // 往往晚于 style.load，导致首次同步被跳过后再无重试（面图层不显示）。style.load 后即可安全 addSource/addLayer。
-      // Do not gate on isStyleLoaded(): it stays false while basemap tiles/sprites load, skipping the only sync pass.
       if (!rt.styleReady) {
         rt.dirty = true
         rt.forcePending = rt.forcePending || force
@@ -392,7 +570,6 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
         const dataset = summaries.find((s) => s.id === 'dataset')
         if (!dataset && rt.datasetActive) clearCompareDataset(rt)
         if (force) {
-          // 样式整体重建后清空地图侧 seen 状态，再按强制模式重挂全部对比图层（缓存数据不丢） / Reset per-map seen after a style rebuild, then force reattach layers from caches
           rt.gisSeen.current = {}
           rt.clusterLayerIds.current = new Set()
           ensureDataLayers(rt.map)
@@ -401,11 +578,14 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
           await loadCompareDataset(rt, dataset.rev ?? null)
         }
         await rt.sync.syncLayers(rt.map, summaries, force, { noFit: true })
+        if (force) {
+          rt.deckRef.current?.syncLayers()
+        }
       } catch (err) {
         console.warn('[CompareView] 图层同步失败', side, err)
       } finally {
         rt.syncing = false
-        if (rt.dirty) {
+        if (rt.dirty && !rt.disposed) {
           rt.dirty = false
           const pendingForce = rt.forcePending
           rt.forcePending = false
@@ -417,7 +597,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
 
     const handleStyleLoad = (side: 'left' | 'right'): void => {
       const rt = side === 'left' ? leftRtRef.current : rightRtRef.current
-      if (!rt) return
+      if (!rt || rt.disposed) return
       rt.styleReady = true
       rt.dirty = false
       rt.forcePending = false
@@ -426,50 +606,127 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       ensureDataLayers(rt.map)
       void runSide(side, true)
     }
-    left.on('style.load', () => handleStyleLoad('left'))
-    right.on('style.load', () => handleStyleLoad('right'))
+    const onLeftStyleLoad = (): void => handleStyleLoad('left')
+    const onRightStyleLoad = (): void => handleStyleLoad('right')
+    left.on('style.load', onLeftStyleLoad)
+    right.on('style.load', onRightStyleLoad)
 
-    // 相机同步：左侧交互地图 → 右侧展示地图 / Camera sync: interactive left map -> display right map
-    let syncing = false
-    const syncRightCamera = (): void => {
-      if (syncing || syncViewRef.current === false) return
-      syncing = true
+    // 双向防循环相机同步（含 WGS-84/GCJ-02 跨坐标系中心换算） / Loop-free bidirectional camera sync with CRS center conversion
+    let syncLeader: 'left' | 'right' | null = null
+    const syncCameraFrom = (sourceSide: 'left' | 'right'): void => {
+      if (modeRef.current === 'sideBySide' && syncViewRef.current === false) return
+      if (!effectiveCompareSyncView(modeRef.current, syncViewRef.current)) return
+      if (syncLeader !== null && syncLeader !== sourceSide) return
+      const src = sourceSide === 'left' ? left : right
+      const dst = sourceSide === 'left' ? right : left
+      const srcRt = sourceSide === 'left' ? leftRtRef.current : rightRtRef.current
+      const dstRt = sourceSide === 'left' ? rightRtRef.current : leftRtRef.current
+      if (!srcRt || !dstRt || srcRt.disposed || dstRt.disposed) return
+      const sc = src.getCenter()
+      const targetCenter = convertCompareCenter([sc.lng, sc.lat], srcRt.isGcj02.current, dstRt.isGcj02.current)
+      const targetCam = {
+        center: targetCenter,
+        zoom: src.getZoom(),
+        bearing: src.getBearing(),
+        pitch: src.getPitch(),
+      }
+      const dc = dst.getCenter()
+      const currentDst = {
+        center: [dc.lng, dc.lat] as [number, number],
+        zoom: dst.getZoom(),
+        bearing: dst.getBearing(),
+        pitch: dst.getPitch(),
+      }
+      if (compareCamerasNearlyEqual(targetCam, currentDst)) return
+      syncLeader = sourceSide
       try {
-        const c = left.getCenter()
-        right.jumpTo({
-          center: [c.lng, c.lat],
-          zoom: left.getZoom(),
-          bearing: left.getBearing(),
-          pitch: left.getPitch(),
+        dst.jumpTo({
+          center: targetCenter,
+          zoom: targetCam.zoom,
+          bearing: targetCam.bearing,
+          pitch: targetCam.pitch,
         })
       } catch {
         // 地图销毁期忽略 / Ignore during teardown
+      } finally {
+        syncLeader = null
       }
-      syncing = false
     }
-    left.on('move', syncRightCamera)
+    syncCameraFromRef.current = syncCameraFrom
+
+    const onLeftMove = (): void => syncCameraFrom('left')
+    const onRightMove = (): void => {
+      if (modeRef.current === 'sideBySide') syncCameraFrom('right')
+    }
+    left.on('move', onLeftMove)
+    right.on('move', onRightMove)
+
     const notifyCamera = (): void => {
+      const rt = leftRtRef.current
+      if (!rt || rt.disposed) return
       const c = left.getCenter()
+      const [lng, lat] = convertCompareCenter([c.lng, c.lat], rt.isGcj02.current, mainIsGcj02Ref.current)
       onCameraSyncRef.current?.({
-        center: [c.lng, c.lat],
+        center: [lng, lat],
         zoom: left.getZoom(),
         bearing: left.getBearing(),
         pitch: left.getPitch(),
       })
     }
-    left.on('moveend', notifyCamera)
-    left.on('movestart', () => { setPopup(null) })
-    left.on('zoomstart', () => { setPopup(null) })
+    const scheduleDeckViewportRefresh = (side: 'left' | 'right'): void => {
+      const rt = side === 'left' ? leftRtRef.current : rightRtRef.current
+      if (!rt || rt.disposed || !rt.deckRef.current) return
+      if (rt.viewportTimer != null) clearTimeout(rt.viewportTimer)
+      rt.viewportTimer = setTimeout(() => {
+        rt.viewportTimer = null
+        if (!rt.disposed) rt.deckRef.current?.viewportRefresh(summariesRef.current[side])
+      }, 350)
+    }
+    const onLeftMoveEnd = (): void => {
+      notifyCamera()
+      scheduleDeckViewportRefresh('left')
+    }
+    const onRightMoveEnd = (): void => {
+      scheduleDeckViewportRefresh('right')
+    }
+    const onLeftZoom = (): void => { leftRtRef.current?.deckRef.current?.applyZoomRange() }
+    const onRightZoom = (): void => { rightRtRef.current?.deckRef.current?.applyZoomRange() }
+    const onLeftZoomEnd = (): void => {
+      leftRtRef.current?.deckRef.current?.syncRawTiers(summariesRef.current.left)
+      leftRtRef.current?.deckRef.current?.applyZoomRange()
+    }
+    const onRightZoomEnd = (): void => {
+      rightRtRef.current?.deckRef.current?.syncRawTiers(summariesRef.current.right)
+      rightRtRef.current?.deckRef.current?.applyZoomRange()
+    }
+    const clearPopupOnMove = (): void => { setPopup(null) }
+    const onLeftClick = (e: MapMouseEvent): void => { handleMapClickRef.current('left', e) }
+    const onRightClick = (e: MapMouseEvent): void => {
+      if (modeRef.current === 'sideBySide') handleMapClickRef.current('right', e)
+    }
 
-    left.on('click', (e) => { handleMapClickRef.current(e) })
+    left.on('moveend', onLeftMoveEnd)
+    right.on('moveend', onRightMoveEnd)
+    left.on('zoom', onLeftZoom)
+    right.on('zoom', onRightZoom)
+    left.on('zoomend', onLeftZoomEnd)
+    right.on('zoomend', onRightZoomEnd)
+    left.on('movestart', clearPopupOnMove)
+    left.on('zoomstart', clearPopupOnMove)
+    right.on('movestart', clearPopupOnMove)
+    right.on('zoomstart', clearPopupOnMove)
+    left.on('click', onLeftClick)
+    right.on('click', onRightClick)
 
     let ro: ResizeObserver | null = null
     const resizeBoth = (): void => {
       try { left.resize(); right.resize() } catch { /* ignore */ }
     }
-    if (typeof ResizeObserver !== 'undefined' && rootRef.current) {
+    if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => { resizeBoth() })
-      ro.observe(rootRef.current)
+      if (rootRef.current) ro.observe(rootRef.current)
+      ro.observe(leftEl)
+      ro.observe(rightEl)
     }
     resizeBoth()
     setReady((n) => n + 1)
@@ -477,8 +734,25 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     return () => {
       ro?.disconnect()
       runSideRef.current = async () => {}
-      if (leftRtRef.current) leftRtRef.current.disposed = true
-      if (rightRtRef.current) rightRtRef.current.disposed = true
+      syncCameraFromRef.current = () => {}
+      left.off('style.load', onLeftStyleLoad)
+      right.off('style.load', onRightStyleLoad)
+      left.off('move', onLeftMove)
+      right.off('move', onRightMove)
+      left.off('moveend', onLeftMoveEnd)
+      right.off('moveend', onRightMoveEnd)
+      left.off('zoom', onLeftZoom)
+      right.off('zoom', onRightZoom)
+      left.off('zoomend', onLeftZoomEnd)
+      right.off('zoomend', onRightZoomEnd)
+      left.off('movestart', clearPopupOnMove)
+      left.off('zoomstart', clearPopupOnMove)
+      right.off('movestart', clearPopupOnMove)
+      right.off('zoomstart', clearPopupOnMove)
+      left.off('click', onLeftClick)
+      right.off('click', onRightClick)
+      disposeSideRuntime(leftRtRef.current)
+      disposeSideRuntime(rightRtRef.current)
       leftRtRef.current = null
       rightRtRef.current = null
       leftMapRef.current = null
@@ -490,43 +764,91 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 底图/显示底图变化：按侧比较样式签名并只更新变化的一侧（P0 两侧同底图时等价于同步更新）。 / Per-side basemap effect: re-applies only the side whose style signature changed.
+  // 模式切换：更新右图交互态、右侧导航控件与画布尺寸，切回联动时立刻对齐双屏相机 / Mode switch: update right map interactivity, controls, resize, and realign synced camera
   useEffect(() => {
     const left = leftMapRef.current
     const right = rightMapRef.current
-    if (!left || !right) return
+    if (!left || !right || !ready) return
+    const isSideBySide = mode === 'sideBySide'
+    setMapInteractive(right, isSideBySide)
+    setPopup(null)
+
+    let rightNav: maplibregl.NavigationControl | null = null
+    if (isSideBySide) {
+      rightNav = new maplibregl.NavigationControl({ showZoom: true, showCompass: true, visualizePitch: false })
+      try { right.addControl(rightNav, 'top-right') } catch { rightNav = null }
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      try {
+        left.resize()
+        right.resize()
+        if (effectiveCompareSyncView(mode, syncViewRef.current)) {
+          syncCameraFromRef.current('left')
+        }
+      } catch { /* ignore */ }
+    })
+
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      if (rightNav) {
+        try { right.removeControl(rightNav) } catch { /* ignore */ }
+      }
+    }
+  }, [mode, ready])
+
+  // 并排模式下重新开启联动：立刻把右侧对齐到左侧视图 / Re-enabling sync in side-by-side aligns right pane to left immediately
+  useEffect(() => {
+    if (!ready) return
+    if (effectiveCompareSyncView(mode, syncView)) {
+      syncCameraFromRef.current('left')
+    }
+  }, [mode, syncView, ready])
+
+  // 每侧独立底图 / 显示底图变化：按侧更新样式并独立转换该侧 GCJ-02/WGS-84 坐标，禁止静默错位 / Per-side basemap effect with independent CRS conversion
+  useEffect(() => {
+    const left = leftMapRef.current
+    const right = rightMapRef.current
+    const leftRt = leftRtRef.current
+    const rightRt = rightRtRef.current
+    if (!left || !right || !leftRt || !rightRt) return
     const leftChanged = leftStyleSigRef.current !== leftStyleSig
     const rightChanged = rightStyleSigRef.current !== rightStyleSig
     if (!leftChanged && !rightChanged) return
     leftStyleSigRef.current = leftStyleSig
     rightStyleSigRef.current = rightStyleSig
+
     const nextLeftDef = effectiveBaseMapOf(leftBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey)
     const nextRightDef = effectiveBaseMapOf(rightBaseMap ?? baseMap, baseTileUrl, tiandituKey, cartoKey)
-    const nextGcj = isGcj02Basemap(nextLeftDef, baseTileUrl)
-    const prevGcj = isGcj02Ref.current
-    isGcj02Ref.current = nextGcj
-    if (prevGcj !== nextGcj) {
-      for (const map of [left, right]) {
+
+    const updateSideBaseMap = (
+      rt: CompareSideRuntime,
+      changed: boolean,
+      def: BaseMapDef,
+    ): void => {
+      if (!changed) return
+      const prevGcj = rt.isGcj02.current
+      const nextGcj = showBasemap ? isGcj02Basemap(def, baseTileUrl) : prevGcj
+      rt.isGcj02.current = nextGcj
+      if (prevGcj !== nextGcj) {
         try {
-          const c = map.getCenter()
-          const [lng, lat] = nextGcj ? wgs84ToGcj02(c.lng, c.lat) : gcj02ToWgs84(c.lng, c.lat)
-          map.jumpTo({ center: [lng, lat] })
+          const c = rt.map.getCenter()
+          const [lng, lat] = convertCompareCenter([c.lng, c.lat], prevGcj, nextGcj)
+          rt.map.jumpTo({ center: [lng, lat] })
         } catch { /* ignore */ }
       }
-    }
-    const applySide = (map: MapLibreMap, changed: boolean, def: BaseMapDef): void => {
-      if (!changed) return
-      if (showBasemap) void applyCompareBaseMap(map, def, baseTileUrl, tiandituKey, cartoKey)
-      else {
-        try { map.setStyle(emptyCompareStyle(), { diff: false }) } catch { /* ignore */ }
+      if (showBasemap) {
+        void applyCompareBaseMap(rt.map, def, baseTileUrl, tiandituKey, cartoKey)
+      } else {
+        try { rt.map.setStyle(emptyCompareStyle(), { diff: false }) } catch { /* ignore */ }
+      }
+      if (prevGcj !== nextGcj) {
+        void runSideRef.current(rt.side, true)
       }
     }
-    applySide(left, leftChanged, nextLeftDef)
-    applySide(right, rightChanged, nextRightDef)
-    if (prevGcj !== nextGcj) {
-      void runSideRef.current('left', true)
-      void runSideRef.current('right', true)
-    }
+
+    updateSideBaseMap(leftRt, leftChanged, nextLeftDef)
+    updateSideBaseMap(rightRt, rightChanged, nextRightDef)
   }, [leftStyleSig, rightStyleSig, leftBaseMap, rightBaseMap, baseMap, baseTileUrl, tiandituKey, cartoKey, showBasemap])
 
   // 图层摘要/选择变化：各自按侧增量同步 / Summary or selection changes sync incrementally per side
@@ -543,15 +865,21 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     host.replaceChildren(popup.content)
   }, [popup])
 
-  // 属性点选：按鼠标在拉动条左/右决定查询哪张地图的图层 / Attribute pick routes to left or right map by slider side
-  handleMapClickRef.current = (e: MapMouseEvent): void => {
+  // 属性点选：卷帘按拉动条左/右决定查询哪侧地图，并排按点击所在分屏直接查询 / Attribute pick routes by split position (swipe) or pane (side-by-side)
+  handleMapClickRef.current = (sourceSide: 'left' | 'right', e: MapMouseEvent): void => {
     const left = leftMapRef.current
     const right = rightMapRef.current
     if (!left || !right) return
-    const width = left.getContainer().clientWidth || 1
-    const onRight = (e.point.x / width) * 100 >= splitPctRef.current
-    const side: 'left' | 'right' = onRight ? 'right' : 'left'
-    const map = onRight ? right : left
+    let side: 'left' | 'right' = sourceSide
+    let popupX = e.point.x
+    if (modeRef.current === 'swipe') {
+      const width = left.getContainer().clientWidth || 1
+      const onRight = (e.point.x / width) * 100 >= splitPctRef.current
+      side = onRight ? 'right' : 'left'
+    } else if (sourceSide === 'right') {
+      popupX = (rightElRef.current?.offsetLeft ?? 0) + e.point.x
+    }
+    const map = side === 'right' ? right : left
     const summaries = summariesRef.current[side]
     if (summaries.length === 0) {
       setPopup(null)
@@ -577,7 +905,6 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       return
     }
 
-    // 聚合圈：点击放大展开（与主地图行为一致，但用左侧交互地图飞入以保持两图同步） / Cluster bubble: zoom to expand on the interactive left map
     const clusterHit = hits.find((f) => f.properties?.cluster_id != null)
     if (clusterHit) {
       setPopup(null)
@@ -588,9 +915,10 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
         src.getClusterExpansionZoom(clusterId as number)
           .then((z) => {
             const zoom = typeof z === 'number' ? z : undefined
-            left.easeTo({
+            const easeTarget = modeRef.current === 'sideBySide' ? map : left
+            easeTarget.easeTo({
               center: [Number(coords[0]), Number(coords[1])],
-              ...(zoom != null ? { zoom: Math.max(left.getZoom() + 1, zoom) } : {}),
+              ...(zoom != null ? { zoom: Math.max(easeTarget.getZoom() + 1, zoom) } : {}),
             })
           })
           .catch(() => {})
@@ -611,7 +939,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
         const loading = document.createElement('div')
         loading.className = styles.popupRoot ?? ''
         loading.textContent = tRef.current('attr.loading')
-        setPopup({ x: e.point.x, y: e.point.y, content: loading, key })
+        setPopup({ x: popupX, y: e.point.y, content: loading, key })
         void apiFetch(sessionUrl(sessionRef.current, `/webgis/layer-attrs?id=${encodeURIComponent(lid)}&rows=${encodeURIComponent(members.slice(0, 100).join(','))}`), { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() as Promise<{ keys?: string[]; rows?: Array<Record<string, unknown>>; total?: number }> : null))
           .then((d) => {
@@ -621,7 +949,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
           })
           .catch(() => { setPopup((prev) => (prev?.key === key ? null : prev)) })
       } else {
-        setPopup({ x: e.point.x, y: e.point.y, content: buildClusterPopupContent({ count, rows: [] }, tRef.current), key })
+        setPopup({ x: popupX, y: e.point.y, content: buildClusterPopupContent({ count, rows: [] }, tRef.current), key })
       }
       return
     }
@@ -634,7 +962,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       const loading = document.createElement('div')
       loading.className = styles.popupRoot ?? ''
       loading.textContent = tRef.current('attr.loading')
-      setPopup({ x: e.point.x, y: e.point.y, content: loading, key })
+      setPopup({ x: popupX, y: e.point.y, content: loading, key })
       void apiFetch(sessionUrl(sessionRef.current, `/webgis/layer-row?id=${encodeURIComponent(lightId)}&row=${lightRow}`), { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() as Promise<{ ok?: boolean; name?: string; attrs?: Record<string, unknown> }> : null))
         .then((d) => {
@@ -660,12 +988,8 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
       geometryType: hit.geometry?.type ?? null,
       properties: hit.properties ?? {},
     }
-    setPopup({ x: e.point.x, y: e.point.y, content: buildPopupContent(feature, tRef.current, () => {}), key })
+    setPopup({ x: popupX, y: e.point.y, content: buildPopupContent(feature, tRef.current, () => {}), key })
   }
-
-  const nameSeparator = t('compare.nameSeparator')
-  const leftNames = leftSummaries.map((l) => l.name).join(nameSeparator)
-  const rightNames = rightSummaries.map((l) => l.name).join(nameSeparator)
 
   const onDividerPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     e.preventDefault()
@@ -702,32 +1026,101 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     }
   }
 
+  const isSideBySide = mode === 'sideBySide'
+  const showSideBaseMapSelect = showBasemap && Boolean(baseMaps && baseMaps.length > 0 && onChangeSideBaseMap)
+
   return (
     <div
       ref={rootRef}
-      className={`${styles.compareRoot}${draggingSlider ? ` ${styles.compareDragging}` : ''}`}
+      className={`${styles.compareRoot}${isSideBySide ? ` ${styles.compareSideBySide}` : ''}${draggingSlider ? ` ${styles.compareDragging}` : ''}`}
       data-compare-mode={mode}
       data-compare-sync={syncView ? 'true' : 'false'}
     >
-      <div ref={leftElRef} className={styles.compareMapLeft} style={{ position: 'absolute', inset: 0 }} />
+      <div
+        ref={leftElRef}
+        className={styles.compareMapLeft}
+        style={isSideBySide
+          ? { position: 'absolute', top: 0, bottom: 0, left: 0, width: '50%' }
+          : { position: 'absolute', inset: 0 }}
+      />
       <div
         ref={rightElRef}
         className={styles.compareMapRight}
-        style={{ position: 'absolute', inset: 0, clipPath: `inset(0 0 0 ${splitPct}%)` }}
+        style={isSideBySide
+          ? { position: 'absolute', top: 0, bottom: 0, left: '50%', width: '50%', pointerEvents: 'auto' }
+          : { position: 'absolute', inset: 0, clipPath: `inset(0 0 0 ${splitPct}%)` }}
       />
 
-      {showBasemap && leftEffectiveBaseMap.attribution && (
-        <div className={styles.mapAttribution} data-map-attribution="" title={leftEffectiveBaseMap.attribution}>
-          {leftEffectiveBaseMap.attribution}
-        </div>
+      {showBasemap && isSideBySide ? (
+        <>
+          {leftEffectiveBaseMap.attribution && (
+            <div className={`${styles.mapAttribution} ${styles.compareAttrLeft}`} data-map-attribution="" title={leftEffectiveBaseMap.attribution}>
+              {leftEffectiveBaseMap.attribution}
+            </div>
+          )}
+          {rightEffectiveBaseMap.attribution && (
+            <div className={styles.mapAttribution} data-map-attribution="" title={rightEffectiveBaseMap.attribution}>
+              {rightEffectiveBaseMap.attribution}
+            </div>
+          )}
+        </>
+      ) : (
+        showBasemap && leftEffectiveBaseMap.attribution && (
+          <div className={styles.mapAttribution} data-map-attribution="" title={leftEffectiveBaseMap.attribution}>
+            {leftEffectiveBaseMap.attribution}
+          </div>
+        )
       )}
 
       <div className={styles.compareTopBar}>
-        <div className={styles.compareSideTag} title={leftNames || t('compare.leftEmpty')}>
+        <div className={`${styles.compareSideTag}${showSideBaseMapSelect ? ` ${styles.compareSideTagInteractive}` : ''}`} title={leftNames || t('compare.leftEmpty')}>
           <b>{t('compare.leftLabel')}</b>
           <span>{leftNames || t('compare.leftEmpty')}</span>
+          {showSideBaseMapSelect && (
+            <select
+              className={styles.compareBaseMapSelect}
+              aria-label={t('compare.leftBaseMap')}
+              value={leftBaseMapId ?? ''}
+              onChange={(e) => onChangeSideBaseMap?.('left', e.target.value || null)}
+            >
+              <option value="">{t('compare.followMainBaseMap')} ({baseMap.name})</option>
+              {baseMaps!.map((bm) => (
+                <option key={bm.id} value={bm.id}>{bm.name}</option>
+              ))}
+            </select>
+          )}
         </div>
         <div className={styles.compareActions}>
+          {onChangeMode && (
+            <div className={styles.compareModeGroup} role="group" aria-label={t('compare.title')}>
+              <button
+                type="button"
+                className={`${styles.compareModeBtn}${!isSideBySide ? ` ${styles.compareModeBtnActive}` : ''}`}
+                aria-pressed={!isSideBySide}
+                onClick={() => onChangeMode('swipe')}
+              >
+                {t('compare.modeSwipe')}
+              </button>
+              <button
+                type="button"
+                className={`${styles.compareModeBtn}${isSideBySide ? ` ${styles.compareModeBtnActive}` : ''}`}
+                aria-pressed={isSideBySide}
+                onClick={() => onChangeMode('sideBySide')}
+              >
+                {t('compare.modeSideBySide')}
+              </button>
+            </div>
+          )}
+          {isSideBySide && onChangeSyncView && (
+            <label className={styles.compareBasemapToggle} title={t('compare.syncViewTip')}>
+              <input
+                type="checkbox"
+                checked={syncView}
+                onChange={(e) => onChangeSyncView(e.target.checked)}
+              />
+              <span>{t('compare.syncView')}</span>
+            </label>
+          )}
           <label className={styles.compareBasemapToggle}>
             <input
               type="checkbox"
@@ -736,18 +1129,40 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
             />
             <span>{t('compare.showBasemap')}</span>
           </label>
-          <button
-            type="button"
-            className={styles.compareBarBtn}
-            onClick={() => {
-              splitPctRef.current = 50
-              setSplitPct(50)
-            }}
-            disabled={splitPct === 50}
-            title={t('compare.resetSplitTip')}
-          >
-            {t('compare.resetSplit')}
-          </button>
+          {!isSideBySide && (
+            <button
+              type="button"
+              className={styles.compareBarBtn}
+              onClick={() => {
+                splitPctRef.current = 50
+                setSplitPct(50)
+              }}
+              disabled={splitPct === 50}
+              title={t('compare.resetSplitTip')}
+            >
+              {t('compare.resetSplit')}
+            </button>
+          )}
+          {onQuickExport && (
+            <>
+              <button
+                type="button"
+                className={styles.compareBarBtn}
+                onClick={() => onQuickExport('download')}
+                title={t('compare.exportPngTip')}
+              >
+                {t('compare.exportPng')}
+              </button>
+              <button
+                type="button"
+                className={styles.compareBarBtn}
+                onClick={() => onQuickExport('copy')}
+                title={t('compare.copyPngTip')}
+              >
+                {t('compare.copyPng')}
+              </button>
+            </>
+          )}
           <button type="button" className={styles.compareBarBtn} onClick={onEditSelection}>
             {t('compare.adjust')}
           </button>
@@ -755,11 +1170,32 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
             {t('compare.exit')}
           </button>
         </div>
-        <div className={styles.compareSideTag} title={rightNames || t('compare.rightEmpty')}>
+        <div className={`${styles.compareSideTag}${showSideBaseMapSelect ? ` ${styles.compareSideTagInteractive}` : ''}`} title={rightNames || t('compare.rightEmpty')}>
+          {showSideBaseMapSelect && (
+            <select
+              className={styles.compareBaseMapSelect}
+              aria-label={t('compare.rightBaseMap')}
+              value={rightBaseMapId ?? ''}
+              onChange={(e) => onChangeSideBaseMap?.('right', e.target.value || null)}
+            >
+              <option value="">{t('compare.followMainBaseMap')} ({baseMap.name})</option>
+              {baseMaps!.map((bm) => (
+                <option key={bm.id} value={bm.id}>{bm.name}</option>
+              ))}
+            </select>
+          )}
           <span>{rightNames || t('compare.rightEmpty')}</span>
           <b>{t('compare.rightLabel')}</b>
         </div>
       </div>
+
+      {crsMismatch.mixed && (
+        <div className={styles.compareCrsWarn} role="status" data-compare-crs-warn="">
+          {crsMismatch.swipeDistortionWarning
+            ? t('compare.crsMismatchSwipe', { left: crsMismatch.leftCrs, right: crsMismatch.rightCrs })
+            : t('compare.crsMismatchSideBySide', { left: crsMismatch.leftCrs, right: crsMismatch.rightCrs })}
+        </div>
+      )}
 
       {leftSummaries.length === 0 && (
         <div className={`${styles.compareEmptyHint} ${styles.compareEmptyLeft}`}>{t('compare.leftEmpty')}</div>
@@ -768,28 +1204,32 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
         <div className={`${styles.compareEmptyHint} ${styles.compareEmptyRight}`}>{t('compare.rightEmpty')}</div>
       )}
 
-      <div
-        className={styles.compareDivider}
-        style={{ left: `${splitPct}%` }}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={t('compare.dividerAria')}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(splitPct)}
-        tabIndex={0}
-        onPointerDown={onDividerPointerDown}
-        onPointerMove={onDividerPointerMove}
-        onPointerUp={endSliderDrag}
-        onPointerCancel={endSliderDrag}
-        onKeyDown={onDividerKeyDown}
-      >
-        <div className={styles.compareDividerLine} />
-        <div className={styles.compareHandle} aria-hidden="true">
-          <span />
-          <span />
+      {isSideBySide ? (
+        <div className={styles.compareSeam} aria-hidden="true" />
+      ) : (
+        <div
+          className={styles.compareDivider}
+          style={{ left: `${splitPct}%` }}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('compare.dividerAria')}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(splitPct)}
+          tabIndex={0}
+          onPointerDown={onDividerPointerDown}
+          onPointerMove={onDividerPointerMove}
+          onPointerUp={endSliderDrag}
+          onPointerCancel={endSliderDrag}
+          onKeyDown={onDividerKeyDown}
+        >
+          <div className={styles.compareDividerLine} />
+          <div className={styles.compareHandle} aria-hidden="true">
+            <span />
+            <span />
+          </div>
         </div>
-      </div>
+      )}
 
       {popup && (
         <div

@@ -78,7 +78,7 @@ import { SelectionToolbar, type SpatialDragResult } from './SelectionToolbar.js'
 import { CompareLayersModal, type CompareSelectionValue } from './CompareLayersModal.js'
 import { CompareView, type CompareInitialView, type CompareViewHandle } from './CompareView.js'
 import { QuickStartTutor } from './QuickStartTutor.js'
-import { DEFAULT_COMPARE_CONFIG, pruneCompareIds, type CompareMode } from './compare-logic.js'
+import { COMPARE_ALLOW_DECK_OPTS, DEFAULT_COMPARE_CONFIG, effectiveCompareSyncView, pruneCompareIds, type CompareMode } from './compare-logic.js'
 import { SelectByAttrModal, type SelectByAttrResult } from './SelectByAttrModal.js'
 import { useOptionalHostBridge } from './bridge/context.js'
 import { listUiExtensions } from './bridge/types.js'
@@ -645,7 +645,7 @@ export function MapView({
   /** 打开出图弹窗（手点「出图」与 AI webgis_export_map 同一入口）：先确保 export chunk 已加载，再开弹窗。 / Open the export dialog (same entry for manual "Export" and AI webgis_export_map): ensure the export chunk is loaded, then open. */
   const openExport = (prefill: ExportPrefill | null): void => {
     if (compareActiveRef.current) {
-      showFileEntryToast('fail', tRef.current('compare.exportBlocked'), 4500)
+      void runQuick('layout', prefill?.title)
       return
     }
     setExportPrefill(prefill)
@@ -688,18 +688,23 @@ export function MapView({
     }).catch(() => { /* 网络失败：host 侧仍会按超时收尾 / network failure: host will still finish on timeout */ })
   }
   /** 快速导出（下载/复制）：经 export 懒 chunk 调用，不触发 onExported、不上报 host。 / Quick export via the export lazy chunk; no onExported or host reporting. */
-  const runQuick = async (mode: 'download' | 'copy'): Promise<void> => {
-    if (compareActiveRef.current) {
-      showFileEntryToast('fail', tRef.current('compare.exportBlocked'), 4500)
-      return
-    }
+  const runQuick = async (mode: 'download' | 'copy' | 'layout', titleOverride?: string): Promise<void> => {
     if (quickBusyRef.current) return
     quickBusyRef.current = true
     try {
       const m = await ensure('export')
+      const c = quickCtxRef.current()
+      const notify = (kind: 'ok' | 'fail', msg: string, dur?: number): void => showFileEntryToast(kind, msg, dur ?? 3200)
+      if (compareActiveRef.current) {
+        const maps = compareViewRef.current?.getMaps()
+        const info = compareViewRef.current?.getCaptureInfo()
+        const fn = m.runCompareExportAction as ((input: unknown) => Promise<void>) | undefined
+        if (!info || typeof fn !== 'function') throw new Error('compare export unavailable')
+        await fn({ action: mode, leftMap: maps?.left ?? null, rightMap: maps?.right ?? null, ...info, layers: c.layers, corner: c.corner, collapsed: c.collapsed, title: titleOverride ?? mapName ?? undefined, t: c.t, notify })
+        return
+      }
       const fn = mode === 'copy' ? m.runCopyPng : m.runQuickExportPng
       if (typeof fn !== 'function') throw new Error('quick export unavailable')
-      const c = quickCtxRef.current()
       await (fn as (ctx: {
         map: MapLibreMap | null
         rows: typeof c.rows
@@ -715,7 +720,7 @@ export function MapView({
         collapsed: c.collapsed,
         layers: c.layers,
         t: c.t,
-        notify: (kind, msg, dur) => showFileEntryToast(kind, msg, dur ?? 3200),
+        notify,
       })
     } catch (err) {
       console.warn('[webgis] quick export failed', err)
@@ -1772,8 +1777,8 @@ export function MapView({
   // 卷帘对比期间图层被删除/变为不支持类型：实时从对比集合移除并提示 / Prune removed or unsupported compare layers in real time
   useEffect(() => {
     if (!compareState) return
-    const leftIds = pruneCompareIds(layers, compareState.leftIds)
-    const rightIds = pruneCompareIds(layers, compareState.rightIds)
+    const leftIds = pruneCompareIds(layers, compareState.leftIds, COMPARE_ALLOW_DECK_OPTS)
+    const rightIds = pruneCompareIds(layers, compareState.rightIds, COMPARE_ALLOW_DECK_OPTS)
     if (leftIds.length === compareState.leftIds.length && rightIds.length === compareState.rightIds.length) return
     if (leftIds.length === 0 && rightIds.length === 0) {
       setCompareState(null)
@@ -1787,8 +1792,8 @@ export function MapView({
 
   /** 应用卷帘对比选择：首次进入时清理会与对比冲突的交互态并记录当前相机。 / Apply compare selection; entering clears conflicting tools and snapshots camera. */
   const applyCompareSelection = (value: CompareSelectionValue): void => {
-    const leftIds = pruneCompareIds(layers, value.leftIds)
-    const rightIds = pruneCompareIds(layers, value.rightIds)
+    const leftIds = pruneCompareIds(layers, value.leftIds, COMPARE_ALLOW_DECK_OPTS)
+    const rightIds = pruneCompareIds(layers, value.rightIds, COMPARE_ALLOW_DECK_OPTS)
     if (leftIds.length === 0 || rightIds.length === 0) return
     setCompareModalOpen(false)
     if (!compareState) {
@@ -1825,7 +1830,17 @@ export function MapView({
         rightBaseMapId: value.rightBaseMapId ?? DEFAULT_COMPARE_CONFIG.rightBaseMapId,
       })
     } else {
-      setCompareState({ ...compareState, leftIds, rightIds, showBasemap: value.showBasemap })
+      const nextMode = value.mode ?? compareState.mode
+      setCompareState({
+        ...compareState,
+        leftIds,
+        rightIds,
+        showBasemap: value.showBasemap,
+        mode: nextMode,
+        syncView: effectiveCompareSyncView(nextMode, value.syncView ?? compareState.syncView),
+        leftBaseMapId: value.leftBaseMapId !== undefined ? value.leftBaseMapId : compareState.leftBaseMapId,
+        rightBaseMapId: value.rightBaseMapId !== undefined ? value.rightBaseMapId : compareState.rightBaseMapId,
+      })
     }
   }
 
@@ -3246,6 +3261,14 @@ export function MapView({
           syncView={compareState.syncView}
           leftBaseMap={compareState.leftBaseMapId ? schemeInfo.maps.find((m) => m.id === compareState.leftBaseMapId) : undefined}
           rightBaseMap={compareState.rightBaseMapId ? schemeInfo.maps.find((m) => m.id === compareState.rightBaseMapId) : undefined}
+          baseMaps={schemeInfo.maps}
+          leftBaseMapId={compareState.leftBaseMapId}
+          rightBaseMapId={compareState.rightBaseMapId}
+          allowDeck
+          onChangeMode={(nextMode) => setCompareState((prev) => (prev ? { ...prev, mode: nextMode, syncView: effectiveCompareSyncView(nextMode, prev.syncView) } : prev))}
+          onChangeSyncView={(nextSync) => setCompareState((prev) => (prev ? { ...prev, syncView: effectiveCompareSyncView(prev.mode, nextSync) } : prev))}
+          onChangeSideBaseMap={(side, id) => setCompareState((prev) => (prev ? (side === 'left' ? { ...prev, leftBaseMapId: id } : { ...prev, rightBaseMapId: id }) : prev))}
+          onQuickExport={(action) => void runQuick(action)}
         />
       )}
       {!compareState && (
@@ -3589,6 +3612,14 @@ export function MapView({
         initialLeftIds={compareState?.leftIds}
         initialRightIds={compareState?.rightIds}
         initialShowBasemap={compareState?.showBasemap ?? true}
+        initialMode={compareState?.mode ?? DEFAULT_COMPARE_CONFIG.mode}
+        initialSyncView={compareState?.syncView ?? DEFAULT_COMPARE_CONFIG.syncView}
+        initialLeftBaseMapId={compareState?.leftBaseMapId ?? null}
+        initialRightBaseMapId={compareState?.rightBaseMapId ?? null}
+        baseMaps={schemeInfo.maps}
+        mainBaseMap={baseMap}
+        baseTileUrl={hostBaseTileUrl}
+        allowDeck
         t={t}
         onClose={() => setCompareModalOpen(false)}
         onApply={applyCompareSelection}
