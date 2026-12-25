@@ -1,0 +1,37 @@
+{
+  "name": "@local/duckmap-mcp-bundle",
+  "version": "1.0.0",
+  "description": "DeepSeek Harness (DSH) profile plugin bundle: DuckMap MCP connection with workspace and sidebar browser bridges.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./workspace-bridge.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./workspace-bridge": "./workspace-bridge.js"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "workspace-bridge.js",
+    "client.js",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-sidebar-browser"
+      ]
+    }
+  }
+}

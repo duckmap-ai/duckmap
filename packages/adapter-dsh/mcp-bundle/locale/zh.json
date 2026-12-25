@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DuckMap MCP 连接",
+    "description": "通过 stdio 连接本地 DuckMap MCP 服务器，让所有会话都能使用其 DuckDB + WebGIS 工作台工具。配套的 DSH 工作区桥接插件会把当前会话的工作区传给 DuckMap，自动保存的地图会落到用户当前工作区；请保留已构建的 CLI。关闭此插件后，这些 MCP 工具将不可用。"
+  }
+}

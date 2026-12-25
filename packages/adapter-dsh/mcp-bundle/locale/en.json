@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DuckMap MCP connection",
+    "description": "Connects the local DuckMap MCP server over stdio, making its DuckDB + WebGIS workbench tools available in every session. A companion DSH workspace bridge passes the active session workspace to DuckMap, so auto-saved maps land in the current workspace; keep the built CLI in place. Turning this bundle off removes those MCP tools."
+  }
+}

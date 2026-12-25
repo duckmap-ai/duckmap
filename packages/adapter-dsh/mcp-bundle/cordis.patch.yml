@@ -1,0 +1,21 @@
+# DuckMap MCP connection bundle for DeepSeek Harness (DSH) profiles.
+# 使用前将三个 /absolute/path/to/... 占位符替换为本地实际路径：
+# Node 可执行文件、已构建的 duckmap-mcp CLI、默认工作目录。
+- insert:
+    - id: duckmap-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: duckmap
+        transport: stdio
+        command: /absolute/path/to/node
+        args:
+          - /absolute/path/to/duckmap/packages/adapter-mcp/dist/cli.js
+          - --dynamic-workdir
+        cwd: /absolute/path/to/workspace
+        env:
+          DUCKMAP_AUTO_OPEN: "0"
+        failOnStartupError: true
+    - id: duckmap-dsh-workspace-bridge
+      name: '@local/duckmap-mcp-bundle'
+      config:
+        serverName: duckmap
