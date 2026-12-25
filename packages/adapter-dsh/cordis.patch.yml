@@ -1,0 +1,30 @@
+# dsh-duckmap bundle 补丁：把原生 DuckMap 插件注入 DSH host 组合。
+# dsh-duckmap bundle patch: inject the native DuckMap plugin entry into the DSH host composition.
+# 注意：本插件 ID（dsh-duckmap）与 mcp-bundle（duckmap-mcp / duckmap-dsh-workspace-bridge）完全隔离，
+# 请勿在同一 DSH Profile 中同时启用原生插件与 MCP 连接包。
+# Note: this plugin ID (`dsh-duckmap`) is strictly isolated from `mcp-bundle` (`duckmap-mcp` /
+# `duckmap-dsh-workspace-bridge`). Do not enable both in the same DSH profile simultaneously.
+- insert:
+    - id: dsh-duckmap
+      name: dsh-duckmap
+      config:
+        # 默认底图：高德标准电子地图瓦片（国内直连秒开，客户端自动处理 GCJ-02 <-> WGS-84 双向坐标对齐）
+        # Default basemap: AMap standard raster tiles (fast direct access in China; client handles GCJ-02 <-> WGS-84 alignment automatically)
+        baseTileUrl: https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}
+        # 高德开放平台 Web 服务密钥（用于精细门牌/POI 地址地理编码与行政区边界检索）：
+        # 推荐在「设置 -> 插件 -> DuckMap」中填写（存 DSH 凭据存储，脱敏回显）；此处仅作兜底。
+        # AMap Open Platform Web Service API key (for street/POI geocoding and administrative boundary lookup):
+        # Recommended to configure via Settings -> Plugins -> DuckMap (stored in DSH credential store and masked in UI); this field is a fallback only.
+        # amapKey: <你的高德 Web 服务密钥 / Your AMap Web Service Key>
+        # 天地图密钥（tk）：推荐在「设置 -> 插件 -> DuckMap」中配置；此处仅作兜底。
+        # Tianditu access token (tk): recommended to configure via Settings -> Plugins -> DuckMap; this field is a fallback only.
+        # tiandituKey: <你的天地图密钥 / Your Tianditu Token>
+        # 视觉模型（看图委托）：主模型为文本模型时，可委托该模型分析地图截图并返回文字分析。
+        # Vision model delegation: when the primary chat model is text-only, delegate map screenshot analysis to this model.
+        # vision:
+        #   provider: <已配置的 provider 路由 / Configured provider route>
+        #   model: <视觉模型 ID / Vision model ID>
+        # 匿名遥测（默认关闭 opt-in；可在设置卡片随时启停，也可在此强制禁用）
+        # Anonymous telemetry (off by default / opt-in; can be toggled in Settings or hard-disabled here)
+        # telemetry:
+        #   disabled: false

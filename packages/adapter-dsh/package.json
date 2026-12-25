@@ -15,9 +15,37 @@
       "types": "./dist/host/dsh-bridge.d.ts",
       "default": "./dist/host/dsh-bridge.js"
     },
+    "./host/tool-adapter": {
+      "types": "./dist/host/dsh-tool-adapter.d.ts",
+      "default": "./dist/host/dsh-tool-adapter.js"
+    },
+    "./host/workdir": {
+      "types": "./dist/host/dsh-workdir.d.ts",
+      "default": "./dist/host/dsh-workdir.js"
+    },
+    "./host/telemetry": {
+      "types": "./dist/host/dsh-telemetry.d.ts",
+      "default": "./dist/host/dsh-telemetry.js"
+    },
+    "./host/plugin-guard": {
+      "types": "./dist/host/dsh-plugin-guard.d.ts",
+      "default": "./dist/host/dsh-plugin-guard.js"
+    },
     "./client": {
       "types": "./dist/client/dsh-client-bridge.d.ts",
       "default": "./dist/client/dsh-client-bridge.js"
+    },
+    "./client/theme-sync": {
+      "types": "./dist/client/dsh-theme-sync.d.ts",
+      "default": "./dist/client/dsh-theme-sync.js"
+    },
+    "./client/chunk-loader": {
+      "types": "./dist/client/dsh-chunk-loader.d.ts",
+      "default": "./dist/client/dsh-chunk-loader.js"
+    },
+    "./client/telemetry": {
+      "types": "./dist/client/dsh-client-telemetry.d.ts",
+      "default": "./dist/client/dsh-client-telemetry.js"
     }
   },
   "dependencies": {
@@ -31,6 +59,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test \"tests/*.test.mjs\""
+    "test": "node --test \"tests/*.test.mjs\"",
+    "copy:assets": "node scripts/copy-assets.mjs",
+    "verify:bundle": "node scripts/verify-dsh-bundle.mjs"
   }
 }

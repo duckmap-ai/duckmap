@@ -13,10 +13,10 @@
  * 3. 提供 `createDshClientBridge()` 供 DSH 槽位组件渲染 `<DuckMapWorkbench />`（DSH 内嵌同样显示工作台顶栏）。
  */
 import type { ClientHostBridge } from '@duckmap/web-ui/bridge'
-import { registerChunkLoader, type ChunkApi, type ChunkName } from '@duckmap/web-ui/chunk-loader'
 import { en, WEBGIS_NS, zh } from '@duckmap/web-ui/i18n/dictionary'
 import type { WebgisLocale, WebgisT } from '@duckmap/web-ui/i18n/keys'
 import type { DuckmapTheme } from '@duckmap/web-ui/theme'
+import { installDshChunkLoader } from './dsh-chunk-loader.js'
 
 export interface DshLocaleRuntimeLike {
   register(ns: string, dicts: { zh: Record<string, string>; en: Record<string, string> }): () => void
@@ -27,36 +27,12 @@ export function registerWebgisLocaleToDsh(localeRuntime: DshLocaleRuntimeLike): 
   return localeRuntime.register(WEBGIS_NS, { zh, en })
 }
 
-/** 注入 DSH `window.__ModuleLoader__` 脚本懒加载策略至 `@duckmap/web-ui/chunk-loader`。 */
+/** 注入 DSH `window.__ModuleLoader__` 双通道脚本懒加载策略至 `@duckmap/web-ui/chunk-loader`。 */
 export function installDshChunkLoaderStrategy(
   pluginId: string,
-  loaderRequire: () => ((id: string) => unknown) | null,
+  loaderRequire?: () => ((id: string) => unknown) | null,
 ): void {
-  registerChunkLoader(async (name: ChunkName, timeoutMs = 15_000): Promise<ChunkApi> => {
-    const file = `${name}.js`
-    await new Promise<void>((resolve, reject) => {
-      if (typeof document === 'undefined') {
-        reject(new Error('DSH chunk loader requires browser DOM'))
-        return
-      }
-      const script = document.createElement('script')
-      script.src = `/webgis/${file}`
-      script.async = true
-      const timer = setTimeout(() => reject(new Error(`Timeout loading ${file}`)), timeoutMs)
-      script.onload = () => {
-        clearTimeout(timer)
-        resolve()
-      }
-      script.onerror = () => {
-        clearTimeout(timer)
-        reject(new Error(`Failed to load /webgis/${file}`))
-      }
-      document.head.appendChild(script)
-    })
-    const req = loaderRequire()
-    if (!req) throw new Error('DSH __ModuleLoader__ require not captured')
-    return req(`${pluginId}/${name}`) as ChunkApi
-  })
+  installDshChunkLoader({ pluginId, loaderRequire })
 }
 
 export function createDshClientBridge(opts: {

@@ -21,9 +21,22 @@ import {
   type DuckMapApp,
   type DuckMapConfig,
   type HostRuntime,
+  type TelemetryContextResolverLike,
 } from '@duckmap/core'
+import { createDshToolWrapper, type DshDefineToolFn } from './dsh-tool-adapter.js'
+import {
+  readDshSessionTitle,
+  resolveDshSessionWorkDir,
+  resolveDshSessionWorkDirDetailed,
+} from './dsh-workdir.js'
+import {
+  DshTelemetryContextResolver,
+  installDshTelemetryObservers,
+} from './dsh-telemetry.js'
+import { installDshToolGuard, type DshToolGuardPredicate } from './dsh-plugin-guard.js'
 
 export interface DshContextLike {
+  get?(serviceName: string): unknown
   logger?: {
     info?: (...args: unknown[]) => void
     warn?: (...args: unknown[]) => void
@@ -55,18 +68,26 @@ export interface DshContextLike {
   }
   tools?: {
     register(tool: unknown): () => void
+    guard?(predicate: DshToolGuardPredicate): (() => void) | void
   }
   effect?(fn: () => (() => void) | void, label?: string): void
-  on?(event: string, listener: (...args: any[]) => void): () => void
+  on?(event: string, listener: (...args: any[]) => any): (() => void) | void
+  [key: string]: unknown
 }
 
 export interface DshBridgeOptions {
   /** 可选自定义凭据引用包装器（DSH 侧传入 `credentialRef`）。 */
   wrapCredentialRef?: (refName: string) => unknown
-  /** 可选自定义 DSH `defineTool` 构造器。 */
+  /** 可选宿主 DSH `defineTool` 函数（若未传 `wrapTool`，自动经 `createDshToolWrapper(defineTool)` 转换）。 */
+  defineTool?: DshDefineToolFn
+  /** 可选自定义 DSH 工具包装器（优先级高于 `defineTool`）。 */
   wrapTool?: (spec: CoreToolSpec) => unknown
-  /** 可选自定义 DSH 会话工作区目录解析器。 */
+  /** 可选自定义 DSH 会话工作区目录解析器（默认使用完整 8 级 DSH 工作区解析）。 */
   resolveWorkdir?: (sessionId?: string, clientCwd?: string) => Promise<string | null>
+  /** 可选自定义遥测上下文解析器（默认使用 `DshTelemetryContextResolver`）。 */
+  telemetryContextResolver?: TelemetryContextResolverLike
+  /** 可选插件启停状态探针（提供时自动挂载 `ctx.tools.guard` 护栏）。 */
+  isPluginEnabled?: () => boolean
   /** 数据目录（默认 `~/.dsh` 兼容历史配置文件路径）。 */
   dataDir?: string
   /** 可选默认界面语言（工具结果/消息本地化；未传时 zh）。 */
@@ -107,7 +128,17 @@ export function createDshHostRuntime(
     workspace: {
       async resolveWorkdir(sessionId, clientCwd) {
         if (opts.resolveWorkdir) return opts.resolveWorkdir(sessionId, clientCwd)
-        return clientCwd?.trim() || null
+        return resolveDshSessionWorkDir(ctx, sessionId, clientCwd)
+      },
+      async resolveWorkdirDetailed(sessionId, clientCwd) {
+        if (opts.resolveWorkdir) {
+          const dir = await opts.resolveWorkdir(sessionId, clientCwd)
+          return dir ? { dir, source: clientCwd ? 'client-cwd-hint' : 'default-directory' } : null
+        }
+        return resolveDshSessionWorkDirDetailed(ctx, sessionId, clientCwd)
+      },
+      async readSessionTitle(sessionId) {
+        return readDshSessionTitle(ctx, sessionId)
       },
       async deliverExportImage(_sessionId, imageBuffer, meta) {
         if (!ctx.attachments) return { delivered: false }
@@ -143,21 +174,32 @@ export function createDshHostRuntime(
   }
 }
 
-/** 一键将完整 @duckmap/core 应用挂载至 DSH 宿主（~30 行薄壳替代原 1,215 行单文件）。 */
+/** 一键将完整 @duckmap/core 应用挂载至 DSH 宿主。 */
 export function mountDuckMapOnDsh(
   ctx: DshContextLike,
   config: Partial<DuckMapConfig> = {},
   opts: DshBridgeOptions = {},
 ): DuckMapApp {
   const runtime = createDshHostRuntime(ctx, opts)
-  const app = createDuckMapApp({ runtime, config, ...(opts.locale ? { defaultLocale: opts.locale } : {}) })
-  const wrapTool = opts.wrapTool ?? ((spec: CoreToolSpec) => spec)
+  const telemetryContextResolver =
+    opts.telemetryContextResolver ?? new DshTelemetryContextResolver(ctx)
+  const app = createDuckMapApp({
+    runtime,
+    config,
+    telemetryContextResolver,
+    ...(opts.locale ? { defaultLocale: opts.locale } : {}),
+  })
+  const wrapTool =
+    opts.wrapTool ?? createDshToolWrapper(opts.defineTool, { defaultLocale: opts.locale })
 
-  // 1. 挂载全部 50+ 跨宿主工具
+  // 1. 挂载全部跨宿主工具
   if (ctx.tools) {
     for (const tool of app.tools.list()) {
       const disposeTool = ctx.tools.register(wrapTool(tool))
       ctx.effect?.(() => disposeTool, `webgis:tool:${tool.name}`)
+    }
+    if (opts.isPluginEnabled) {
+      installDshToolGuard(ctx, opts.isPluginEnabled, { locale: opts.locale })
     }
   }
 
@@ -171,7 +213,13 @@ export function mountDuckMapOnDsh(
     ctx.effect?.(() => unregister, 'webgis:routes')
   }
 
-  // 3. 会话销毁联动清理
+  // 3. Cordis 旁路遥测观测器（严格 opt-in：未显式开启时零事件）
+  if (typeof ctx.on === 'function') {
+    const disposeTelemetry = installDshTelemetryObservers(ctx, app.telemetry)
+    ctx.effect?.(() => disposeTelemetry, 'webgis:telemetry-observers')
+  }
+
+  // 4. 会话销毁联动清理
   ctx.on?.('session/disposed', (session: { id?: string }) => {
     if (session?.id) app.disposeSession(session.id)
   })
