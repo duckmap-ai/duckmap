@@ -109,8 +109,10 @@ test('duckmap-mcp STDIO server works end-to-end with an official MCP client (too
     assert.equal(stateJson.layerCount, 2)
     assert.match(stateJson.layers[0].name, /Austin Hub/)
     assert.match(stateJson.embeddedWorkbenchUrl, /embed=1/)
+    assert.doesNotMatch(stateJson.desktopWorkbenchUrl, /embed=1/)
+    assert.doesNotMatch(stateJson.workbenchUrl, /embed=1/)
 
-    // 5b. Embedded mode URL generation (defaults to openInBrowser=false)
+    // 5b. Embedded mode URL generation (openInBrowser defaults to false, and --no-open suppresses launches)
     const embedCall = await client.callTool({
       name: 'webgis_open_workbench',
       arguments: { mode: 'embedded', topbar: false },
@@ -120,6 +122,8 @@ test('duckmap-mcp STDIO server works end-to-end with an official MCP client (too
     assert.equal(embedJson.ok, true)
     assert.equal(embedJson.mode, 'embedded')
     assert.equal(embedJson.openedInBrowser, false)
+    assert.equal(embedJson.openInBrowserSuppressed, true)
+    assert.equal(embedJson.browserSuppressedReason, 'disabled')
     assert.match(embedJson.workbenchUrl, /embed=1/)
     assert.match(embedJson.workbenchUrl, /topbar=0/)
     assert.doesNotMatch(embedJson.desktopUrl, /embed=1/)
@@ -682,7 +686,7 @@ test('DSH host workspace context overrides static workdir for auto-save; --dynam
 
 
 
-test('DSH host context suppresses system browser launch for session create and webgis_open_workbench', async () => {
+test('Legacy DSH host context and explicit host browser capability suppress system browser launch and drive URL surface', async () => {
   const root = mkdtempSync(join(tmpdir(), 'duckmap-mcp-dsh-browser-'))
   const dataDir = join(root, 'data')
   const workDir = join(root, 'workspace')
@@ -709,14 +713,25 @@ test('DSH host context suppresses system browser launch for session create and w
 
   try {
     await client.connect(transport)
-    const hostCtx = { host: 'dsh', cwd: workDir, sessionId: 'dsh-session-browser' }
+    const legacyHostCtx = { host: 'dsh', cwd: workDir, sessionId: 'dsh-session-browser' }
 
+    // Tool descriptions describe generic host browser capability, not a DSH-specific host whitelist.
     const { tools } = await client.listTools()
     const openTool = tools.find((t) => t.name === 'webgis_open_workbench')
     assert.ok(openTool, 'webgis_open_workbench should be listed')
-    assert.match(openTool.description, /DSH/)
-    assert.match(openTool.inputSchema.properties.openInBrowser.description, /DSH/)
+    assert.doesNotMatch(openTool.description, /DSH/)
+    assert.match(openTool.description, /NOT launched by default/i)
+    assert.match(openTool.description, /openInBrowser=true/i)
+    assert.match(openTool.description, /built-in|in-app/i)
+    assert.doesNotMatch(openTool.inputSchema.properties.openInBrowser.description, /DSH/)
+    assert.match(openTool.inputSchema.properties.openInBrowser.description, /Defaults to false/i)
+    assert.match(openTool.inputSchema.properties.openInBrowser.description, /managed\/built-in browser/i)
+    const sessionTool = tools.find((t) => t.name === 'webgis_session')
+    assert.ok(sessionTool, 'webgis_session should be listed')
+    assert.doesNotMatch(sessionTool.inputSchema.properties.openInBrowser.description, /DSH/)
+    assert.match(sessionTool.inputSchema.properties.openInBrowser.description, /Defaults to false/i)
 
+    // Legacy {host:'dsh'} remains a supported transition compatibility path (managed, desktop preferred).
     const created = JSON.parse((await client.callTool({
       name: 'webgis_session',
       arguments: {
@@ -724,36 +739,230 @@ test('DSH host context suppresses system browser launch for session create and w
         label: 'DSH Browser Guard',
         activate: true,
         openInBrowser: true,
-        __duckmapHostContext: hostCtx,
+        __duckmapHostContext: legacyHostCtx,
       },
     })).content[0].text)
     assert.equal(created.ok, true)
     assert.equal(created.openedInBrowser, false)
     assert.equal(created.openInBrowserSuppressed, true)
-    assert.match(created.browserHint, /sidebar browser|workbenchUrl/i)
+    assert.equal(created.browserSuppressedReason, 'host-managed')
+    assert.match(created.browserHint, /built-in|in-app/i)
+    assert.match(created.browserHint, /workbenchUrl/i)
     assert.ok(created.workbenchUrl.startsWith('http://127.0.0.1:'))
+    assert.doesNotMatch(created.workbenchUrl, /embed=1/)
 
     const opened = JSON.parse((await client.callTool({
       name: 'webgis_open_workbench',
-      arguments: { mode: 'desktop', openInBrowser: true, __duckmapHostContext: hostCtx },
+      arguments: { mode: 'desktop', openInBrowser: true, __duckmapHostContext: legacyHostCtx },
     })).content[0].text)
     assert.equal(opened.openedInBrowser, false)
     assert.equal(opened.openInBrowserSuppressed, true)
+    assert.equal(opened.browserSuppressedReason, 'host-managed')
     assert.equal(
       new URL(opened.workbenchUrl).searchParams.get('session'),
       new URL(created.workbenchUrl).searchParams.get('session'),
     )
 
-    // Default desktop mode in DSH must not fall back to launching the system browser either.
+    // Default desktop mode in legacy DSH host must not fall back to launching the system browser either.
     const defaultOpened = JSON.parse((await client.callTool({
       name: 'webgis_open_workbench',
-      arguments: { __duckmapHostContext: hostCtx },
+      arguments: { __duckmapHostContext: legacyHostCtx },
     })).content[0].text)
     assert.equal(defaultOpened.openedInBrowser, false)
     assert.equal(defaultOpened.openInBrowserSuppressed, true)
+    assert.equal(defaultOpened.browserSuppressedReason, 'host-managed')
+
+    // Explicit capability with browser-only hostContext (no cwd/host) drives embedded URLs.
+    const embeddedCtx = { browser: { managed: true, preferredSurface: 'embedded' } }
+    const state = JSON.parse((await client.callTool({
+      name: 'webgis_get_state',
+      arguments: { __duckmapHostContext: embeddedCtx },
+    })).content[0].text)
+    assert.match(state.workbenchUrl, /embed=1/)
+    assert.match(state.embeddedWorkbenchUrl, /embed=1/)
+    assert.doesNotMatch(state.desktopWorkbenchUrl, /embed=1/)
+
+    // webgis_open_workbench without mode uses the host preferred surface (embedded).
+    const embeddedOpened = JSON.parse((await client.callTool({
+      name: 'webgis_open_workbench',
+      arguments: { __duckmapHostContext: embeddedCtx },
+    })).content[0].text)
+    assert.equal(embeddedOpened.mode, 'embedded')
+    assert.match(embeddedOpened.workbenchUrl, /embed=1/)
+    assert.match(embeddedOpened.embeddedUrl, /embed=1/)
+    assert.doesNotMatch(embeddedOpened.desktopUrl, /embed=1/)
+    assert.equal(embeddedOpened.openedInBrowser, false)
+    assert.equal(embeddedOpened.openInBrowserSuppressed, true)
+    assert.equal(embeddedOpened.browserSuppressedReason, 'host-managed')
+
+    // Explicit mode wins over host preferred surface.
+    const desktopOpened = JSON.parse((await client.callTool({
+      name: 'webgis_open_workbench',
+      arguments: { mode: 'desktop', __duckmapHostContext: embeddedCtx },
+    })).content[0].text)
+    assert.equal(desktopOpened.mode, 'desktop')
+    assert.doesNotMatch(desktopOpened.workbenchUrl, /embed=1/)
+    assert.match(desktopOpened.embeddedUrl, /embed=1/)
+
+    // webgis_session create + openInBrowser:true never launches the system browser under host-managed capability.
+    const embeddedCreated = JSON.parse((await client.callTool({
+      name: 'webgis_session',
+      arguments: {
+        action: 'create',
+        label: 'Embedded Capability Canvas',
+        activate: true,
+        openInBrowser: true,
+        __duckmapHostContext: embeddedCtx,
+      },
+    })).content[0].text)
+    assert.equal(embeddedCreated.ok, true)
+    assert.equal(embeddedCreated.openedInBrowser, false)
+    assert.equal(embeddedCreated.openInBrowserSuppressed, true)
+    assert.equal(embeddedCreated.browserSuppressedReason, 'host-managed')
+    assert.match(embeddedCreated.workbenchUrl, /embed=1/)
+
+    // Explicit browser capability overrides legacy host inference: host 'dsh' + managed:false is NOT suppressed.
+    const overrideState = JSON.parse((await client.callTool({
+      name: 'webgis_get_state',
+      arguments: {
+        __duckmapHostContext: { host: 'dsh', cwd: workDir, browser: { managed: false, preferredSurface: 'desktop' } },
+      },
+    })).content[0].text)
+    assert.doesNotMatch(overrideState.workbenchUrl, /embed=1/)
   } finally {
     await client.close().catch(() => {})
     await transport.close().catch(() => {})
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('Default MCP server never launches the system browser; --no-open and DUCKMAP_AUTO_OPEN=0 hard-disable explicit opens', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'duckmap-mcp-default-no-browser-'))
+  const workDir = join(root, 'workspace')
+  mkdirSync(workDir, { recursive: true })
+  const cliPath = resolve(import.meta.dirname, '../dist/cli.js')
+
+  const baseEnv = { ...process.env, DUCKMAP_EXTENSIONS: '', PATH: '' }
+  delete baseEnv.DUCKMAP_AUTO_OPEN
+
+  const startClient = async (label, args, envOverrides = {}) => {
+    const dataDir = join(root, `data-${label}`)
+    mkdirSync(dataDir, { recursive: true })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [
+        cliPath, '--port', '0', '--workdir', workDir,
+        '--data-dir', dataDir, '--session', `mcp-${label}`,
+        ...args,
+      ],
+      env: { ...baseEnv, ...envOverrides },
+      stderr: 'pipe',
+    })
+    const client = new Client({ name: `duckmap-mcp-${label}`, version: '1.0.0' }, { capabilities: {} })
+    await client.connect(transport)
+    return { client, transport }
+  }
+
+  const activateMap = async (client) => {
+    const pt = await client.callTool({
+      name: 'webgis_create_point',
+      arguments: { name: 'Activation Point', coordinates: [121.5, 31.2] },
+    })
+    assert.notEqual(pt.isError, true)
+    const nav = await client.callTool({
+      name: 'webgis_navigate',
+      arguments: { lng: 121.5, lat: 31.2, zoom: 11 },
+    })
+    assert.notEqual(nav.isError, true)
+  }
+
+  try {
+  // 1) Default policy: no flags, DUCKMAP_AUTO_OPEN unset -> openInBrowser defaults to false and is not "suppressed".
+  {
+    const { client, transport } = await startClient('default', [])
+    try {
+      await activateMap(client)
+
+      const opened = JSON.parse((await client.callTool({
+        name: 'webgis_open_workbench',
+        arguments: {},
+      })).content[0].text)
+      assert.equal(opened.ok, true)
+      assert.equal(opened.mode, 'desktop')
+      assert.equal(opened.openedInBrowser, false)
+      assert.equal('openInBrowserSuppressed' in opened, false)
+      assert.equal('browserSuppressedReason' in opened, false)
+      assert.ok(typeof opened.workbenchUrl === 'string' && opened.workbenchUrl.startsWith('http://127.0.0.1:'))
+      assert.ok(typeof opened.desktopUrl === 'string' && opened.desktopUrl.startsWith('http://127.0.0.1:'))
+      assert.ok(typeof opened.embeddedUrl === 'string' && opened.embeddedUrl.includes('embed=1'))
+
+      const openedExplicitFalse = JSON.parse((await client.callTool({
+        name: 'webgis_open_workbench',
+        arguments: { openInBrowser: false },
+      })).content[0].text)
+      assert.equal(openedExplicitFalse.openedInBrowser, false)
+      assert.equal('openInBrowserSuppressed' in openedExplicitFalse, false)
+
+      const created = JSON.parse((await client.callTool({
+        name: 'webgis_session',
+        arguments: { action: 'create', label: 'Default Canvas', activate: true },
+      })).content[0].text)
+      assert.equal(created.ok, true)
+      assert.equal(created.openedInBrowser, false)
+      assert.equal('openInBrowserSuppressed' in created, false)
+    } finally {
+      await client.close().catch(() => {})
+      await transport.close().catch(() => {})
+    }
+  }
+
+  // 2) --no-open: hard-disables explicit openInBrowser:true for both open_workbench and session create.
+  {
+    const { client, transport } = await startClient('no-open', ['--no-open'])
+    try {
+      await activateMap(client)
+
+      const opened = JSON.parse((await client.callTool({
+        name: 'webgis_open_workbench',
+        arguments: { openInBrowser: true },
+      })).content[0].text)
+      assert.equal(opened.openedInBrowser, false)
+      assert.equal(opened.openInBrowserSuppressed, true)
+      assert.equal(opened.browserSuppressedReason, 'disabled')
+      assert.match(opened.browserHint, /--no-open|DUCKMAP_AUTO_OPEN=0/)
+
+      const created = JSON.parse((await client.callTool({
+        name: 'webgis_session',
+        arguments: { action: 'create', label: 'No Open Canvas', activate: true, openInBrowser: true },
+      })).content[0].text)
+      assert.equal(created.openedInBrowser, false)
+      assert.equal(created.openInBrowserSuppressed, true)
+      assert.equal(created.browserSuppressedReason, 'disabled')
+      assert.match(created.browserHint, /--no-open|DUCKMAP_AUTO_OPEN=0/)
+    } finally {
+      await client.close().catch(() => {})
+      await transport.close().catch(() => {})
+    }
+  }
+
+  // 3) DUCKMAP_AUTO_OPEN=0 without --no-open: same hard-disable semantics.
+  {
+    const { client, transport } = await startClient('env-zero', [], { DUCKMAP_AUTO_OPEN: '0' })
+    try {
+      await activateMap(client)
+      const opened = JSON.parse((await client.callTool({
+        name: 'webgis_open_workbench',
+        arguments: { openInBrowser: true },
+      })).content[0].text)
+      assert.equal(opened.openedInBrowser, false)
+      assert.equal(opened.openInBrowserSuppressed, true)
+      assert.equal(opened.browserSuppressedReason, 'disabled')
+    } finally {
+      await client.close().catch(() => {})
+      await transport.close().catch(() => {})
+    }
+  }
+  } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })

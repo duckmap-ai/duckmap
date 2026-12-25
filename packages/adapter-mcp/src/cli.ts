@@ -90,7 +90,12 @@ async function main(): Promise<void> {
     process.stderr.write(
       `duckmap-mcp v${DUCKMAP_MCP_VERSION} — Local-First AI & DuckDB WebGIS MCP Server\n\n`
       + `Usage:\n`
-      + `  duckmap-mcp [--port <num|0>] [--workdir <dir> | --dynamic-workdir] [--session <id>] [--resume <id>] [--memory-limit 2GB] [--max-sessions 8] [--dehydrate-ms 1800000] [--idle-timeout-ms <ms>] [--lang zh|en] [--no-open] [--verbose]\n`,
+      + `  duckmap-mcp [--port <num|0>] [--workdir <dir> | --dynamic-workdir] [--session <id>] [--resume <id>] [--memory-limit 2GB] [--max-sessions 8] [--dehydrate-ms 1800000] [--idle-timeout-ms <ms>] [--lang zh|en] [--open | --no-open] [--verbose]\n\n`
+      + `Browser:\n`
+      + `  By default duckmap-mcp never launches the system browser; it returns clickable workbench URLs.\n`
+      + `  --open       Auto-open the system browser on the first map action (standalone desktop).\n`
+      + `  --no-open    Never launch the system browser, including explicit openInBrowser:true requests.\n`
+      + `  DUCKMAP_AUTO_OPEN=1|0 mirrors --open|--no-open; CLI flags take precedence.\n`,
     )
     process.exit(0)
   }

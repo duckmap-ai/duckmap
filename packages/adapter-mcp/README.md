@@ -3,7 +3,7 @@
 Connect **Claude Code**, **Claude Desktop**, **Codex CLI**, **Cursor**, **Windsurf**, **Antigravity**, or **WorkBuddy** to DuckMap's local DuckDB + MapLibre + Deck.gl + SQL Console workbench.
 
 - **71 spatial & DuckDB tools** exposed via standard MCP JSON Schema (`webgis_*`)
-- **Live local browser workbench** synced in real time via SSE (auto-opens on first map action)
+- **Live local browser workbench** synced in real time via SSE (returns a clickable workbench URL; the system browser is never launched by default)
 - **Native MCP image return** (`webgis_get_export_image`) so vision-capable models can inspect exported maps
 - **MCP Resources** (`duckmap://state`, `duckmap://workbench/url`) & **MCP Prompts** (`gis-assistant`, `spatial-analyst-guide`)
 - **100% Local-First**: spatial compute and data stay on your machine
@@ -101,9 +101,33 @@ Maps are saved under `<workdir>/maps/`. When no workspace is bound, DuckMap stay
 | `--dehydrate-ms <ms>` | `1800000` (30 min) | Idle session snapshot dehydration threshold (ms) |
 | `--idle-timeout-ms <ms>` | `DUCKMAP_IDLE_TIMEOUT_MS` env | Idle watchdog timeout (ms) |
 | `--lang <zh\|en>` | browser auto | Force workbench UI language |
-| `--no-open` / `--open` | `DUCKMAP_AUTO_OPEN` env; auto-open on first map action | Whether to launch the system browser |
+| `--no-open` / `--open` | No auto-open by default; `DUCKMAP_AUTO_OPEN` env; CLI flags take precedence | `--open` auto-opens the system browser on the first map action (standalone desktop). `--no-open` hard-disables all system-browser launches, including explicit `openInBrowser:true`. |
 | `--verbose` | `false` | Emit diagnostic logs to `stderr` (never touches `stdout`) |
 | `-h` / `--help` | — | Show help |
+
+## Browser Behavior & Host Browser Capability
+
+DuckMap's MCP server never launches the system browser by default; it returns clickable workbench URLs instead.
+
+| Situation | Behavior |
+| :--- | :--- |
+| Default (no flag, `DUCKMAP_AUTO_OPEN` unset) | No auto-open on map actions; `webgis_open_workbench` and `webgis_session` default to `openInBrowser:false`. Explicit `openInBrowser:true` may still launch the system browser when policy allows. |
+| `--open` or `DUCKMAP_AUTO_OPEN=1` | Restores auto-open on the first map action (standalone desktop use). |
+| `--no-open` or `DUCKMAP_AUTO_OPEN=0` | Hard-disables every system-browser launch, including explicit `openInBrowser:true`; results carry `openInBrowserSuppressed:true` and `browserSuppressedReason:"disabled"`. |
+| Host declares a managed browser | MCP never launches the system browser; the host handles links, and `workbenchUrl` follows the host's preferred surface. |
+
+Host capability contract (`__duckmapHostContext.browser`):
+
+```json
+{ "managed": true, "preferredSurface": "embedded" }
+```
+
+- `managed: true` — the host opens workbench links itself (built-in browser, in-app WebView, or app route); MCP suppresses all system-browser launches.
+- `preferredSurface` — `"desktop"` (default) or `"embedded"`. When a tool call omits `mode`, `mode` and `workbenchUrl` use the host's preferred surface; an explicit `mode` is always respected.
+- Legacy `host: "dsh"` is treated as `{ "managed": true, "preferredSurface": "desktop" }` for transition compatibility. An explicit `browser` declaration overrides legacy inference.
+- Host names and MCP `clientInfo` are never used to infer browser capability. Hosts without a declaration keep the default non-managed behavior.
+
+`webgis_get_state` returns `workbenchUrl` (host preferred), `embeddedWorkbenchUrl`, and `desktopWorkbenchUrl`. Suppressed results include `openInBrowserSuppressed`, `browserSuppressedReason` (`"host-managed"` or `"disabled"`), and `browserHint`. `openedInBrowser` is `true` only when MCP actually launched the system browser.
 
 ## WorkBuddy FAQ
 

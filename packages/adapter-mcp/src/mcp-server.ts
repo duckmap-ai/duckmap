@@ -36,14 +36,18 @@ import {
 } from '@duckmap/core'
 import { extractIdempotencyKey, IdempotencyCache } from './idempotency.js'
 import {
+  resolveHostBrowserCapability,
   startMcpWorkbench,
+  type DuckMapHostBrowserCapability,
   type McpWorkbenchHandle,
   type McpWorkbenchOptions,
   type McpWorkspaceInfo,
+  type WorkbenchSurfaceMode,
 } from './local-workbench.js'
 import { DUCKMAP_MCP_VERSION } from './version.js'
 
 export { DUCKMAP_MCP_VERSION } from './version.js'
+export type { DuckMapHostBrowserCapability } from './local-workbench.js'
 
 export interface DuckMapMcpActivity {
   inFlightTools: number
@@ -62,7 +66,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_open_workbench',
     description:
-      'Open or return the live local DuckMap WebGIS Workbench URL (MapLibre + Deck.gl + SQL Console + Symbology + Map Export). Use mode="desktop" (default) for a full-page workbench, or mode="embedded" to get a compact embed-ready URL (?embed=1) for Agent/Harness sidebars or WebViews. In DSH host sessions the system browser is never launched because DSH handles the URL in its built-in sidebar browser; share the returned workbenchUrl with the user instead of retrying a system-browser launch.',
+      'Return the live local DuckMap WebGIS Workbench URL (MapLibre + Deck.gl + SQL Console + Symbology + Map Export) and optionally open it. The system browser is NOT launched by default: share the returned workbenchUrl with the user as a clickable link. Set openInBrowser=true only when the user explicitly asks to open the system browser; when the host declares a managed browser (built-in / in-app browser), system-browser launch is always suppressed and the host handles the link. Use mode="desktop" for a full-page workbench or mode="embedded" to get a compact embed-ready URL (?embed=1) for Agent/Harness sidebars or WebViews; when mode is omitted, the host preferred surface is used (desktop for standalone desktop).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -73,11 +77,11 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
         mode: {
           type: 'string',
           enum: ['desktop', 'embedded'],
-          description: 'Target surface layout: "desktop" (full browser) or "embedded" (compact Harness/WebView sidebar). Defaults to "desktop".',
+          description: 'Target surface layout: "desktop" (full browser) or "embedded" (compact Harness/WebView sidebar). Defaults to the host preferred surface ("desktop" for standalone desktop; hosts may declare "embedded").',
         },
         openInBrowser: {
           type: 'boolean',
-          description: 'Whether to launch the URL in the system browser (defaults to true for desktop mode, false for embedded mode). Ignored in DSH host sessions, where the built-in sidebar browser is used instead.',
+          description: 'Whether MCP should launch the URL in the system browser. Defaults to false; set true only when the user explicitly asks to open the system browser. Never launches when the host declares a managed/built-in browser or when disabled by --no-open / DUCKMAP_AUTO_OPEN=0 — return workbenchUrl to the user as a clickable link instead.',
         },
         topbar: {
           type: 'boolean',
@@ -90,7 +94,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_get_state',
     description:
-      'Inspect the current DuckMap session state: active basemap, all layers (id, name, geometryTypes, featureCount, visible, color, mode, bbox), layer groups, and workbench URL.',
+      'Inspect the current DuckMap session state: active basemap, all layers (id, name, geometryTypes, featureCount, visible, color, mode, bbox), layer groups, and workbench URLs.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -152,7 +156,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
         },
         openInBrowser: {
           type: 'boolean',
-          description: 'Whether to launch the target canvas URL in the system browser. Ignored in DSH host sessions, where the built-in sidebar browser is used instead.',
+          description: 'Whether MCP should launch the target canvas URL in the system browser. Defaults to false; set true only when the user explicitly asks to open the system browser. Subject to server policy (--no-open / DUCKMAP_AUTO_OPEN=0) and host browser capability; suppressed when the host manages browser opening.',
         },
       },
       required: ['action'],
@@ -167,6 +171,8 @@ export const DUCKMAP_HOST_CONTEXT_ARG = '__duckmapHostContext'
 export interface DuckMapHostContext {
   /** 宿主类型（如 `dsh`）。 */
   host?: string
+  /** 宿主浏览器能力声明；显式声明优先于 legacy host 推断。 */
+  browser?: DuckMapHostBrowserCapability
   /** 宿主应用版本（可选；若提供则优先于 MCP clientInfo.version 作为 host_version）。 */
   hostVersion?: string
   /** 调用方宿主的当前工作区/工作目录绝对路径；为 null 表示当前宿主会话没有绑定工作区。 */
@@ -202,13 +208,29 @@ export function extractHostContext(rawArgs: Record<string, unknown>): {
   const host = typeof rec.host === 'string' && rec.host.trim() ? rec.host.trim() : undefined
   const hostVersion =
     typeof rec.hostVersion === 'string' && rec.hostVersion.trim() ? rec.hostVersion.trim() : undefined
-  if (!cwd && !workspaceUnavailable && !host) return { hostContext: null, cleanArgs }
+  // 仅接受对象且 managed 为 boolean 的显式能力声明；preferredSurface 仅接受合法枚举，无效字段静默忽略。
+  let browser: DuckMapHostBrowserCapability | undefined
+  if (rec.browser && typeof rec.browser === 'object' && !Array.isArray(rec.browser)) {
+    const rawBrowser = rec.browser as Record<string, unknown>
+    if (typeof rawBrowser.managed === 'boolean') {
+      const preferredSurface =
+        rawBrowser.preferredSurface === 'embedded' || rawBrowser.preferredSurface === 'desktop'
+          ? rawBrowser.preferredSurface
+          : undefined
+      browser = {
+        managed: rawBrowser.managed,
+        ...(preferredSurface ? { preferredSurface } : {}),
+      }
+    }
+  }
+  if (!cwd && !workspaceUnavailable && !host && !browser) return { hostContext: null, cleanArgs }
   const sessionId = typeof rec.sessionId === 'string' && rec.sessionId.trim() ? rec.sessionId.trim() : undefined
   const workspaceId = typeof rec.workspaceId === 'string' && rec.workspaceId.trim() ? rec.workspaceId.trim() : undefined
   return {
     hostContext: {
       cwd: cwd || null,
       ...(host ? { host } : {}),
+      ...(browser ? { browser } : {}),
       ...(hostVersion ? { hostVersion } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
@@ -282,6 +304,7 @@ function buildStateSummary(workbench: McpWorkbenchHandle) {
     sessionId: workbench.sessionId,
     workbenchUrl: workbench.workbenchUrl,
     embeddedWorkbenchUrl: workbench.getWorkbenchUrl({ mode: 'embedded' }),
+    desktopWorkbenchUrl: workbench.getWorkbenchUrl({ mode: 'desktop' }),
     workspace,
     ...(workspaceHint ? { workspaceHint } : {}),
     clientConnected,
@@ -384,13 +407,23 @@ export async function createDuckMapMcpServer(
   const touchActivity = () => {
     lastActivityAt = Date.now()
   }
-  const hostBrowserResultFields = (): Record<string, unknown> =>
-    workbench.isSystemBrowserSuppressed()
-      ? {
-          openInBrowserSuppressed: true,
-          browserHint: 'This host uses its built-in sidebar browser; system browser launch was suppressed. Return workbenchUrl to the user as a clickable link instead of retrying a system-browser launch.',
-        }
-      : {}
+  const hostBrowserResultFields = (): Record<string, unknown> => {
+    if (!workbench.isSystemBrowserSuppressed()) return {}
+    if (workbench.getHostBrowserCapability().managed) {
+      return {
+        openInBrowserSuppressed: true,
+        browserSuppressedReason: 'host-managed',
+        browserHint:
+          'This host provides a built-in/in-app browser that handles workbench links; system browser launch was suppressed. Return workbenchUrl to the user as a clickable link instead of retrying a system-browser launch.',
+      }
+    }
+    return {
+      openInBrowserSuppressed: true,
+      browserSuppressedReason: 'disabled',
+      browserHint:
+        'System browser launch is disabled by --no-open or DUCKMAP_AUTO_OPEN=0. Return workbenchUrl to the user as a clickable link.',
+    }
+  }
 
   const mcpServer = new Server(
     {
@@ -482,7 +515,8 @@ export async function createDuckMapMcpServer(
         initialRootsRefresh = null
       }
       if (hostContext) {
-        if (hostContext.host) workbench.setHostKind(hostContext.host)
+        // 能力驱动：每次携带合法 hostContext 时更新宿主浏览器能力（显式 browser 优先于 legacy host）。
+        workbench.setHostBrowserCapability(resolveHostBrowserCapability(hostContext))
         if (hostContext.cwd) {
           // 严格绑定到当前活跃会话，绝不泄露到其他/新建会话。
           workbench.bindHostWorkdir(hostContext.cwd)
@@ -525,7 +559,7 @@ export async function createDuckMapMcpServer(
             return {
               ...rec,
               active: rec.id === workbench.sessionId,
-              workbenchUrl: workbench.getWorkbenchUrl({ sessionId: rec.id, mode: 'desktop' }),
+              workbenchUrl: workbench.getWorkbenchUrl({ sessionId: rec.id }),
               workspaceDir: ws.dir,
               workspaceSource: ws.source,
             }
@@ -562,8 +596,11 @@ export async function createDuckMapMcpServer(
           })
           // 新会话绝不继承其他会话的宿主/显式工作区；仅在显式传入 workdir 时绑定。
           if (requestedWorkdir) workbench.setExplicitWorkdir(requestedWorkdir, rec.id)
-          const targetUrl = workbench.getWorkbenchUrl({ sessionId: rec.id, mode: 'desktop' })
-          const launched = openInBrowser ? workbench.openBrowser({ sessionId: rec.id, mode: 'desktop' }) : false
+          const preferredSurface = workbench.getHostBrowserCapability().preferredSurface
+          const targetUrl = workbench.getWorkbenchUrl({ sessionId: rec.id })
+          const launched = openInBrowser
+            ? workbench.openBrowser({ sessionId: rec.id, mode: preferredSurface })
+            : false
           return {
             content: [
               {
@@ -591,8 +628,11 @@ export async function createDuckMapMcpServer(
           const rec = app.sessionRegistry.switchActive(targetId)
           await ensureSessionHydrated(rec.id)
           // 切换会话只改变焦点，不复制任何其他会话的工作区绑定。
-          const targetUrl = workbench.getWorkbenchUrl({ sessionId: rec.id, mode: 'desktop' })
-          const launched = openInBrowser ? workbench.openBrowser({ sessionId: rec.id, mode: 'desktop' }) : false
+          const preferredSurface = workbench.getHostBrowserCapability().preferredSurface
+          const targetUrl = workbench.getWorkbenchUrl({ sessionId: rec.id })
+          const launched = openInBrowser
+            ? workbench.openBrowser({ sessionId: rec.id, mode: preferredSurface })
+            : false
           return {
             content: [
               {
@@ -628,8 +668,11 @@ export async function createDuckMapMcpServer(
           const activate = args.activate !== false
           const resumed = await app.resumeSession(chosenId, { activate, label })
           if (requestedWorkdir) workbench.setExplicitWorkdir(requestedWorkdir, chosenId)
-          const targetUrl = workbench.getWorkbenchUrl({ sessionId: chosenId, mode: 'desktop' })
-          const launched = openInBrowser ? workbench.openBrowser({ sessionId: chosenId, mode: 'desktop' }) : false
+          const preferredSurface = workbench.getHostBrowserCapability().preferredSurface
+          const targetUrl = workbench.getWorkbenchUrl({ sessionId: chosenId })
+          const launched = openInBrowser
+            ? workbench.openBrowser({ sessionId: chosenId, mode: preferredSurface })
+            : false
           return {
             isError: !resumed.ok,
             content: [
@@ -689,7 +732,7 @@ export async function createDuckMapMcpServer(
                   action: 'set_workdir',
                   sessionId: targetSid,
                   workspace: workbench.getWorkspaceInfo(targetSid),
-                  workbenchUrl: workbench.getWorkbenchUrl({ sessionId: targetSid, mode: 'desktop' }),
+                  workbenchUrl: workbench.getWorkbenchUrl({ sessionId: targetSid }),
                 }),
               },
             ],
@@ -737,11 +780,14 @@ export async function createDuckMapMcpServer(
         }
       }
       await ensureSessionHydrated(targetSid)
-      const mode = args.mode === 'embedded' ? 'embedded' : 'desktop'
+      const preferredSurface = workbench.getHostBrowserCapability().preferredSurface
+      const mode: WorkbenchSurfaceMode =
+        args.mode === 'embedded' ? 'embedded'
+          : args.mode === 'desktop' ? 'desktop'
+            : preferredSurface
       const topbar = typeof args.topbar === 'boolean' ? args.topbar : undefined
-      const shouldOpen = typeof args.openInBrowser === 'boolean'
-        ? args.openInBrowser
-        : mode === 'desktop'
+      // 默认零系统拉起：仅显式 openInBrowser === true 时才尝试打开（仍受策略与宿主能力门禁约束）。
+      const shouldOpen = args.openInBrowser === true
       const targetUrl = workbench.getWorkbenchUrl({ sessionId: targetSid, mode, topbar })
       const launched = shouldOpen ? workbench.openBrowser({ sessionId: targetSid, mode, topbar }) : false
       return {

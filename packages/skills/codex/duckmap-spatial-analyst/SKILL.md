@@ -22,7 +22,8 @@ Use the `duckmap` MCP server (`duckmap-mcp`) for all local geospatial loading, D
 4. **Dual-Mode Zero-Key Geocoding**:
    - Call `webgis_geocode` with `provider: "auto"` (routes international addresses/regions to zero-key OpenStreetMap Nominatim WGS-84, and China addresses/regions to built-in offline China admin DB or Amap key).
 5. **Interactive Workbench & Visual Check**:
-   - After producing layers, call `webgis_open_workbench` so the user gets the live local MapLibre + Deck.gl + SQL Console URL (`http://127.0.0.1:<port>`).
+   - After producing layers, call `webgis_open_workbench` and return the `workbenchUrl` to the user as a clickable link for the live local MapLibre + Deck.gl + SQL Console workbench (`http://127.0.0.1:<port>`). Do not call it repeatedly just to open a browser.
+   - `openInBrowser` defaults to `false`; pass `openInBrowser:true` only when the user explicitly asks to open the system browser. In hosts with a built-in browser, system-browser launch is suppressed — do not retry it; return the link instead.
    - Call `webgis_get_export_image` whenever the user sends an exported map or screenshot for visual review.
 6. **Clean User Reporting**:
    - Match the user's language (English or Chinese).

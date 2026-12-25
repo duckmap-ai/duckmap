@@ -82,6 +82,34 @@ export function openUrlInBrowser(url: string): boolean {
 
 export type WorkbenchSurfaceMode = 'desktop' | 'embedded'
 
+/** 宿主浏览器能力声明：由宿主通过 `__duckmapHostContext.browser` 显式告知 MCP。 */
+export interface DuckMapHostBrowserCapability {
+  /** true：宿主自行承接工作台打开（内置浏览器 / 应用内 WebView / 应用路由）；MCP 绝不拉起系统浏览器。 */
+  managed: boolean
+  /** 宿主偏好的工作台 URL 形态；缺省 'desktop'。侧边栏/WebView 宿主可声明 'embedded'。 */
+  preferredSurface?: WorkbenchSurfaceMode
+}
+
+/** 解析后的有效宿主浏览器能力。 */
+export interface ResolvedHostBrowserCapability {
+  managed: boolean
+  preferredSurface: WorkbenchSurfaceMode
+}
+
+/** MCP 系统浏览器启动策略（由 CLI flag / `DUCKMAP_AUTO_OPEN` / 默认值决定）。 */
+export interface McpBrowserOpenPolicy {
+  /** 首次地图动作时是否自动拉起系统浏览器。 */
+  autoOpen: boolean
+  /** 服务端策略是否允许拉起系统浏览器（仅宿主未声明 managed 时生效）。 */
+  systemBrowserAllowed: boolean
+}
+
+/** `resolveHostBrowserCapability` 的结构化输入（兼容 DuckMapHostContext）。 */
+export interface HostBrowserCapabilityContext {
+  host?: string | null
+  browser?: DuckMapHostBrowserCapability | null
+}
+
 /** MCP 本地工作台默认优先端口段：重启 MCP 时尽量复用同一端口，避免桌面浏览器旧标签页断连变“孤儿页”。 */
 export const DEFAULT_MCP_PORT_START = 18920
 export const DEFAULT_MCP_PORT_SPAN = 20
@@ -134,7 +162,7 @@ export interface McpWorkbenchOptions {
   sessionId?: string
   lang?: 'zh' | 'en'
   spaDir?: string
-  /** 是否在首次触发地图图层/导航变化时自动拉起浏览器（未传时读取 `DUCKMAP_AUTO_OPEN`，默认 true；单测/多子 Agent 并发建议 false）。 */
+  /** 是否在首次触发地图图层/导航变化时自动拉起系统浏览器（未传时读取 `DUCKMAP_AUTO_OPEN`，默认 false；`--open` / `DUCKMAP_AUTO_OPEN=1` 才会开启；`--no-open` / `DUCKMAP_AUTO_OPEN=0` 同时硬禁用显式打开）。 */
   autoOpen?: boolean
   /** 可选系统浏览器启动器（测试注入用；默认使用 `openUrlInBrowser`）。 */
   browserLauncher?: (url: string) => boolean
@@ -174,21 +202,25 @@ export interface McpWorkbenchHandle {
   readonly instanceId: string
   /** 当前 Agent 活跃会话 ID（随 webgis_session switch 动态变化）。 */
   readonly sessionId: string
-  /** 当前 Agent 活跃会话的桌面工作台 URL。 */
+  /** 当前 Agent 活跃会话的工作台 URL（宿主未显式指定时使用其 preferredSurface，默认 desktop）。 */
   readonly workbenchUrl: string
   readonly memoryLimit: string
   getActiveSessionId(): string
-  /** 按承载形态生成桌面独立版或内嵌精简版工作台 URL（可指定目标 sessionId）。 */
+  /** 按承载形态生成桌面独立版或内嵌精简版工作台 URL（可指定目标 sessionId；未显式传 mode 时使用宿主 preferredSurface）。 */
   getWorkbenchUrl(opts?: { sessionId?: string; mode?: WorkbenchSurfaceMode; topbar?: boolean; theme?: 'light' | 'dark' }): string
-  /** 手动打开本地浏览器工作台（幂等，返回是否已触发系统打开；宿主内置浏览器接管时始终返回 false）。 */
+  /** 手动打开本地浏览器工作台（返回是否真的触发了系统浏览器启动；策略禁用或宿主托管时始终返回 false）。 */
   openBrowser(opts?: { sessionId?: string; mode?: WorkbenchSurfaceMode; topbar?: boolean }): boolean
   /**
-   * 更新当前调用方宿主类型（如 `dsh`）。宿主自带内置浏览器时抑制所有系统默认浏览器拉起，
-   * 避免与宿主内置浏览器重复弹窗。
+   * 更新当前调用方的宿主浏览器能力（能力驱动，不按宿主名称推断）。
+   * 每次工具调用携带合法 hostContext 时更新；传空重置为未托管 / desktop。
    */
-  setHostKind(host?: string | null): void
-  /** 当前宿主是否由应用内浏览器接管链接打开（true 时系统浏览器拉起被抑制）。 */
+  setHostBrowserCapability(capability?: DuckMapHostBrowserCapability | null): void
+  /** 读取当前生效的宿主浏览器能力。 */
+  getHostBrowserCapability(): ResolvedHostBrowserCapability
+  /** 当前系统浏览器拉起是否被抑制（宿主托管或服务端策略禁用）。 */
   isSystemBrowserSuppressed(): boolean
+  /** 当前是否允许 MCP 拉起系统浏览器（服务端策略允许且宿主未声明托管）。 */
+  isSystemBrowserAllowed(): boolean
   /**
    * 绑定宿主注入的当前工作区（如 DSH 随 MCP 工具调用传入的当前会话工作区）。
    * 仅作用于 `sessionId`（缺省为当前活跃会话），绝不写入全局兜底绑定，避免跨会话串用目录。
@@ -236,21 +268,57 @@ export function resolveMcpSessionId(explicit?: string, env: NodeJS.ProcessEnv = 
   return `mcp-${randomBytes(6).toString('hex')}`
 }
 
-/** 解析自动开浏览器开关：显式入参 > `DUCKMAP_AUTO_OPEN` > 默认 true。 */
-export function resolveMcpAutoOpen(explicit?: boolean, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (typeof explicit === 'boolean') return explicit
+const ENV_AUTO_OPEN_FALSE = new Set(['0', 'false', 'no', 'off'])
+const ENV_AUTO_OPEN_TRUE = new Set(['1', 'true', 'yes', 'on'])
+
+/**
+ * 解析 MCP 系统浏览器启动策略：显式入参 / CLI flag > `DUCKMAP_AUTO_OPEN` > 默认值。
+ * - 默认（未设置）：`{ autoOpen: false, systemBrowserAllowed: true }` —— 默认零系统拉起，但允许显式 `openInBrowser:true`。
+ * - `DUCKMAP_AUTO_OPEN=0/false/no/off` 或显式 `autoOpen=false`：两者均 false（全局硬禁用）。
+ * - `DUCKMAP_AUTO_OPEN=1/true/yes/on` 或显式 `autoOpen=true`：两者均 true。
+ */
+export function resolveMcpBrowserOpenPolicy(
+  explicitAutoOpen?: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): McpBrowserOpenPolicy {
+  if (typeof explicitAutoOpen === 'boolean') {
+    return { autoOpen: explicitAutoOpen, systemBrowserAllowed: explicitAutoOpen }
+  }
   const raw = env.DUCKMAP_AUTO_OPEN?.trim().toLowerCase()
-  if (raw === '0' || raw === 'false' || raw === 'no' || raw === 'off') return false
-  if (raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on') return true
-  return true
+  if (raw && ENV_AUTO_OPEN_FALSE.has(raw)) return { autoOpen: false, systemBrowserAllowed: false }
+  if (raw && ENV_AUTO_OPEN_TRUE.has(raw)) return { autoOpen: true, systemBrowserAllowed: true }
+  return { autoOpen: false, systemBrowserAllowed: true }
+}
+
+/** 兼容导出：仅返回 `autoOpen`（语义见 `resolveMcpBrowserOpenPolicy`，默认 false）。 */
+export function resolveMcpAutoOpen(explicit?: boolean, env: NodeJS.ProcessEnv = process.env): boolean {
+  return resolveMcpBrowserOpenPolicy(explicit, env).autoOpen
+}
+
+function normalizePreferredSurface(raw: unknown): WorkbenchSurfaceMode {
+  return raw === 'embedded' || raw === 'desktop' ? raw : 'desktop'
 }
 
 /**
- * 宿主自带内置浏览器接管链接打开（如 DSH 侧边栏浏览器）时，MCP 不得再拉起系统默认浏览器，
- * 否则会出现「宿主内置浏览器 + 系统默认浏览器」双开。未识别宿主保持原有系统浏览器行为。
+ * 解析宿主浏览器能力：
+ * 1. 显式 `browser`（对象且 `managed` 为 boolean）优先，即使 `host` 是 `dsh` 也以显式声明为准；
+ * 2. 否则仅对 legacy `host === 'dsh'` 做过渡兼容（`{ managed: true, preferredSurface: 'desktop' }`）；
+ * 3. 其他宿主名 / 未知值一律 `{ managed: false, preferredSurface: 'desktop' }`，绝不按宿主名白名单或 clientInfo 猜测。
  */
-export function isHostManagedBrowserHost(host?: string | null): boolean {
-  return host?.trim().toLowerCase() === 'dsh'
+export function resolveHostBrowserCapability(
+  hostContext?: HostBrowserCapabilityContext | null,
+): ResolvedHostBrowserCapability {
+  const browser = hostContext?.browser
+  if (browser && typeof browser === 'object' && !Array.isArray(browser) && typeof browser.managed === 'boolean') {
+    return {
+      managed: browser.managed,
+      preferredSurface: normalizePreferredSurface(browser.preferredSurface),
+    }
+  }
+  if (typeof hostContext?.host === 'string' && hostContext.host.trim().toLowerCase() === 'dsh') {
+    return { managed: true, preferredSurface: 'desktop' }
+  }
+  return { managed: false, preferredSurface: 'desktop' }
 }
 
 export async function startMcpWorkbench(
@@ -266,7 +334,7 @@ export async function startMcpWorkbench(
     ? (isUnsafeDefaultWorkdir(process.cwd()) ? null : resolve(process.cwd()))
     : (opts.workdir?.trim() ? resolve(opts.workdir.trim()) : null)
   const spaDir = opts.spaDir ?? resolveDefaultSpaDir()
-  const autoOpen = resolveMcpAutoOpen(opts.autoOpen)
+  const { autoOpen, systemBrowserAllowed } = resolveMcpBrowserOpenPolicy(opts.autoOpen)
   const launchInBrowser = opts.browserLauncher ?? openUrlInBrowser
   const memoryLimit =
     opts.memoryLimit?.trim()
@@ -276,9 +344,10 @@ export async function startMcpWorkbench(
   const logger = createStderrLogger(opts.verbose === true)
 
   let openedOnce = false
-  let hostKind: string | null = null
+  let browserCapability: ResolvedHostBrowserCapability = { managed: false, preferredSurface: 'desktop' }
   let server: StandaloneDuckMapServer | null = null
-  const systemBrowserSuppressed = (): boolean => isHostManagedBrowserHost(hostKind)
+  const isSystemBrowserSuppressed = (): boolean => !systemBrowserAllowed || browserCapability.managed
+  const isSystemBrowserAllowed = (): boolean => systemBrowserAllowed && !browserCapability.managed
   // 全部工作区状态严格按 sessionId 隔离；不存在任何进程级全局兜底绑定。
   const sessionExplicitWorkdirs = new Map<string, string>()
   const sessionHostWorkdirs = new Map<string, string>()
@@ -356,7 +425,7 @@ export async function startMcpWorkbench(
     return buildWorkbenchUrl(server.url, {
       sessionId: sid,
       lang: opts.lang,
-      mode: urlOpts?.mode ?? 'desktop',
+      mode: urlOpts?.mode ?? browserCapability.preferredSurface,
       topbar: urlOpts?.topbar,
       theme: urlOpts?.theme,
       ...(cwd ? { cwd } : {}),
@@ -369,9 +438,9 @@ export async function startMcpWorkbench(
     workdir: fallbackWorkdir,
     logger,
     onActivateMapSurface(sid) {
-      if (autoOpen && !openedOnce && server && !systemBrowserSuppressed()) {
+      if (autoOpen && systemBrowserAllowed && !browserCapability.managed && !openedOnce && server) {
         openedOnce = true
-        launchInBrowser(buildUrlFor({ sessionId: sid, mode: 'desktop' }))
+        launchInBrowser(buildUrlFor({ sessionId: sid }))
       }
     },
   })
@@ -435,20 +504,31 @@ export async function startMcpWorkbench(
       return getActiveSessionId()
     },
     get workbenchUrl() {
-      return buildUrlFor({ mode: 'desktop' })
+      return buildUrlFor()
     },
     getActiveSessionId,
     getWorkbenchUrl: buildUrlFor,
     openBrowser(openOpts) {
-      if (systemBrowserSuppressed()) return false
+      if (!isSystemBrowserAllowed()) return false
       openedOnce = true
       const targetUrl = buildUrlFor(openOpts)
       return launchInBrowser(targetUrl)
     },
-    setHostKind(host) {
-      hostKind = host?.trim() || null
+    setHostBrowserCapability(capability) {
+      if (capability && typeof capability === 'object' && typeof capability.managed === 'boolean') {
+        browserCapability = {
+          managed: capability.managed,
+          preferredSurface: normalizePreferredSurface(capability.preferredSurface),
+        }
+      } else {
+        browserCapability = { managed: false, preferredSurface: 'desktop' }
+      }
     },
-    isSystemBrowserSuppressed: systemBrowserSuppressed,
+    getHostBrowserCapability() {
+      return { ...browserCapability }
+    },
+    isSystemBrowserSuppressed,
+    isSystemBrowserAllowed,
     bindHostWorkdir(cwd, sessionId) {
       const dir = normalizeSafeWorkdir(cwd)
       const setter = runtime.workspace.setSessionWorkdir
