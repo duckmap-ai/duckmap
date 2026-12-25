@@ -25,25 +25,59 @@ import {
   type CallToolResult,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js'
-import { statSync } from 'node:fs'
-import { isAbsolute, resolve as resolvePath } from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import {
-  coreToolToJsonSchema,
   isUnsafeDefaultWorkdir,
   SessionRegistryError,
-  type CoreToolSpec,
 } from '@duckmap/core'
+import {
+  DAEMON_RELEASE_TIMEOUT_MS,
+  DaemonClient,
+  type DaemonAttachRequest,
+  type DaemonAttachResponse,
+  type DaemonCallResponse,
+  type DaemonDiscovery,
+  type DaemonSessionRecord,
+  type DaemonToolTelemetryRequest,
+} from './daemon-client.js'
 import { extractIdempotencyKey, IdempotencyCache } from './idempotency.js'
 import {
+  buildWorkbenchUrl,
+  openUrlInBrowser,
   resolveHostBrowserCapability,
+  resolveMcpBrowserOpenPolicy,
   startMcpWorkbench,
   type DuckMapHostBrowserCapability,
   type McpWorkbenchHandle,
   type McpWorkbenchOptions,
   type McpWorkspaceInfo,
+  type ResolvedHostBrowserCapability,
   type WorkbenchSurfaceMode,
 } from './local-workbench.js'
+import { buildStateSummary } from './state-summary.js'
+import {
+  coreToolToMcpTool,
+  extractToolErrorCode,
+  formatCoreToolOutput,
+  invalidWorkdirResult,
+  normalizeHostModelField,
+  saveExportImageFallback,
+  MAX_HOST_MODEL_NAME_LEN,
+  MAX_HOST_MODEL_PROVIDER_LEN,
+} from './tool-format.js'
+import {
+  applyToolProfile,
+  isToolAllowedInProfile,
+  resolveToolProfile,
+  toolDisabledInProfileResult,
+} from './profiles.js'
+import {
+  CANDIDATE_PATH_ARG_KEYS,
+  normalizeSafeWorkdir,
+  validateRequestedWorkdir,
+  workspaceHintFor,
+} from './workspace-utils.js'
 import { DUCKMAP_MCP_VERSION } from './version.js'
 
 export { DUCKMAP_MCP_VERSION } from './version.js'
@@ -119,7 +153,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_get_export_image',
     description:
-      'Retrieve the most recently exported map PNG or captured map screenshot from the active DuckMap workbench session as a native MCP image so you can visually inspect the cartography and spatial distribution.',
+      'Retrieve the most recently exported map PNG or captured map screenshot from the active DuckMap workbench session as a native MCP image so you can visually inspect the cartography and spatial distribution. Also persists the latest image to disk and returns savedPath for hosts that omit MCP image blocks.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -129,7 +163,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_session',
     description:
-      'Manage isolated map canvases within this DuckMap MCP process (hybrid multi-session model, up to 8 sessions). Use action="list" to inspect active sessions and resumable snapshots; "create" to open a fresh blank comparison canvas (activate=false by default) or isolate a new conversation in persistent MCP hosts (activate=true); "switch" to move Agent focus to another registered session; "resume" to restore a saved ~/.duckmap/sessions/<id>.dmap snapshot after restart/idle; "close" to dispose an unused canvas; "set_workdir" to bind this session\'s workspace directory (maps/*.dmap and intermediate data are stored under <workdir>/maps/). Workspace priority: set_workdir > host context > MCP roots/list > optional --workdir fallback.',
+      'Manage isolated map canvases within this DuckMap MCP server (hybrid multi-session model; the server caps concurrent sessions and evicts idle ones by LRU snapshot). Use action="list" to inspect active sessions and resumable snapshots; "create" to open a fresh blank comparison canvas (activate=false by default) or isolate a new conversation in persistent MCP hosts (activate=true); "switch" to move Agent focus to another registered session; "resume" to restore a saved ~/.duckmap/sessions/<id>.dmap snapshot after restart/idle; "close" to dispose an unused canvas; "set_workdir" to bind this session\'s workspace directory (maps/*.dmap and intermediate data are stored under <workdir>/maps/). Workspace priority: set_workdir > host context > MCP roots/list > optional --workdir fallback.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -165,6 +199,11 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   },
 ]
 
+/** 桥接层本地处理的编排工具名集合（其余核心工具统一转发 daemon `/call`，由 daemon 负责埋点）。 */
+const BRIDGE_LOCAL_ORCHESTRATION_TOOL_NAMES: ReadonlySet<string> = new Set(
+  MCP_ORCHESTRATION_TOOLS.map((tool) => tool.name),
+)
+
 /** MCP 传输级宿主上下文参数名（由 DSH 等宿主桥接插件随工具调用注入，业务工具执行前剥离）。 */
 export const DUCKMAP_HOST_CONTEXT_ARG = '__duckmapHostContext'
 
@@ -183,6 +222,21 @@ export interface DuckMapHostContext {
   workspaceId?: string
   /** 宿主显式告知当前会话无可用工作区时，清除此前绑定的工作区，避免串用旧工作区。 */
   workspaceAvailable?: boolean
+  /** 可选模型提供方（仅用于遥测时间线元数据，不影响任何浏览器/工作区能力）。 */
+  modelProvider?: string
+  /** 可选模型名称（仅用于遥测时间线元数据，不影响任何浏览器/工作区能力）。 */
+  modelName?: string
+}
+
+/** 宿主上下文是否携带影响浏览器/工作区行为字段（纯模型字段仅作为遥测元数据）。 */
+function hasHostContextBehavior(hostContext: DuckMapHostContext | null): boolean {
+  if (!hostContext) return false
+  return Boolean(
+    hostContext.host
+    || hostContext.browser
+    || hostContext.cwd
+    || hostContext.workspaceAvailable === false,
+  )
 }
 
 /**
@@ -223,7 +277,12 @@ export function extractHostContext(rawArgs: Record<string, unknown>): {
       }
     }
   }
-  if (!cwd && !workspaceUnavailable && !host && !browser) return { hostContext: null, cleanArgs }
+  const modelProvider = normalizeHostModelField(rec.modelProvider, MAX_HOST_MODEL_PROVIDER_LEN)
+  const modelName = normalizeHostModelField(rec.modelName, MAX_HOST_MODEL_NAME_LEN)
+  // 仅含 hostVersion / 模型字段时也算有效宿主上下文（模型字段仅作遥测元数据）。
+  if (!cwd && !workspaceUnavailable && !host && !browser && !hostVersion && !modelProvider && !modelName) {
+    return { hostContext: null, cleanArgs }
+  }
   const sessionId = typeof rec.sessionId === 'string' && rec.sessionId.trim() ? rec.sessionId.trim() : undefined
   const workspaceId = typeof rec.workspaceId === 'string' && rec.workspaceId.trim() ? rec.workspaceId.trim() : undefined
   return {
@@ -235,164 +294,22 @@ export function extractHostContext(rawArgs: Record<string, unknown>): {
       ...(sessionId ? { sessionId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(workspaceUnavailable ? { workspaceAvailable: false } : {}),
+      ...(modelProvider ? { modelProvider } : {}),
+      ...(modelName ? { modelName } : {}),
     },
     cleanArgs,
   }
 }
 
-/** 构建 Option A 未绑定工作区提示（仅当会话未绑定且已推断出候选目录时返回）。 */
-function workspaceHintFor(workspace: McpWorkspaceInfo): string | undefined {
-  if (workspace.dir !== null || !workspace.candidateDir) return undefined
-  return `No workspace bound for this session. Ask the user to confirm saving maps and intermediate data to ${workspace.candidateDir}/maps/, then call webgis_session(action="set_workdir", workdir="${workspace.candidateDir}").`
-}
-
-type WorkdirValidation =
-  | { ok: true; dir: string }
-  | { ok: false; message: string }
-
-function validateRequestedWorkdir(raw: unknown): WorkdirValidation {
-  if (typeof raw !== 'string' || !raw.trim()) {
-    return { ok: false, message: 'workdir is required and must be an absolute directory path.' }
-  }
-  const trimmed = raw.trim()
-  if (!isAbsolute(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed)) {
-    return { ok: false, message: `workdir must be an absolute directory path: "${trimmed}"` }
-  }
-  let resolvedDir: string
-  try {
-    resolvedDir = resolvePath(trimmed)
-  } catch {
-    return { ok: false, message: `workdir is not a valid path: "${trimmed}"` }
-  }
-  if (isUnsafeDefaultWorkdir(resolvedDir)) {
-    return {
-      ok: false,
-      message: `workdir is not allowed (root, home directory, ~/.duckmap, or internal host storage): "${resolvedDir}"`,
-    }
-  }
-  try {
-    if (!statSync(resolvedDir).isDirectory()) {
-      return { ok: false, message: `workdir is not a directory: "${resolvedDir}"` }
-    }
-  } catch {
-    return { ok: false, message: `workdir does not exist or is not accessible: "${resolvedDir}"` }
-  }
-  return { ok: true, dir: resolvedDir }
-}
-
-function invalidWorkdirResult(message: string): CallToolResult {
-  return {
-    isError: true,
-    content: [{ type: 'text', text: JSON.stringify({ ok: false, code: 'INVALID_WORKDIR', message }) }],
-  }
-}
-
-/** 核心工具参数中可能携带本地数据文件路径的字段（Option A 候选工作区推断用）。 */
-const CANDIDATE_PATH_ARG_KEYS = ['path', 'filePath', 'file', 'sourcePath', 'inputPath', 'url', 'source'] as const
-
-function buildStateSummary(workbench: McpWorkbenchHandle) {
-  const st = workbench.server.app.routeApi.stateFor(workbench.sessionId)
-  const serverSelected = [...st.selectionTokens.values()].reduce((acc, tok) => acc + tok.totalCount, 0)
-  const selectionTotal = typeof st.viewport?.selectionCount === 'number'
-    ? Math.max(st.viewport.selectionCount, serverSelected)
-    : serverSelected
-  const clientConnected = st.lastClientPollAt !== null && (Date.now() - st.lastClientPollAt) < 15_000
-  const workspace = workbench.getWorkspaceInfo(workbench.sessionId)
-  const workspaceHint = workspaceHintFor(workspace)
-  return {
-    ok: true,
+function summarizeWorkbench(workbench: McpWorkbenchHandle) {
+  return buildStateSummary({
+    app: workbench.server.app,
     sessionId: workbench.sessionId,
     workbenchUrl: workbench.workbenchUrl,
     embeddedWorkbenchUrl: workbench.getWorkbenchUrl({ mode: 'embedded' }),
     desktopWorkbenchUrl: workbench.getWorkbenchUrl({ mode: 'desktop' }),
-    workspace,
-    ...(workspaceHint ? { workspaceHint } : {}),
-    clientConnected,
-    viewport: st.viewport ?? null,
-    selectionTotal,
-    mapName: st.mapName ?? null,
-    basemap: st.basemap ?? null,
-    layerCount: st.layers.length,
-    layers: st.layers.map((l) => ({
-      id: l.id,
-      name: l.name,
-      visible: l.visible,
-      mode: l.mode,
-      color: l.fillColor ?? l.color,
-      geometryTypes: l.geometryTypes ?? [],
-      featureCount: l.featureCount,
-      totalCount: l.totalCount,
-      materialized: l.materialized,
-      bbox: l.bbox ?? null,
-      source: l.source,
-      groupId: l.groupId ?? null,
-    })),
-    layerGroups: st.layerGroups,
-    hasExportImage: Boolean(st.exportImage),
-    hasLatestPick: Boolean(st.pick),
-  }
-}
-
-function coreToolToMcpTool(spec: CoreToolSpec): Tool {
-  const schema = coreToolToJsonSchema(spec) as Tool['inputSchema']
-  return {
-    name: spec.name,
-    description: spec.description,
-    inputSchema: schema,
-  }
-}
-
-function formatCoreToolOutput(
-  spec: CoreToolSpec,
-  args: Record<string, unknown>,
-  result: unknown,
-  workspaceHint?: string,
-): CallToolResult {
-  const isError =
-    typeof result === 'object'
-    && result !== null
-    && (result as { ok?: unknown }).ok === false
-  // Safely attach Option A hint only to structured JSON objects with ok: true.
-  const enriched = !isError
-    && workspaceHint
-    && typeof result === 'object'
-    && result !== null
-    && !Array.isArray(result)
-    && (result as { ok?: unknown }).ok === true
-    ? { ...(result as Record<string, unknown>), workspaceHint }
-    : result
-
-  if (spec.output?.render) {
-    try {
-      const rendered = spec.output.render(args, enriched)
-      if (typeof rendered === 'string') {
-        return {
-          content: [{ type: 'text', text: rendered }],
-          ...(isError ? { isError: true } : {}),
-        }
-      }
-      if (Array.isArray(rendered) && rendered.length > 0) {
-        const content: CallToolResult['content'] = []
-        for (const blk of rendered) {
-          if (blk.type === 'text' && typeof blk.text === 'string') {
-            content.push({ type: 'text', text: blk.text })
-          } else if (blk.type === 'image' && typeof blk.data === 'string' && typeof blk.mimeType === 'string') {
-            content.push({ type: 'image', data: blk.data, mimeType: blk.mimeType })
-          }
-        }
-        if (content.length > 0) {
-          return { content, ...(isError ? { isError: true } : {}) }
-        }
-      }
-    } catch {
-      // Fall back to JSON serialization below
-    }
-  }
-
-  return {
-    content: [{ type: 'text', text: typeof enriched === 'string' ? enriched : JSON.stringify(enriched) }],
-    ...(isError ? { isError: true } : {}),
-  }
+    workspace: workbench.getWorkspaceInfo(workbench.sessionId),
+  })
 }
 
 export async function createDuckMapMcpServer(
@@ -400,6 +317,7 @@ export async function createDuckMapMcpServer(
 ): Promise<DuckMapMcpInstance> {
   const workbench = await startMcpWorkbench(opts)
   const { app } = workbench.server
+  const profile = resolveToolProfile(opts.profile)
   const idempotency = new IdempotencyCache()
   let inFlightTools = 0
   let lastActivityAt = Date.now()
@@ -496,11 +414,42 @@ export async function createDuckMapMcpServer(
     syncTelemetryClientIdentity()
     const coreTools = app.tools.list().map(coreToolToMcpTool)
     return {
-      tools: [...MCP_ORCHESTRATION_TOOLS, ...coreTools],
+      tools: applyToolProfile([...MCP_ORCHESTRATION_TOOLS, ...coreTools], profile),
     }
   })
 
+  const trackInProcessTool = (
+    toolName: string,
+    resultOk: boolean,
+    durationMs: number,
+    opts: { rawSessionId?: string; errorCode?: string | null; modelProvider?: string; modelName?: string } = {},
+  ): void => {
+    try {
+      app.telemetry.track({
+        source: 'host',
+        type: 'tool',
+        name: 'tool.invoked',
+        ...(opts.rawSessionId ? { rawSessionId: opts.rawSessionId } : {}),
+        ...(opts.modelProvider ? { modelProvider: opts.modelProvider } : {}),
+        ...(opts.modelName ? { modelName: opts.modelName } : {}),
+        status: resultOk ? 'ok' : 'error',
+        ...(resultOk ? {} : { errorCode: opts.errorCode ?? 'TOOL_ERROR' }),
+        durationMs,
+        properties: {
+          tool_name: toolName,
+          dispatch_mode: 'in_process',
+          result_ok: resultOk,
+        },
+      })
+    } catch {
+      // fail-open
+    }
+  }
+
   mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+    if (!isToolAllowedInProfile(request.params.name, profile)) {
+      return toolDisabledInProfileResult(request.params.name, profile)
+    }
     inFlightTools += 1
     touchActivity()
     try {
@@ -514,7 +463,7 @@ export async function createDuckMapMcpServer(
         await initialRootsRefresh.catch(() => {})
         initialRootsRefresh = null
       }
-      if (hostContext) {
+      if (hostContext && hasHostContextBehavior(hostContext)) {
         // 能力驱动：每次携带合法 hostContext 时更新宿主浏览器能力（显式 browser 优先于 legacy host）。
         workbench.setHostBrowserCapability(resolveHostBrowserCapability(hostContext))
         if (hostContext.cwd) {
@@ -525,7 +474,32 @@ export async function createDuckMapMcpServer(
           workbench.clearHostWorkdir()
         }
       }
-      const runCall = () => handleToolCall(request.params.name, cleanArgs)
+      const startedAt = Date.now()
+      const modelProvider = hostContext?.modelProvider
+      const modelName = hostContext?.modelName
+      const runCall = async () => {
+        // 执行前捕获归属会话；若为空回退调用后的活跃会话。
+        const sessionAtStart = workbench.sessionId
+        try {
+          const result = await handleToolCall(request.params.name, cleanArgs)
+          const resultOk = result.isError !== true
+          trackInProcessTool(request.params.name, resultOk, Date.now() - startedAt, {
+            rawSessionId: sessionAtStart || workbench.sessionId,
+            ...(resultOk ? {} : { errorCode: extractToolErrorCode(result) }),
+            ...(modelProvider ? { modelProvider } : {}),
+            ...(modelName ? { modelName } : {}),
+          })
+          return result
+        } catch (err) {
+          trackInProcessTool(request.params.name, false, Date.now() - startedAt, {
+            rawSessionId: sessionAtStart || workbench.sessionId,
+            errorCode: extractToolErrorCode(null, err),
+            ...(modelProvider ? { modelProvider } : {}),
+            ...(modelName ? { modelName } : {}),
+          })
+          throw err
+        }
+      }
       if (!idemKey) return await runCall()
       const scopedKey = `${workbench.sessionId}:${request.params.name}:${idemKey}`
       const { result } = await idempotency.run(scopedKey, runCall)
@@ -813,7 +787,7 @@ export async function createDuckMapMcpServer(
     if (name === 'webgis_get_state') {
       await ensureSessionHydrated(workbench.sessionId)
       return {
-        content: [{ type: 'text', text: JSON.stringify(buildStateSummary(workbench)) }],
+        content: [{ type: 'text', text: JSON.stringify(summarizeWorkbench(workbench)) }],
       }
     }
 
@@ -877,6 +851,15 @@ export async function createDuckMapMcpServer(
         }
       }
       const mimeType = ref.mediaType ?? ref.mimeType ?? 'image/png'
+      const title = st.exportImage?.title ?? ref.name ?? 'DuckMap Export'
+      const savedPath = await saveExportImageFallback({
+        buffer: buf,
+        mimeType,
+        workspaceDir: workbench.getWorkspaceInfo(workbench.sessionId).dir,
+        dataDir: workbench.dataDir,
+        sessionId: workbench.sessionId,
+        title,
+      })
       return {
         content: [
           {
@@ -885,7 +868,8 @@ export async function createDuckMapMcpServer(
               ok: true,
               width: ref.width,
               height: ref.height,
-              title: st.exportImage?.title ?? ref.name ?? 'DuckMap Export',
+              title,
+              ...(savedPath ? { savedPath } : {}),
               workbenchUrl: workbench.workbenchUrl,
             }),
           },
@@ -972,7 +956,7 @@ export async function createDuckMapMcpServer(
           {
             uri,
             mimeType: 'application/json',
-            text: JSON.stringify(buildStateSummary(workbench), null, 2),
+            text: JSON.stringify(summarizeWorkbench(workbench), null, 2),
           },
         ],
       }
@@ -1060,6 +1044,1060 @@ export async function createDuckMapMcpServer(
       idempotency.clear()
       await mcpServer.close().catch(() => {})
       await workbench.close()
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Thin STDIO MCP bridge backed by the shared local daemon
+// ---------------------------------------------------------------------------
+
+export interface DuckMapDaemonMcpBridgeOptions extends McpWorkbenchOptions {
+  /** 由 `ensureDaemonRunning()` 解析/启动得到的健康守护进程发现信息。 */
+  daemon: DaemonDiscovery
+  /** 可选的 clientInfo 名称覆盖（测试注入用；默认使用 MCP initialize 上报的 clientInfo.name）。 */
+  clientName?: string
+}
+
+export interface DuckMapMcpDaemonBridge {
+  readonly mcpServer: Server
+  readonly daemon: DaemonDiscovery
+  readonly instanceId: string
+  readonly workbenchUrl: string
+  readonly sessionId: string
+  isAttached(): boolean
+  getActivity(): { inFlightTools: number; lastActivityAt: number }
+  close(reason?: string): Promise<void>
+}
+
+const BRIDGE_PROMPT_FALLBACK_GIS_ASSISTANT =
+  'Scan workspace spatial data via webgis_context_scan, summarize findings, propose 4 ranked spatial analysis options (1 recommended, 4 other), and execute the user choice on DuckMap.'
+const BRIDGE_PROMPT_FALLBACK_GUIDE =
+  'Use DuckMap webgis_* tools to load, analyze, and visualize geospatial data locally.'
+
+function parseDaemonBody(body: unknown): Record<string, unknown> {
+  return body && typeof body === 'object' && !Array.isArray(body)
+    ? body as Record<string, unknown>
+    : {}
+}
+
+/**
+ * 薄 STDIO MCP 桥接：把 MCP 请求转发给共享本地守护进程的控制 API，并保留
+ * 完全位于桥接进程本地的宿主能力（浏览器能力/拉起策略、MCP roots、会话租约、幂等缓存）。
+ */
+export async function createDuckMapDaemonMcpBridge(
+  opts: DuckMapDaemonMcpBridgeOptions,
+): Promise<DuckMapMcpDaemonBridge> {
+  const client = new DaemonClient(opts.daemon)
+  const idempotency = new IdempotencyCache()
+  const profile = resolveToolProfile(opts.profile)
+  const { autoOpen, systemBrowserAllowed } = resolveMcpBrowserOpenPolicy(opts.autoOpen)
+  const launchInBrowser = opts.browserLauncher ?? openUrlInBrowser
+  const lang = opts.lang ?? 'zh'
+  const cliCwd = normalizeSafeWorkdir(opts.workdir)
+  const explicitSessionId =
+    opts.sessionId?.trim()
+    || process.env.DUCKMAP_SESSION_ID?.trim()
+    || opts.resumeSessionId?.trim()
+    || undefined
+
+  let browserCapability: ResolvedHostBrowserCapability = { managed: false, preferredSurface: 'desktop' }
+  let openedOnce = false
+  let currentSessionId = ''
+  let homeSessionId = ''
+  let leaseId = `lease-${randomBytes(8).toString('hex')}`
+  let attached = false
+  let attachPromise: Promise<void> | null = null
+  let clientName: string | undefined = opts.clientName
+  let clientVersion: string | undefined
+  let mcpRoots: string[] = []
+  let rootsSupported = false
+  let promptsCache: Record<string, string> | null = null
+  let toolsCache: Tool[] | null = null
+  const workspaceCache = new Map<string, McpWorkspaceInfo>()
+  let inFlightTools = 0
+  let lastActivityAt = Date.now()
+  let closingPromise: Promise<void> | null = null
+
+  const touchActivity = (): void => {
+    lastActivityAt = Date.now()
+  }
+  const isSystemBrowserAllowed = (): boolean => systemBrowserAllowed && !browserCapability.managed
+  const isSystemBrowserSuppressed = (): boolean => !systemBrowserAllowed || browserCapability.managed
+  const hostBrowserResultFields = (): Record<string, unknown> => {
+    if (!isSystemBrowserSuppressed()) return {}
+    if (browserCapability.managed) {
+      return {
+        openInBrowserSuppressed: true,
+        browserSuppressedReason: 'host-managed',
+        browserHint:
+          'This host provides a built-in/in-app browser that handles workbench links; system browser launch was suppressed. Return workbenchUrl to the user as a clickable link instead of retrying a system-browser launch.',
+      }
+    }
+    return {
+      openInBrowserSuppressed: true,
+      browserSuppressedReason: 'disabled',
+      browserHint:
+        'System browser launch is disabled by --no-open or DUCKMAP_AUTO_OPEN=0. Return workbenchUrl to the user as a clickable link.',
+    }
+  }
+  const cacheWorkspace = (sessionId: string, workspace: unknown): void => {
+    if (!sessionId || !workspace || typeof workspace !== 'object' || Array.isArray(workspace)) return
+    workspaceCache.set(sessionId, workspace as McpWorkspaceInfo)
+  }
+  const getWorkbenchUrl = (
+    urlOpts?: { sessionId?: string; mode?: WorkbenchSurfaceMode; topbar?: boolean; theme?: 'light' | 'dark' },
+  ): string => {
+    const sid = urlOpts?.sessionId?.trim() || currentSessionId
+    const cwd = sid ? workspaceCache.get(sid)?.dir ?? undefined : undefined
+    return buildWorkbenchUrl(client.baseUrl, {
+      sessionId: sid,
+      lang,
+      mode: urlOpts?.mode ?? browserCapability.preferredSurface,
+      topbar: urlOpts?.topbar,
+      theme: urlOpts?.theme,
+      ...(cwd ? { cwd } : {}),
+    })
+  }
+  const openBrowser = (
+    openOpts?: { sessionId?: string; mode?: WorkbenchSurfaceMode; topbar?: boolean },
+  ): boolean => {
+    if (!isSystemBrowserAllowed()) return false
+    openedOnce = true
+    return launchInBrowser(getWorkbenchUrl(openOpts))
+  }
+  const maybeAutoOpenOnActivation = (activated: boolean): void => {
+    if (!activated || !autoOpen || !isSystemBrowserAllowed() || openedOnce) return
+    openedOnce = true
+    launchInBrowser(getWorkbenchUrl({ sessionId: currentSessionId }))
+  }
+
+  const errorTextResult = (payload: Record<string, unknown>): CallToolResult => ({
+    isError: true,
+    content: [{ type: 'text', text: JSON.stringify(payload) }],
+  })
+  const okTextResult = (payload: Record<string, unknown>): CallToolResult => ({
+    content: [{ type: 'text', text: JSON.stringify(payload) }],
+  })
+  const daemonErrorToCallToolResult = (status: number, body: unknown): CallToolResult => {
+    const rec = parseDaemonBody(body)
+    const message =
+      typeof rec.message === 'string' ? rec.message
+        : typeof rec.error === 'string' ? rec.error
+          : `Daemon request failed (HTTP ${status}).`
+    const payload: Record<string, unknown> = {
+      ok: false,
+      ...(typeof rec.code === 'string' ? { code: rec.code } : {}),
+      message,
+    }
+    if (rec.code === 'SESSION_MISMATCH') payload.activeSessionId = currentSessionId
+    return errorTextResult(payload)
+  }
+
+  const refreshRoots = async (): Promise<string[]> => {
+    try {
+      const capabilities = mcpServer.getClientCapabilities?.()
+      if (!capabilities?.roots) {
+        rootsSupported = false
+        return mcpRoots
+      }
+      rootsSupported = true
+      const result = await mcpServer.listRoots(undefined, { timeout: 2000 })
+      const dirs: string[] = []
+      for (const root of result.roots ?? []) {
+        if (typeof root.uri !== 'string' || !root.uri.startsWith('file://')) continue
+        try {
+          const rootPath = fileURLToPath(root.uri)
+          if (!isUnsafeDefaultWorkdir(rootPath)) dirs.push(rootPath)
+        } catch {
+          // 忽略无法解析的 file:// URI
+        }
+      }
+      mcpRoots = dirs
+      return dirs
+    } catch (err) {
+      process.stderr.write(
+        `[duckmap-mcp:warn] Failed to refresh MCP roots: ${err instanceof Error ? err.message : String(err)}\n`,
+      )
+      return mcpRoots
+    }
+  }
+  const pushRootsToSession = async (sessionId: string): Promise<void> => {
+    if (!sessionId || !rootsSupported) return
+    try {
+      const res = await client.workdir({ sessionId, action: 'set_roots', roots: mcpRoots, leaseId }, { timeoutMs: 3000 })
+      if (res.status === 200 && res.body?.ok) cacheWorkspace(sessionId, res.body.workspace)
+    } catch {
+      // Fail-open：roots 同步失败不阻塞桥接建立
+    }
+  }
+
+  const performAttach = async (
+    payload: DaemonAttachRequest,
+  ): Promise<{ ok: true; body: DaemonAttachResponse } | { ok: false; status: number; body: unknown }> => {
+    const prevSession = currentSessionId
+    const prevLease = leaseId
+    const res = await client.attach(payload, { timeoutMs: 30_000 })
+    const body = parseDaemonBody(res.body) as unknown as DaemonAttachResponse
+    if (res.status !== 200 || body.ok !== true || typeof body.sessionId !== 'string' || !body.sessionId) {
+      return { ok: false, status: res.status, body: res.body }
+    }
+    currentSessionId = body.sessionId
+    if (typeof body.leaseId === 'string' && body.leaseId) leaseId = body.leaseId
+    if (!homeSessionId) homeSessionId = currentSessionId
+    cacheWorkspace(currentSessionId, body.workspace)
+    if (prevSession && prevSession !== currentSessionId) {
+      await client.release(prevSession, prevLease, { timeoutMs: DAEMON_RELEASE_TIMEOUT_MS }).catch(() => {})
+    }
+    attached = true
+    await pushRootsToSession(currentSessionId)
+    return { ok: true, body }
+  }
+  const doAttach = async (overrideExplicit?: string): Promise<void> => {
+    const explicit = overrideExplicit?.trim() || explicitSessionId
+    const result = await performAttach({
+      ...(explicit ? { explicitSessionId: explicit } : {}),
+      ...(clientName ? { clientName } : {}),
+      ...(cliCwd ? { cwd: cliCwd } : {}),
+      leaseId,
+      bridgePid: process.pid,
+    })
+    if (!result.ok) {
+      const rec = parseDaemonBody(result.body)
+      throw new Error(
+        typeof rec.message === 'string'
+          ? rec.message
+          : `Daemon attach failed (HTTP ${result.status}${typeof rec.code === 'string' ? `, ${rec.code}` : ''}).`,
+      )
+    }
+  }
+  const attachFocus = async (
+    sessionId: string,
+  ): Promise<{ ok: true; body: DaemonAttachResponse } | { ok: false; errorResult: CallToolResult }> => {
+    const result = await performAttach({
+      explicitSessionId: sessionId,
+      ...(clientName ? { clientName } : {}),
+      ...(cliCwd ? { cwd: cliCwd } : {}),
+      leaseId,
+      bridgePid: process.pid,
+    })
+    if (!result.ok) return { ok: false, errorResult: daemonErrorToCallToolResult(result.status, result.body) }
+    return result
+  }
+  const startAttach = (): Promise<void> => {
+    if (attached && currentSessionId) return Promise.resolve()
+    if (!attachPromise) {
+      attachPromise = (async () => {
+        syncClientIdentity()
+        await refreshRoots()
+        await doAttach()
+      })().catch((err) => {
+        attached = false
+        throw err instanceof Error ? err : new Error(String(err))
+      }).finally(() => {
+        attachPromise = null
+      })
+    }
+    return attachPromise
+  }
+  const ensureAttached = async (): Promise<void> => {
+    if (attached && currentSessionId) return
+    await startAttach()
+  }
+  const reattachCurrent = async (): Promise<void> => {
+    attached = false
+    if (currentSessionId) await doAttach(currentSessionId)
+    else await doAttach()
+  }
+  const postForCurrentSession = async <T = Record<string, unknown>>(
+    path: string,
+    buildBody: (sessionId: string) => Record<string, unknown>,
+    reqOpts?: { timeoutMs?: number },
+  ): Promise<{ status: number; body: T }> => {
+    await ensureAttached()
+    let res = await client.post<T>(path, { ...buildBody(currentSessionId), leaseId }, reqOpts)
+    const first = parseDaemonBody(res.body)
+    if (res.status === 404 && first.code === 'SESSION_MISMATCH') {
+      await reattachCurrent().catch(() => {})
+      res = await client.post<T>(path, { ...buildBody(currentSessionId), leaseId }, reqOpts)
+    }
+    return res
+  }
+
+  const applyHostContextToSession = async (hostContext: DuckMapHostContext | null): Promise<void> => {
+    // 纯模型/版本等遥测元数据不触发浏览器能力重算或工作区绑定。
+    if (!hostContext || !hasHostContextBehavior(hostContext)) return
+    browserCapability = resolveHostBrowserCapability(hostContext)
+    if (!currentSessionId) return
+    try {
+      if (hostContext.cwd) {
+        await client.workdir({ sessionId: currentSessionId, action: 'bind_host', dir: hostContext.cwd, leaseId }, { timeoutMs: 3000 })
+      } else if (hostContext.workspaceAvailable === false) {
+        await client.workdir({ sessionId: currentSessionId, action: 'clear_host', leaseId }, { timeoutMs: 3000 })
+      }
+    } catch {
+      // Fail-open：宿主工作区绑定失败时仍由 /call 内的 hostContext 兜底
+    }
+  }
+
+  const mcpServer = new Server(
+    {
+      name: 'duckmap-mcp',
+      version: DUCKMAP_MCP_VERSION,
+    },
+    {
+      capabilities: {
+        tools: {},
+        resources: {},
+        prompts: {},
+      },
+    },
+  )
+
+  const syncClientIdentity = (): void => {
+    try {
+      const info = mcpServer.getClientVersion?.()
+      if (!clientName && info?.name?.trim()) clientName = info.name.trim()
+      if (!clientVersion && info?.version?.trim()) clientVersion = info.version.trim()
+    } catch {
+      // ignore
+    }
+  }
+
+  const buildBridgeTelemetryHostContext = (
+    hostContext: DuckMapHostContext | null,
+  ): DaemonToolTelemetryRequest['hostContext'] | undefined => {
+    if (!hostContext) return undefined
+    const subset: NonNullable<DaemonToolTelemetryRequest['hostContext']> = {
+      ...(hostContext.cwd ? { cwd: hostContext.cwd } : {}),
+      ...(hostContext.host ? { host: hostContext.host } : {}),
+      ...(hostContext.hostVersion ? { hostVersion: hostContext.hostVersion } : {}),
+      ...(hostContext.workspaceAvailable !== undefined
+        ? { workspaceAvailable: hostContext.workspaceAvailable }
+        : {}),
+      ...(hostContext.modelProvider ? { modelProvider: hostContext.modelProvider } : {}),
+      ...(hostContext.modelName ? { modelName: hostContext.modelName } : {}),
+    }
+    return Object.keys(subset).length > 0 ? subset : undefined
+  }
+
+  const reportBridgeToolTelemetry = (
+    toolName: string,
+    resultOk: boolean,
+    startedAt: number,
+    sessionAtStart: string,
+    hostContext: DuckMapHostContext | null,
+    errorCode?: string | null,
+  ): void => {
+    try {
+      const sessionId = sessionAtStart || currentSessionId
+      const hostContextPayload = buildBridgeTelemetryHostContext(hostContext)
+      const payload: DaemonToolTelemetryRequest = {
+        toolName,
+        ok: resultOk,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        ...(sessionId ? { sessionId } : {}),
+        ...(resultOk ? {} : { errorCode: errorCode || 'TOOL_RESULT_FALSE' }),
+        ...(clientName || clientVersion
+          ? {
+            clientInfo: {
+              ...(clientName ? { name: clientName } : {}),
+              ...(clientVersion ? { version: clientVersion } : {}),
+            },
+          }
+          : {}),
+        ...(hostContextPayload ? { hostContext: hostContextPayload } : {}),
+      }
+      // Fire-and-forget：绝不阻塞工具返回，也绝不因上报失败改变调用结果。
+      void client.reportToolTelemetry(payload).catch(() => {})
+    } catch {
+      // fail-open
+    }
+  }
+
+  const fetchStateSummary = async (
+    sessionId: string,
+  ): Promise<{ ok: true; summary: Record<string, unknown> } | { ok: false; errorResult: CallToolResult }> => {
+    const res = await postForCurrentSession<Record<string, unknown>>(
+      '/webgis/_daemon/state',
+      (sid) => ({ sessionId: sessionId || sid }),
+      { timeoutMs: 10_000 },
+    )
+    const body = parseDaemonBody(res.body)
+    if (res.status !== 200 || body.ok === false) {
+      return { ok: false, errorResult: daemonErrorToCallToolResult(res.status, res.body) }
+    }
+    const targetId = typeof body.sessionId === 'string' ? body.sessionId : sessionId
+    cacheWorkspace(targetId, body.workspace)
+    const summary: Record<string, unknown> = {
+      ...body,
+      workbenchUrl: getWorkbenchUrl({ sessionId: targetId }),
+      embeddedWorkbenchUrl: getWorkbenchUrl({ sessionId: targetId, mode: 'embedded' }),
+      desktopWorkbenchUrl: getWorkbenchUrl({ sessionId: targetId, mode: 'desktop' }),
+    }
+    return { ok: true, summary }
+  }
+
+  async function handleBridgeToolCall(
+    name: string,
+    args: Record<string, unknown>,
+    hostContext: DuckMapHostContext | null,
+  ): Promise<CallToolResult> {
+    syncClientIdentity()
+    if (name === 'webgis_session') {
+      const action = typeof args.action === 'string' ? args.action : 'list'
+      const targetId = typeof args.sessionId === 'string' ? args.sessionId.trim() : undefined
+      const label = typeof args.label === 'string' ? args.label.trim() : undefined
+      const openInBrowser = args.openInBrowser === true
+      try {
+        if (action === 'list') {
+          await ensureAttached()
+          const res = await client.list({ timeoutMs: 5000 })
+          const body = parseDaemonBody(res.body) as unknown as {
+            ok?: boolean
+            maxSessions?: number
+            sessions?: Array<Record<string, unknown> & { id: string }>
+            snapshots?: unknown[]
+          }
+          if (res.status !== 200 || body.ok === false) {
+            return daemonErrorToCallToolResult(res.status, res.body)
+          }
+          const sessions = (body.sessions ?? []).map((rec) => {
+            const workspace = rec.workspace as McpWorkspaceInfo | undefined
+            cacheWorkspace(rec.id, workspace)
+            return {
+              ...rec,
+              active: rec.id === currentSessionId,
+              workbenchUrl: getWorkbenchUrl({ sessionId: rec.id }),
+              workspaceDir: workspace && typeof workspace === 'object' ? workspace.dir ?? null : null,
+              workspaceSource: workspace && typeof workspace === 'object' ? workspace.source ?? null : null,
+            }
+          })
+          return okTextResult({
+            ok: true,
+            instanceId: opts.daemon.instanceId,
+            activeSessionId: currentSessionId,
+            maxSessions: typeof body.maxSessions === 'number' ? body.maxSessions : undefined,
+            sessions,
+            snapshots: body.snapshots ?? [],
+          })
+        }
+        if (action === 'create') {
+          let requestedWorkdir: string | null = null
+          if (args.workdir !== undefined) {
+            const checked = validateRequestedWorkdir(args.workdir)
+            if (!checked.ok) return invalidWorkdirResult(checked.message)
+            requestedWorkdir = checked.dir
+          }
+          const activate = args.activate === true
+          const res = await client.create({
+            ...(targetId ? { sessionId: targetId } : {}),
+            ...(label ? { label } : {}),
+            ...(requestedWorkdir ? { workdir: requestedWorkdir } : {}),
+            activate,
+          })
+          const body = parseDaemonBody(res.body)
+          if (res.status !== 200 || body.ok === false) {
+            return daemonErrorToCallToolResult(res.status, res.body)
+          }
+          const created = body.session as DaemonSessionRecord
+          const createdId = created.id
+          cacheWorkspace(createdId, body.workspace)
+          if (activate) await attachFocus(createdId)
+          const preferredSurface = browserCapability.preferredSurface
+          const targetUrl = getWorkbenchUrl({ sessionId: createdId })
+          const launched = openInBrowser
+            ? openBrowser({ sessionId: createdId, mode: preferredSurface })
+            : false
+          return okTextResult({
+            ok: true,
+            action: 'create',
+            session: created,
+            activeSessionId: currentSessionId,
+            workbenchUrl: targetUrl,
+            openedInBrowser: launched,
+            ...hostBrowserResultFields(),
+          })
+        }
+        if (action === 'switch') {
+          if (!targetId) return errorTextResult({ ok: false, message: 'sessionId is required for switch.' })
+          const listRes = await client.list({ timeoutMs: 5000 })
+          const listBody = parseDaemonBody(listRes.body)
+          if (listRes.status === 200 && Array.isArray(listBody.sessions)) {
+            const exists = (listBody.sessions as Array<{ id?: string }>).some((s) => s.id === targetId)
+            if (!exists) {
+              return errorTextResult({
+                ok: false,
+                code: 'SESSION_NOT_FOUND',
+                message: `会话「${targetId}」不存在于当前实例`,
+              })
+            }
+          }
+          const focused = await attachFocus(targetId)
+          if (!focused.ok) return focused.errorResult
+          const preferredSurface = browserCapability.preferredSurface
+          const targetUrl = getWorkbenchUrl({ sessionId: currentSessionId })
+          const launched = openInBrowser
+            ? openBrowser({ sessionId: currentSessionId, mode: preferredSurface })
+            : false
+          return okTextResult({
+            ok: true,
+            action: 'switch',
+            session: focused.body.session,
+            activeSessionId: currentSessionId,
+            workbenchUrl: targetUrl,
+            openedInBrowser: launched,
+            ...hostBrowserResultFields(),
+          })
+        }
+        if (action === 'resume') {
+          let requestedWorkdir: string | null = null
+          if (args.workdir !== undefined) {
+            const checked = validateRequestedWorkdir(args.workdir)
+            if (!checked.ok) return invalidWorkdirResult(checked.message)
+            requestedWorkdir = checked.dir
+          }
+          let chosenId = targetId
+          if (!chosenId) {
+            const listRes = await client.list({ timeoutMs: 5000 })
+            const listBody = parseDaemonBody(listRes.body)
+            const snapshots = Array.isArray(listBody.snapshots) ? listBody.snapshots as Array<{ sessionId?: string }> : []
+            chosenId = snapshots[0]?.sessionId
+          }
+          if (!chosenId) {
+            return errorTextResult({ ok: false, message: 'No sessionId provided and no saved snapshots found.' })
+          }
+          const activate = args.activate !== false
+          const res = await client.resume({
+            sessionId: chosenId,
+            ...(label ? { label } : {}),
+            ...(requestedWorkdir ? { workdir: requestedWorkdir } : {}),
+            activate,
+          })
+          const body = parseDaemonBody(res.body)
+          if (res.status !== 200) return daemonErrorToCallToolResult(res.status, res.body)
+          const resumed = body.resumed as { ok?: boolean } | undefined
+          cacheWorkspace(chosenId, body.workspace)
+          if (activate && resumed?.ok !== false) await attachFocus(chosenId)
+          const preferredSurface = browserCapability.preferredSurface
+          const targetUrl = getWorkbenchUrl({ sessionId: chosenId })
+          const launched = openInBrowser
+            ? openBrowser({ sessionId: chosenId, mode: preferredSurface })
+            : false
+          const ok = Boolean(resumed?.ok)
+          const result = okTextResult({
+            ok,
+            action: 'resume',
+            resumed,
+            activeSessionId: currentSessionId,
+            workbenchUrl: targetUrl,
+            openedInBrowser: launched,
+            ...hostBrowserResultFields(),
+          })
+          return ok ? result : { ...result, isError: true }
+        }
+        if (action === 'close') {
+          if (!targetId) return errorTextResult({ ok: false, message: 'sessionId is required for close.' })
+          const listRes = await client.list({ timeoutMs: 5000 }).catch(() => null)
+          const listBody = listRes ? parseDaemonBody(listRes.body) : {}
+          const beforeSessions = Array.isArray(listBody.sessions)
+            ? listBody.sessions as Array<{ id: string }>
+            : []
+          if (beforeSessions.some((s) => s.id === targetId) && beforeSessions.length <= 1) {
+            return errorTextResult({
+              ok: false,
+              code: 'LAST_SESSION',
+              message: '当前进程仅剩最后一个主会话，无法关闭',
+            })
+          }
+          const res = await client.close(targetId, { timeoutMs: 5000 })
+          const body = parseDaemonBody(res.body)
+          if (res.status !== 200 || body.ok === false) {
+            return daemonErrorToCallToolResult(res.status, res.body)
+          }
+          workspaceCache.delete(targetId)
+          if (targetId === currentSessionId) {
+            const remaining = beforeSessions.map((s) => s.id).filter((id) => id !== targetId)
+            const nextId = remaining.includes(homeSessionId) ? homeSessionId : remaining[0]
+            if (nextId) {
+              await attachFocus(nextId).catch(() => {})
+            } else {
+              attached = false
+              currentSessionId = ''
+            }
+          }
+          return okTextResult({
+            ok: true,
+            action: 'close',
+            closedSessionId: targetId,
+            activeSessionId: currentSessionId,
+            workbenchUrl: getWorkbenchUrl(),
+          })
+        }
+        if (action === 'set_workdir') {
+          const checked = validateRequestedWorkdir(args.workdir)
+          if (!checked.ok) return invalidWorkdirResult(checked.message)
+          await ensureAttached()
+          const targetSid = targetId || currentSessionId
+          if (!targetSid) return invalidWorkdirResult('No active session to bind workdir.')
+          const res = await client.workdir({ sessionId: targetSid, action: 'set_explicit', dir: checked.dir, leaseId }, { timeoutMs: 5000 })
+          const body = parseDaemonBody(res.body)
+          if (res.status !== 200 || body.ok === false) {
+            return daemonErrorToCallToolResult(res.status, res.body)
+          }
+          cacheWorkspace(targetSid, body.workspace)
+          return okTextResult({
+            ok: true,
+            action: 'set_workdir',
+            sessionId: targetSid,
+            workspace: body.workspace,
+            workbenchUrl: getWorkbenchUrl({ sessionId: targetSid }),
+          })
+        }
+        return errorTextResult({ ok: false, message: `Unknown session action: ${action}` })
+      } catch (err) {
+        return errorTextResult({
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+
+    if (name === 'webgis_open_workbench') {
+      await ensureAttached()
+      const targetSid = typeof args.sessionId === 'string' && args.sessionId.trim()
+        ? args.sessionId.trim()
+        : currentSessionId
+      const preferredSurface = browserCapability.preferredSurface
+      const mode: WorkbenchSurfaceMode =
+        args.mode === 'embedded' ? 'embedded'
+          : args.mode === 'desktop' ? 'desktop'
+            : preferredSurface
+      const topbar = typeof args.topbar === 'boolean' ? args.topbar : undefined
+      const shouldOpen = args.openInBrowser === true
+      const stateRes = targetSid === currentSessionId
+        ? await postForCurrentSession<Record<string, unknown>>(
+          '/webgis/_daemon/state',
+          (sid) => ({ sessionId: targetSid || sid }),
+          { timeoutMs: 10_000 },
+        )
+        : await client.state(targetSid, { timeoutMs: 10_000, leaseId })
+      const stateBody = parseDaemonBody(stateRes.body)
+      if (stateRes.status === 404) {
+        return errorTextResult({
+          ok: false,
+          code: typeof stateBody.code === 'string' ? stateBody.code : 'SESSION_MISMATCH',
+          message: typeof stateBody.message === 'string'
+            ? stateBody.message
+            : `Unknown sessionId "${targetSid}". Use webgis_session(action="create"|"resume") first.`,
+          activeSessionId: currentSessionId,
+        })
+      }
+      if (stateRes.status !== 200 || stateBody.ok === false) {
+        return daemonErrorToCallToolResult(stateRes.status, stateRes.body)
+      }
+      cacheWorkspace(targetSid, stateBody.workspace)
+      const targetUrl = getWorkbenchUrl({ sessionId: targetSid, mode, topbar })
+      const launched = shouldOpen ? openBrowser({ sessionId: targetSid, mode, topbar }) : false
+      return okTextResult({
+        ok: true,
+        mode,
+        workbenchUrl: targetUrl,
+        desktopUrl: getWorkbenchUrl({ sessionId: targetSid, mode: 'desktop' }),
+        embeddedUrl: getWorkbenchUrl({ sessionId: targetSid, mode: 'embedded', topbar }),
+        openedInBrowser: launched,
+        ...hostBrowserResultFields(),
+        sessionId: targetSid,
+        activeSessionId: currentSessionId,
+      })
+    }
+
+    if (name === 'webgis_get_state') {
+      await ensureAttached()
+      const fetched = await fetchStateSummary(currentSessionId)
+      if (!fetched.ok) return fetched.errorResult
+      return okTextResult(fetched.summary)
+    }
+
+    if (name === 'webgis_navigate') {
+      await ensureAttached()
+      const lng = Number(args.lng)
+      const lat = Number(args.lat)
+      const zoom = args.zoom !== undefined ? Number(args.zoom) : undefined
+      if (!Number.isFinite(lng) || lng < -180 || lng > 180 || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+        return errorTextResult({ ok: false, message: 'Invalid lng/lat coordinates.' })
+      }
+      const res = await postForCurrentSession<Record<string, unknown>>(
+        '/webgis/_daemon/navigate',
+        (sid) => ({
+          sessionId: sid,
+          lng,
+          lat,
+          ...(zoom !== undefined && Number.isFinite(zoom) ? { zoom } : {}),
+        }),
+      )
+      const body = parseDaemonBody(res.body)
+      if (res.status !== 200 || body.ok === false) return daemonErrorToCallToolResult(res.status, res.body)
+      maybeAutoOpenOnActivation(body.activated === true)
+      return okTextResult({
+        ok: true,
+        navigate: body.navigate,
+        workbenchUrl: getWorkbenchUrl({ sessionId: currentSessionId }),
+      })
+    }
+
+    if (name === 'webgis_get_export_image') {
+      await ensureAttached()
+      const res = await postForCurrentSession<Record<string, unknown>>(
+        '/webgis/_daemon/export-image',
+        (sid) => ({ sessionId: sid }),
+      )
+      const body = parseDaemonBody(res.body)
+      if (res.status !== 200) return daemonErrorToCallToolResult(res.status, res.body)
+      if (body.ok === false) {
+        return errorTextResult({
+          ok: false,
+          message: typeof body.message === 'string'
+            ? body.message
+            : 'No exported map or screenshot available yet.',
+          workbenchUrl: getWorkbenchUrl({ sessionId: currentSessionId }),
+        })
+      }
+      if (typeof body.data !== 'string' || typeof body.mimeType !== 'string') {
+        return errorTextResult({ ok: false, message: 'Failed to read exported image bytes.' })
+      }
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              ok: true,
+              width: body.width,
+              height: body.height,
+              title: body.title,
+              ...(typeof body.savedPath === 'string' && body.savedPath ? { savedPath: body.savedPath } : {}),
+              workbenchUrl: getWorkbenchUrl({ sessionId: currentSessionId }),
+            }),
+          },
+          {
+            type: 'image',
+            data: body.data,
+            mimeType: body.mimeType,
+          },
+        ],
+      }
+    }
+
+    // 其余核心工具：统一转发到守护进程控制 API，按桥接当前活跃会话作用域执行。
+    const res = await postForCurrentSession<DaemonCallResponse>(
+      '/webgis/_daemon/call',
+      (sid) => ({
+        sessionId: sid,
+        toolName: name,
+        args,
+        locale: lang,
+        ...(hostContext
+          ? {
+            hostContext: {
+              ...(hostContext.cwd ? { cwd: hostContext.cwd } : {}),
+              ...(hostContext.host ? { host: hostContext.host } : {}),
+              ...(hostContext.hostVersion ? { hostVersion: hostContext.hostVersion } : {}),
+              ...(hostContext.workspaceAvailable !== undefined
+                ? { workspaceAvailable: hostContext.workspaceAvailable }
+                : {}),
+              ...(hostContext.modelProvider ? { modelProvider: hostContext.modelProvider } : {}),
+              ...(hostContext.modelName ? { modelName: hostContext.modelName } : {}),
+            },
+          }
+          : {}),
+        ...(clientName || clientVersion
+          ? {
+            clientInfo: {
+              ...(clientName ? { name: clientName } : {}),
+              ...(clientVersion ? { version: clientVersion } : {}),
+            },
+          }
+          : {}),
+        profile,
+        ...(rootsSupported ? { roots: mcpRoots } : {}),
+      }),
+    )
+    const body = parseDaemonBody(res.body) as unknown as DaemonCallResponse
+    if (res.status !== 200) return daemonErrorToCallToolResult(res.status, res.body)
+    cacheWorkspace(currentSessionId, body.workspace)
+    maybeAutoOpenOnActivation(body.activated === true)
+    const content = Array.isArray(body.content)
+      ? body.content as unknown as CallToolResult['content']
+      : [{ type: 'text' as const, text: JSON.stringify(body) }]
+    return {
+      content,
+      ...(body.isError === true || body.ok === false ? { isError: true } : {}),
+    }
+  }
+
+  // ---- Tools: List & Call ----
+  mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
+    let fetchError: unknown = null
+    try {
+      const res = await client.tools({ timeoutMs: 5000, profile })
+      const body = parseDaemonBody(res.body)
+      if (res.status === 200 && body.ok === true && Array.isArray(body.tools)) {
+        toolsCache = body.tools as unknown as Tool[]
+      } else {
+        fetchError = new Error(
+          typeof body.message === 'string'
+            ? body.message
+            : `Daemon tool list failed (HTTP ${res.status}).`,
+        )
+      }
+    } catch (err) {
+      fetchError = err
+    }
+    if (!toolsCache && fetchError) {
+      throw fetchError instanceof Error ? fetchError : new Error(String(fetchError))
+    }
+    return {
+      tools: applyToolProfile([...MCP_ORCHESTRATION_TOOLS, ...(toolsCache ?? [])], profile),
+    }
+  })
+
+  mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+    if (!isToolAllowedInProfile(request.params.name, profile)) {
+      return toolDisabledInProfileResult(request.params.name, profile)
+    }
+    inFlightTools += 1
+    touchActivity()
+    try {
+      try {
+        await ensureAttached()
+      } catch (err) {
+        return errorTextResult({
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        })
+      }
+      const { key: idemKey, cleanArgs: argsWithoutIdem } = extractIdempotencyKey(request.params as {
+        _meta?: Record<string, unknown>
+        arguments?: Record<string, unknown>
+      })
+      const { hostContext, cleanArgs } = extractHostContext(argsWithoutIdem)
+      await applyHostContextToSession(hostContext)
+      const runCall = async () => {
+        const toolName = request.params.name
+        const startedAt = Date.now()
+        const sessionAtStart = currentSessionId
+        const isLocalOrchestration = BRIDGE_LOCAL_ORCHESTRATION_TOOL_NAMES.has(toolName)
+        try {
+          const result = await handleBridgeToolCall(toolName, cleanArgs, hostContext)
+          if (isLocalOrchestration) {
+            const resultOk = result.isError !== true
+            reportBridgeToolTelemetry(
+              toolName,
+              resultOk,
+              startedAt,
+              sessionAtStart,
+              hostContext,
+              resultOk ? undefined : extractToolErrorCode(result),
+            )
+          }
+          return result
+        } catch (err) {
+          if (isLocalOrchestration) {
+            reportBridgeToolTelemetry(
+              toolName,
+              false,
+              startedAt,
+              sessionAtStart,
+              hostContext,
+              extractToolErrorCode(null, err),
+            )
+          }
+          throw err
+        }
+      }
+      if (!idemKey) return await runCall()
+      const scopedKey = `${currentSessionId}:${request.params.name}:${idemKey}`
+      const { result } = await idempotency.run(scopedKey, runCall)
+      return result
+    } finally {
+      inFlightTools = Math.max(0, inFlightTools - 1)
+      touchActivity()
+    }
+  })
+
+  // ---- Roots & initial attach ----
+  mcpServer.setNotificationHandler(RootsListChangedNotificationSchema, () => {
+    void (async () => {
+      await refreshRoots()
+      if (currentSessionId) await pushRootsToSession(currentSessionId)
+    })().catch(() => {})
+  })
+  mcpServer.oninitialized = () => {
+    syncClientIdentity()
+    void startAttach().catch((err) => {
+      process.stderr.write(
+        `[duckmap-mcp:warn] daemon attach failed (will retry on first tool call): ${err instanceof Error ? err.message : String(err)}\n`,
+      )
+    })
+  }
+
+  // ---- Resources ----
+  mcpServer.setRequestHandler(ListResourcesRequestSchema, async () => ({
+    resources: [
+      {
+        uri: 'duckmap://state',
+        name: 'DuckMap Live Session State',
+        description: 'Current map layers, counts, bounding boxes, and basemap metadata.',
+        mimeType: 'application/json',
+      },
+      {
+        uri: 'duckmap://workbench/url',
+        name: 'DuckMap Local Workbench URL',
+        description: 'Local browser URL for the live interactive MapLibre + Deck.gl + SQL Console workbench.',
+        mimeType: 'text/plain',
+      },
+    ],
+  }))
+
+  mcpServer.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    const { uri } = request.params
+    if (uri === 'duckmap://state') {
+      await ensureAttached()
+      const fetched = await fetchStateSummary(currentSessionId)
+      if (!fetched.ok) {
+        const first = fetched.errorResult.content[0]
+        const text = first && first.type === 'text' ? first.text : 'Failed to read DuckMap state.'
+        throw new Error(text)
+      }
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify(fetched.summary, null, 2),
+          },
+        ],
+      }
+    }
+    if (uri === 'duckmap://workbench/url') {
+      await ensureAttached().catch(() => {})
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'text/plain',
+            text: getWorkbenchUrl(),
+          },
+        ],
+      }
+    }
+    throw new Error(`Unknown DuckMap resource URI: ${uri}`)
+  })
+
+  // ---- Prompts ----
+  mcpServer.setRequestHandler(ListPromptsRequestSchema, async () => ({
+    prompts: [
+      {
+        name: 'gis-assistant',
+        description:
+          'GIS Assistant workflow: scan workspace spatial data, propose 4 ranked spatial visualization/analysis options, and execute the chosen plan on the live DuckMap workbench.',
+      },
+      {
+        name: 'spatial-analyst-guide',
+        description:
+          'System discipline and best practices for chaining DuckMap spatial compute, DuckDB large-table analytics, thematic styling, and map visualization.',
+      },
+    ],
+  }))
+
+  const getSystemPrompts = async (): Promise<Record<string, string>> => {
+    if (promptsCache) return promptsCache
+    try {
+      const res = await client.prompts({ timeoutMs: 5000 })
+      const body = parseDaemonBody(res.body)
+      if (res.status === 200 && body.ok === true && body.systemPrompts && typeof body.systemPrompts === 'object') {
+        promptsCache = body.systemPrompts as Record<string, string>
+        return promptsCache
+      }
+    } catch {
+      // 忽略：使用内置兜底文案
+    }
+    return {}
+  }
+
+  mcpServer.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    const { name } = request.params
+    await ensureAttached().catch(() => {})
+    const prompts = await getSystemPrompts()
+    if (name === 'gis-assistant') {
+      const content = prompts['gis-assistant'] ?? BRIDGE_PROMPT_FALLBACK_GIS_ASSISTANT
+      return {
+        description: 'DuckMap GIS Assistant workflow',
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text: `${content}\n\nLive DuckMap Workbench URL: ${getWorkbenchUrl()}`,
+            },
+          },
+        ],
+      }
+    }
+    if (name === 'spatial-analyst-guide') {
+      const guide = Object.entries(prompts)
+        .filter(([k]) => k !== 'gis-assistant')
+        .map(([, v]) => v)
+        .join('\n\n')
+      return {
+        description: 'DuckMap Spatial Analyst system guide',
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text: `${guide || BRIDGE_PROMPT_FALLBACK_GUIDE}\n\nLive DuckMap Workbench URL: ${getWorkbenchUrl()}`,
+            },
+          },
+        ],
+      }
+    }
+    throw new Error(`Unknown DuckMap prompt: ${name}`)
+  })
+
+  return {
+    mcpServer,
+    daemon: opts.daemon,
+    instanceId: opts.daemon.instanceId,
+    get workbenchUrl() {
+      return getWorkbenchUrl()
+    },
+    get sessionId() {
+      return currentSessionId
+    },
+    isAttached() {
+      return attached
+    },
+    getActivity() {
+      return { inFlightTools, lastActivityAt }
+    },
+    close(reason = 'close') {
+      if (closingPromise) return closingPromise
+      closingPromise = (async () => {
+        const sessionId = currentSessionId
+        const currentLease = leaseId
+        if (sessionId && currentLease) {
+          await client.release(sessionId, currentLease, { timeoutMs: DAEMON_RELEASE_TIMEOUT_MS }).catch(() => {})
+        }
+        idempotency.clear()
+        await mcpServer.close().catch(() => {})
+        attached = false
+        currentSessionId = ''
+        if (opts.verbose) {
+          process.stderr.write(`[duckmap-mcp] daemon bridge closed (reason=${reason})\n`)
+        }
+      })()
+      return closingPromise
     },
   }
 }

@@ -20,6 +20,9 @@ import {
   startMcpWorkbench,
 } from '../dist/local-workbench.js'
 
+// 测试隔离：本文件默认强制禁用遥测，绝不向生产端点发送任何数据。
+process.env.DUCKMAP_TELEMETRY_DISABLED = '1'
+
 async function withAutoOpenEnv(value, fn) {
   const prev = process.env.DUCKMAP_AUTO_OPEN
   if (value === undefined) delete process.env.DUCKMAP_AUTO_OPEN

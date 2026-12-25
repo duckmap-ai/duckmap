@@ -24,6 +24,7 @@
  * 4. Every public API is fail-open; internal errors never escape and never break the host plugin flow.
  */
 import type { ServerResponse } from 'node:http'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { arch as osArch, platform as osPlatform } from 'node:os'
 import { DUCKMAP_CORE_VERSION } from '../version.js'
 import {
@@ -33,9 +34,12 @@ import {
   defaultStoredConfig,
   isTelemetryLockedByEnv,
   readTelemetryConfig,
+  resolveTelemetryDataDir,
   resolveTelemetryEndpoint,
+  telemetryFilePaths,
   writeTelemetryConfig,
 } from './config-store.js'
+import { computeTelemetryEnvKey, resolveTelemetryEnv } from './env.js'
 export interface TelemetryLoggerLike {
   warn?: (...args: unknown[]) => void
   debug?: (...args: unknown[]) => void
@@ -141,6 +145,8 @@ import {
   DEFAULT_BATCH_MAX_EVENTS,
   FeedbackQueueWal,
   TelemetryQueueWal,
+  sliceQueuedBatch,
+  type QueuedTelemetryEvent,
 } from './queue-wal.js'
 import {
   MAX_MODEL_NAME_LEN,
@@ -188,6 +194,8 @@ export interface TelemetryEngineOptions {
   configFile?: string
   walFile?: string
   feedbackWalFile?: string
+  /** 数据目录：提供时配置/队列/WAL 落在 `<dataDir>/webgis-telemetry*.json(l)`；省略时回退 DSH v0.3 兼容的 `~/.dsh/`。 / Data directory: when provided, config/queue/WAL live under `<dataDir>/webgis-telemetry*.json(l)`; omitted falls back to DSH v0.3 compatible `~/.dsh/`. */
+  dataDir?: string
   feedbackMaxAttempts?: number
   feedbackRetryDelayMs?: number
   env?: NodeJS.ProcessEnv
@@ -226,6 +234,8 @@ export class TelemetryEngine {
   private readonly transport: TelemetryHttpTransport
   private readonly logger?: TelemetryLoggerLike
   private readonly onActivatedMeta?: () => Record<string, unknown>
+  /** 每次异步调用独立携带的宿主 env 覆盖（多宿主共享 Daemon 时避免污染共享 resolver）。 / Per-async-call host env override (avoids mutating the shared resolver when a daemon serves multiple hosts). */
+  private readonly envOverrideStorage = new AsyncLocalStorage<Partial<TelemetryEnv>>()
 
   private stored: TelemetryStoredConfig = defaultStoredConfig()
   private initialized = false
@@ -239,7 +249,10 @@ export class TelemetryEngine {
 
   constructor(opts: TelemetryEngineOptions = {}) {
     this.logger = opts.logger
-    this.configFile = opts.configFile ?? DEFAULT_TELEMETRY_CONFIG_FILE
+    const env = opts.env ?? process.env
+    const dataDir = resolveTelemetryDataDir(opts.dataDir, env)
+    const dataDirFiles = dataDir ? telemetryFilePaths(dataDir) : null
+    this.configFile = opts.configFile ?? dataDirFiles?.configFile ?? DEFAULT_TELEMETRY_CONFIG_FILE
     this.lockedByEnv = isTelemetryLockedByEnv(opts.pluginConfig?.disabled, opts.env)
     this.endpoint = resolveTelemetryEndpoint(opts.pluginConfig?.endpoint, opts.env)
     this.flushBatchSize = opts.flushBatchSize ?? DEFAULT_FLUSH_BATCH_SIZE
@@ -249,8 +262,10 @@ export class TelemetryEngine {
     this.onActivatedMeta = opts.onActivatedMeta
 
     this.contextResolver = opts.contextResolver ?? createDefaultTelemetryContextResolver()
-    this.queue = new TelemetryQueueWal({ walFile: opts.walFile ?? DEFAULT_TELEMETRY_WAL_FILE })
-    this.feedbackQueue = new FeedbackQueueWal({ walFile: opts.feedbackWalFile ?? DEFAULT_TELEMETRY_FEEDBACK_WAL_FILE })
+    const walFile = opts.walFile ?? dataDirFiles?.walFile ?? DEFAULT_TELEMETRY_WAL_FILE
+    const feedbackWalFile = opts.feedbackWalFile ?? dataDirFiles?.feedbackWalFile ?? DEFAULT_TELEMETRY_FEEDBACK_WAL_FILE
+    this.queue = new TelemetryQueueWal({ walFile })
+    this.feedbackQueue = new FeedbackQueueWal({ walFile: feedbackWalFile })
     this.transport = new TelemetryHttpTransport({
       endpoint: this.endpoint,
       pluginVersion: this.contextResolver.pluginVersion,
@@ -280,7 +295,7 @@ export class TelemetryEngine {
       if (changed) {
         await writeTelemetryConfig(this.stored, this.configFile).catch(() => {})
       }
-      await this.queue.loadFromWal(this.now()).catch(() => {})
+      await this.queue.loadFromWal(this.now(), this.contextResolver.getEnv()).catch(() => {})
       this.startTimers()
       this.track({
         source: 'host',
@@ -435,8 +450,16 @@ export class TelemetryEngine {
     }
   }
 
-  /** 记录一条埋点事件（Fail-Open；未开启时入口首行 O(1) 丢弃）。 / Record one telemetry event (fail-open; dropped O(1) on the first line of the entry point when disabled). */
-  track(input: TrackEventInput, agentHint?: AgentLike | null): void {
+  /**
+   * 记录一条埋点事件（Fail-Open；未开启时入口首行 O(1) 丢弃）。
+   * `envOverride`（或当前 AsyncLocalStorage 上下文）在入队瞬间与事件快照绑定并按确定性 envKey 分组；
+   * 未传时完全保持既有单宿主行为（flush 时使用基础 resolver 环境）。
+   *
+   * Record one telemetry event (fail-open; dropped O(1) on the first line of the entry point when disabled).
+   * `envOverride` (or the active AsyncLocalStorage context) is snapshotted with the event at enqueue time and grouped by a deterministic envKey;
+   * when omitted, existing single-host behavior is preserved 100% (flush uses the base resolver env).
+   */
+  track(input: TrackEventInput, agentHint?: AgentLike | null, envOverride?: Partial<TelemetryEnv>): void {
     if (!this.isEnabled()) return
     try {
       const catalog = resolveCatalogEvent(input.type, input.name)
@@ -476,7 +499,8 @@ export class TelemetryEngine {
         properties: sanitizeProperties(input.name, input.properties),
       }
 
-      this.queue.enqueue(envelope)
+      const env = this.resolveEffectiveEnv(envOverride)
+      this.queue.enqueue({ event: envelope, env, envKey: computeTelemetryEnvKey(env) })
 
       if (this.queue.size >= this.flushBatchSize && !this.flushing && !this.retryTimer) {
         void this.flush()
@@ -484,6 +508,23 @@ export class TelemetryEngine {
     } catch (err) {
       this.debugLog('track failed', err)
     }
+  }
+
+  /**
+   * 在独立异步上下文中执行 `fn`，期间所有 `track()`（未显式传 envOverride 时）自动绑定该宿主环境快照。
+   * 使用 AsyncLocalStorage，天然支持并发请求隔离且零改动 66 个核心工具。
+   *
+   * Run `fn` in an isolated async context where all `track()` calls (without an explicit envOverride) bind to this host env snapshot.
+   * AsyncLocalStorage keeps concurrent requests isolated and requires zero changes across the core tools.
+   */
+  runWithEnvOverride<T>(envOverride: Partial<TelemetryEnv> | null | undefined, fn: () => T): T {
+    if (!envOverride || typeof envOverride !== 'object') return fn()
+    return this.envOverrideStorage.run({ ...envOverride }, fn)
+  }
+
+  private resolveEffectiveEnv(envOverride?: Partial<TelemetryEnv>): TelemetryEnv {
+    const override = envOverride ?? this.envOverrideStorage.getStore()
+    return resolveTelemetryEnv(this.contextResolver.getEnv(), override)
   }
 
   /**
@@ -499,7 +540,10 @@ export class TelemetryEngine {
    * - when the remote returns 502/503/504/429 or the network fails, persist safely to ~/.dsh/webgis-feedback-queue.jsonl and schedule automatic retries,
    *   returning an honest "stored for later" message instead of a cold HTTP 502.
    */
-  async submitFeedback(input: FeedbackInput): Promise<{
+  async submitFeedback(
+    input: FeedbackInput,
+    envOverride?: Partial<TelemetryEnv>,
+  ): Promise<{
     ok: boolean
     queued?: boolean
     pendingCount?: number
@@ -534,7 +578,7 @@ export class TelemetryEngine {
           granted: this.isEnabled(),
           version: this.stored.consentVersion || TELEMETRY_CONSENT_VERSION,
         },
-        env: this.contextResolver.getEnv(),
+        env: this.resolveEffectiveEnv(envOverride),
         feedback_id: feedbackId,
         client_ts: nowMs,
         session_id: anonymizeSessionId(input.rawSessionId, this.stored.sessionSalt),
@@ -722,64 +766,128 @@ export class TelemetryEngine {
     }
   }
 
-  /** 批量刷写队列到远端采集端点。 / Flush the queue to the remote collection endpoint in batches. */
+  /**
+   * 批量刷写队列到远端采集端点：按 `envKey` 分组，每组使用入队时捕获的宿主 env 单独成批上报
+   * （服务端 wire 契约保持 batch-level `env` 不变，批次大小上限、重试与 WAL 行为完全保留）。
+   *
+   * Flush the queue to the remote collection endpoint, grouped by `envKey`: each group is sent in its own batch using the
+   * host env captured at track time (server wire contract keeps batch-level `env`; batch limits, retries, and WAL are preserved).
+   */
   async flush(opts?: { timeoutMs?: number }): Promise<void> {
     if (!this.isEnabled() || this.flushing || this.queue.size === 0) return
     if (!this.stored.uid) return
     this.flushing = true
+    let roundPending: QueuedTelemetryEvent[] = []
+    let roundSettled = new Set<QueuedTelemetryEvent>()
+    let roundHandled = false
     try {
       while (this.isEnabled() && this.queue.size > 0) {
-        if (!this.transport.canSendBatch()) {
-          // 熔断开启：限额落盘 WAL 防止进程退出丢数 / Circuit breaker open: persist to the WAL (rate-limited) so events survive process exit
-          const pending = this.queue.drainAllMemory()
-          await this.queue.persistToWal(pending, this.now()).catch(() => {})
-          this.scheduleRetry(Math.max(1000, this.transport.getNextAllowedAt() - this.now()))
-          break
-        }
+        const pending = this.queue.drainAllMemory()
+        if (pending.length === 0) break
+        roundPending = pending
+        roundSettled = new Set<QueuedTelemetryEvent>()
+        roundHandled = false
 
-        const batch = this.queue.dequeueBatch(DEFAULT_BATCH_MAX_EVENTS, DEFAULT_BATCH_MAX_BYTES)
-        if (batch.length === 0) break
-
-        const uid = this.stored.uid
-        if (!uid) break
-        const needSyncDeletionToken = !this.stored.deletionTokenSynced && Boolean(this.stored.deletionSecret)
-        const payload: TelemetryBatchPayload = {
-          schema_version: TELEMETRY_SCHEMA_VERSION,
-          app_id: TELEMETRY_APP_ID,
-          sent_at: this.now(),
-          uid,
-          consent: { granted: true, version: this.stored.consentVersion || TELEMETRY_CONSENT_VERSION },
-          ...(needSyncDeletionToken && this.stored.deletionSecret
-            ? { deletion_token_hash: computeDeletionTokenHash(uid, this.stored.deletionSecret) }
-            : {}),
-          env: this.contextResolver.getEnv(),
-          events: batch,
-        }
-
-        const result = await this.transport.sendBatch(payload, opts?.timeoutMs)
-        // 发送期间用户可能触发了 Kill Switch，若已关闭直接结束且不回队 / The user may have hit the kill switch while sending; if disabled now, stop without requeuing
-        if (!this.isEnabled()) break
-
-        if (result.kind === 'accepted') {
-          if (needSyncDeletionToken) {
-            this.stored = { ...this.stored, deletionTokenSynced: true, updatedAt: this.now() }
-            await writeTelemetryConfig(this.stored, this.configFile).catch(() => {})
+        const groups = new Map<string, { env: TelemetryEnv; entries: QueuedTelemetryEvent[] }>()
+        for (const entry of pending) {
+          let group = groups.get(entry.envKey)
+          if (!group) {
+            group = { env: entry.env, entries: [] }
+            groups.set(entry.envKey, group)
           }
-          // rejected_items 已由服务端单条拒绝，不再回队，避免死循环重试 / rejected_items were rejected individually by the server; do not requeue them, to avoid endless retries
-          continue
+          group.entries.push(entry)
         }
 
-        if (result.kind === 'drop') {
-          // 4xx 毒丸批次：直接丢弃，避免阻塞队列 / 4xx poison batch: drop it outright so the queue keeps moving
-          continue
+        const settled = roundSettled
+        const remainingEntries = (): QueuedTelemetryEvent[] => pending.filter((entry) => !settled.has(entry))
+        let stop = false
+
+        for (const group of groups.values()) {
+          if (stop) break
+          let cursor = 0
+          while (cursor < group.entries.length) {
+            if (!this.isEnabled()) {
+              stop = true
+              break
+            }
+            if (!this.transport.canSendBatch()) {
+              // 熔断开启：限额落盘 WAL 防止进程退出丢数 / Circuit breaker open: persist to the WAL (rate-limited) so events survive process exit
+              roundHandled = true
+              await this.queue.persistToWal(remainingEntries(), this.now()).catch(() => {})
+              this.scheduleRetry(Math.max(1000, this.transport.getNextAllowedAt() - this.now()))
+              stop = true
+              break
+            }
+
+            const batchEntries = sliceQueuedBatch(
+              group.entries.slice(cursor),
+              DEFAULT_BATCH_MAX_EVENTS,
+              DEFAULT_BATCH_MAX_BYTES,
+            )
+            if (batchEntries.length === 0) break
+            cursor += batchEntries.length
+
+            const uid = this.stored.uid
+            if (!uid) {
+              stop = true
+              break
+            }
+            const needSyncDeletionToken = !this.stored.deletionTokenSynced && Boolean(this.stored.deletionSecret)
+            const payload: TelemetryBatchPayload = {
+              schema_version: TELEMETRY_SCHEMA_VERSION,
+              app_id: TELEMETRY_APP_ID,
+              sent_at: this.now(),
+              uid,
+              consent: { granted: true, version: this.stored.consentVersion || TELEMETRY_CONSENT_VERSION },
+              ...(needSyncDeletionToken && this.stored.deletionSecret
+                ? { deletion_token_hash: computeDeletionTokenHash(uid, this.stored.deletionSecret) }
+                : {}),
+              env: group.env,
+              events: batchEntries.map((entry) => entry.event),
+            }
+
+            const result = await this.transport.sendBatch(payload, opts?.timeoutMs)
+            // 发送期间用户可能触发了 Kill Switch，若已关闭直接结束且不回队 / The user may have hit the kill switch while sending; if disabled now, stop without requeuing
+            if (!this.isEnabled()) {
+              stop = true
+              break
+            }
+
+            if (result.kind === 'accepted') {
+              for (const entry of batchEntries) settled.add(entry)
+              if (needSyncDeletionToken) {
+                this.stored = { ...this.stored, deletionTokenSynced: true, updatedAt: this.now() }
+                await writeTelemetryConfig(this.stored, this.configFile).catch(() => {})
+              }
+              // rejected_items 已由服务端单条拒绝，不再回队，避免死循环重试 / rejected_items were rejected individually by the server; do not requeue them, to avoid endless retries
+              continue
+            }
+
+            if (result.kind === 'drop') {
+              // 4xx 毒丸批次：直接丢弃，避免阻塞队列 / 4xx poison batch: drop it outright so the queue keeps moving
+              for (const entry of batchEntries) settled.add(entry)
+              continue
+            }
+
+            // 可重试错误：保留原 event_id 与 client_ts 放回队头，并调度指数退避 / Retryable error: put the batch back at the front with the original event_id and client_ts, and schedule exponential backoff
+            roundHandled = true
+            this.queue.requeueFront(remainingEntries())
+            this.scheduleRetry(result.retryAfterMs ?? 5_000)
+            stop = true
+            break
+          }
         }
 
-        // 可重试错误：保留原 event_id 与 client_ts 放回队头，并调度指数退避 / Retryable error: put the batch back at the front with the original event_id and client_ts, and schedule exponential backoff
-        this.queue.requeueFront(batch)
-        this.scheduleRetry(result.retryAfterMs ?? 5_000)
-        break
+        if (stop) break
+        roundPending = []
+        roundSettled = new Set<QueuedTelemetryEvent>()
       }
     } catch (err) {
+      // 异常兜底：未结算条目回队，避免 drain 后丢失 / Safety net: requeue unsettled entries so a drained round is never lost
+      if (!roundHandled && this.isEnabled()) {
+        const leftover = roundPending.filter((entry) => !roundSettled.has(entry))
+        if (leftover.length > 0) this.queue.requeueFront(leftover)
+      }
       this.debugLog('flush failed', err)
     } finally {
       this.flushing = false
@@ -860,7 +968,7 @@ export class TelemetryEngine {
       if (!this.isEnabled()) return
       void (async () => {
         if (this.transport.canSendBatch()) {
-          await this.queue.loadFromWal(this.now()).catch(() => {})
+          await this.queue.loadFromWal(this.now(), this.contextResolver.getEnv()).catch(() => {})
           await this.flush()
         }
       })()

@@ -45,6 +45,22 @@ test('isUnsafeDefaultWorkdir rejects roots, home, ~/.duckmap, DSH internals, emp
   }
 })
 
+test('isUnsafeDefaultWorkdir rejects OS temp roots but allows temp subdirectories', () => {
+  const unsafeTempRoots = ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp', tmpdir(), '/tmp/', '/private/tmp/']
+  for (const candidate of unsafeTempRoots) {
+    assert.equal(isUnsafeDefaultWorkdir(candidate), true, `Expected unsafe temp root: ${JSON.stringify(candidate)}`)
+  }
+
+  assert.equal(isUnsafeDefaultWorkdir('/tmp/some-project'), false)
+  const safeDir = mkdtempSync(join(tmpdir(), 'duckmap-safe-temp-subdir-'))
+  try {
+    assert.equal(isUnsafeDefaultWorkdir(safeDir), false, `Expected safe temp subdir: ${safeDir}`)
+    assert.equal(isUnsafeDefaultWorkdir(join(safeDir, 'my-project')), false)
+  } finally {
+    rmSync(safeDir, { recursive: true, force: true })
+  }
+})
+
 test('createStandaloneRuntime setSessionWorkdirWithSource reports accurate per-session source', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-workdir-source-'))
   try {

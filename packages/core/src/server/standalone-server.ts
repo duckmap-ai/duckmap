@@ -33,11 +33,24 @@ const MIME_BY_EXT: Record<string, string> = {
   '.ico': 'image/x-icon',
 }
 
+export type PreRequestHandler = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  app: DuckMapApp,
+) => boolean | Promise<boolean>
+
 export interface StandaloneServerOptions extends CreateDuckMapAppOptions {
   host?: string
   port?: number
   /** 可选前端静态包目录（指向 `@duckmap/web-ui/dist-spa`）。 */
   spaDir?: string
+  /**
+   * 路由前置钩子：在 `/webgis/*` 会话白名单校验、脱水唤醒与启停门禁之前执行。
+   * 返回 `true` 表示请求已被钩子完整处理，不再转交 `app.handleHttpRequest`；
+   * 返回 `false`（或未提供）时保持原有路由行为完全不变。
+   */
+  preRequestHandler?: PreRequestHandler
 }
 
 export interface StandaloneDuckMapServer {
@@ -93,28 +106,60 @@ export async function startStandaloneDuckMapServer(
   const spaRoot = opts.spaDir ? resolve(opts.spaDir) : null
   const app = createDuckMapApp(opts)
 
+  const preRequestHandler = opts.preRequestHandler
   const server = createServer((req, res) => {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
-    if (pathname === '/webgis' || pathname.startsWith('/webgis/')) {
-      void app.handleHttpRequest(req, res).catch((err) => {
-        if (!res.headersSent) {
-          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-          res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }))
-        }
-      })
+    const dispatch = () => {
+      if (pathname === '/webgis' || pathname.startsWith('/webgis/')) {
+        void app.handleHttpRequest(req, res).catch((err) => {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
+            res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+          }
+        })
+        return
+      }
+      if (spaRoot) {
+        void serveSpaAsset(spaRoot, req, res).catch(() => {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+            res.end('Internal server error')
+          }
+        })
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ ok: true, service: 'duckmap-core', apiPrefix: '/webgis' }))
+    }
+    if (!preRequestHandler) {
+      dispatch()
       return
     }
-    if (spaRoot) {
-      void serveSpaAsset(spaRoot, req, res).catch(() => {
-        if (!res.headersSent) {
-          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-          res.end('Internal server error')
-        }
-      })
+    let early: boolean | Promise<boolean>
+    try {
+      early = preRequestHandler(req, res, pathname, app)
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+      }
       return
     }
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ ok: true, service: 'duckmap-core', apiPrefix: '/webgis' }))
+    if (early === true) return
+    if (typeof early === 'boolean') {
+      dispatch()
+      return
+    }
+    void early.then((handled) => {
+      if (!handled) dispatch()
+    }).catch((err) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+      } else if (!res.writableEnded) {
+        res.end()
+      }
+    })
   })
 
   await new Promise<void>((resolveListen, rejectListen) => {

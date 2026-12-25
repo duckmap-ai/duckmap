@@ -9,7 +9,7 @@
  *
  * 宿主无关的工作区目录校验类型与安全辅助函数（零 Cordis / DSH 运行时依赖）。
  */
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, parse as parsePath, relative, resolve as resolvePath } from 'node:path'
 import type { HostRuntime } from './runtime/host-runtime.js'
 
@@ -60,6 +60,7 @@ export function isInternalDshDir(candidate: string): boolean {
  * 判断候选路径是否是不安全的“默认工作区”：
  * - 空字符串 / 相对路径；
  * - 文件系统根目录（`/`、Windows 盘符根如 `C:\`）；
+ * - OS 临时目录根（`/tmp`、`/private/tmp`、`/var/tmp`、`/private/var/tmp`、`tmpdir()`；仅精确匹配，允许其子目录）；
  * - 用户主目录本身（`resolve(candidate) === resolve(homedir())`）；
  * - `~/.duckmap` 及其任意子目录；
  * - DSH 内部目录（`isInternalDshDir`）。
@@ -79,6 +80,17 @@ export function isUnsafeDefaultWorkdir(candidate: string): boolean {
     return true
   }
   if (resolved === parsePath(resolved).root) return true
+  // OS 临时目录根（仅精确匹配）：如 macOS Gemini Desktop 会以 `/private/tmp` 作为默认 cwd；
+  // 但子目录（如 `/tmp/my-project`、mkdtempSync() 目录）仍是合法工作区，不得拒绝。
+  const tempRoots = ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp']
+  try {
+    tempRoots.push(tmpdir())
+  } catch {
+    // 忽略 tmpdir() 异常
+  }
+  for (const tempRoot of tempRoots) {
+    if (resolved === resolvePath(tempRoot)) return true
+  }
   const home = resolvePath(homedir())
   if (resolved === home) return true
   const duckmapHome = resolvePath(home, '.duckmap')

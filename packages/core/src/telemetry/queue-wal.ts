@@ -24,7 +24,8 @@ import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { dirname } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { DEFAULT_TELEMETRY_FEEDBACK_WAL_FILE, DEFAULT_TELEMETRY_WAL_FILE } from './config-store.js'
-import type { TelemetryEventEnvelope, TelemetryFeedbackPayload } from './types.js'
+import { computeTelemetryEnvKey, isTelemetryEnvLike } from './env.js'
+import type { TelemetryEnv, TelemetryEventEnvelope, TelemetryFeedbackPayload } from './types.js'
 
 export const DEFAULT_MEMORY_LIMIT = 200
 export const DEFAULT_WAL_MAX_EVENTS = 500
@@ -33,6 +34,13 @@ export const DEFAULT_BATCH_MAX_EVENTS = 50
 export const DEFAULT_BATCH_MAX_BYTES = 60 * 1024
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
 
+/** 队列条目：事件本体 + 入队时捕获的宿主环境快照（保证多宿主共享进程下不回填/串味）。 / Queue entry: event plus the host env snapshot captured at track time (prevents cross-host contamination in a shared process). */
+export interface QueuedTelemetryEvent {
+  event: TelemetryEventEnvelope
+  env: TelemetryEnv
+  envKey: string
+}
+
 export interface QueueWalOptions {
   walFile?: string
   memoryLimit?: number
@@ -40,12 +48,31 @@ export interface QueueWalOptions {
   walMaxBytes?: number
 }
 
+/** 从队首切出满足事件条数与未压缩字节上限的一批条目。 / Take a batch from the queue head within the event-count and uncompressed-byte limits. */
+export function sliceQueuedBatch(
+  entries: readonly QueuedTelemetryEvent[],
+  maxEvents: number = DEFAULT_BATCH_MAX_EVENTS,
+  maxBytes: number = DEFAULT_BATCH_MAX_BYTES,
+): QueuedTelemetryEvent[] {
+  if (entries.length === 0) return []
+  const batch: QueuedTelemetryEvent[] = []
+  let bytes = 2 // '[]'
+  for (const entry of entries) {
+    if (batch.length >= maxEvents) break
+    const itemBytes = Buffer.byteLength(JSON.stringify(entry.event), 'utf8') + (batch.length > 0 ? 1 : 0)
+    if (batch.length > 0 && bytes + itemBytes > maxBytes) break
+    batch.push(entry)
+    bytes += itemBytes
+  }
+  return batch
+}
+
 export class TelemetryQueueWal {
   private readonly walFile: string
   private readonly memoryLimit: number
   private readonly walMaxEvents: number
   private readonly walMaxBytes: number
-  private buffer: TelemetryEventEnvelope[] = []
+  private buffer: QueuedTelemetryEvent[] = []
   private dropped = 0
 
   constructor(opts: QueueWalOptions = {}) {
@@ -64,37 +91,29 @@ export class TelemetryQueueWal {
   }
 
   /** 入队单条事件；超限时丢弃最旧事件。 / Enqueue one event, dropping the oldest when over the limit. */
-  enqueue(event: TelemetryEventEnvelope): void {
+  enqueue(entry: QueuedTelemetryEvent): void {
     if (this.buffer.length >= this.memoryLimit) {
       this.buffer.shift()
       this.dropped++
     }
-    this.buffer.push(event)
+    this.buffer.push(entry)
   }
 
   /** 取出满足条数与未压缩字节上限的一批事件（保留 FIFO 顺序）。 / Take a batch within the event-count and uncompressed-byte limits, preserving FIFO order. */
   dequeueBatch(
     maxEvents: number = DEFAULT_BATCH_MAX_EVENTS,
     maxBytes: number = DEFAULT_BATCH_MAX_BYTES,
-  ): TelemetryEventEnvelope[] {
+  ): QueuedTelemetryEvent[] {
     if (this.buffer.length === 0) return []
-    const batch: TelemetryEventEnvelope[] = []
-    let bytes = 2 // '[]'
-    while (this.buffer.length > 0 && batch.length < maxEvents) {
-      const next = this.buffer[0]!
-      const itemBytes = Buffer.byteLength(JSON.stringify(next), 'utf8') + (batch.length > 0 ? 1 : 0)
-      if (batch.length > 0 && bytes + itemBytes > maxBytes) break
-      this.buffer.shift()
-      batch.push(next)
-      bytes += itemBytes
-    }
+    const batch = sliceQueuedBatch(this.buffer, maxEvents, maxBytes)
+    if (batch.length > 0) this.buffer.splice(0, batch.length)
     return batch
   }
 
   /** 重试回队：放回队头（保留原 event_id 与 client_ts，保证跨日分区幂等），超限裁剪最旧。 / Retry requeue: push back to the front (keeping event_id and client_ts so cross-day partitions stay idempotent), trimming the oldest on overflow. */
-  requeueFront(events: readonly TelemetryEventEnvelope[]): void {
-    if (events.length === 0) return
-    const merged = [...events, ...this.buffer]
+  requeueFront(entries: readonly QueuedTelemetryEvent[]): void {
+    if (entries.length === 0) return
+    const merged = [...entries, ...this.buffer]
     if (merged.length > this.memoryLimit) {
       const overflow = merged.length - this.memoryLimit
       this.dropped += overflow
@@ -105,7 +124,7 @@ export class TelemetryQueueWal {
   }
 
   /** 取出全部内存事件（用于落盘 WAL）。 / Drain all in-memory events (for persisting to the WAL). */
-  drainAllMemory(): TelemetryEventEnvelope[] {
+  drainAllMemory(): QueuedTelemetryEvent[] {
     const all = this.buffer
     this.buffer = []
     return all
@@ -118,7 +137,7 @@ export class TelemetryQueueWal {
   }
 
   /** 将内存事件追加合并落盘至受限 WAL（保留最新 <=500 条且 <=512KB）。 / Append and merge in-memory events into the bounded WAL (keeping the newest <=500 events and <=512KB). */
-  async persistToWal(extraEvents: readonly TelemetryEventEnvelope[] = [], nowMs: number = Date.now()): Promise<void> {
+  async persistToWal(extraEvents: readonly QueuedTelemetryEvent[] = [], nowMs: number = Date.now()): Promise<void> {
     const existing = await this.readWalRaw(nowMs)
     const combined = [...existing, ...extraEvents]
     if (combined.length === 0) {
@@ -131,7 +150,7 @@ export class TelemetryQueueWal {
     const lines: string[] = []
     let totalBytes = 0
     for (let i = sliced.length - 1; i >= 0; i--) {
-      const line = `${JSON.stringify(sliced[i])}\n`
+      const line = `${JSON.stringify({ env_key: sliced[i]!.envKey, env: sliced[i]!.env, event: sliced[i]!.event })}\n`
       const len = Buffer.byteLength(line, 'utf8')
       if (totalBytes + len > this.walMaxBytes) break
       lines.push(line)
@@ -152,9 +171,9 @@ export class TelemetryQueueWal {
     }
   }
 
-  /** 启动恢复 WAL 中未过期的事件到内存队列，并清理已加载的 WAL 文件。 / On startup, restore unexpired WAL events into the memory queue and clean up the loaded WAL file. */
-  async loadFromWal(nowMs: number = Date.now()): Promise<number> {
-    const items = await this.readWalRaw(nowMs)
+  /** 启动恢复 WAL 中未过期的事件到内存队列，并清理已加载的 WAL 文件。兼容旧版裸事件行（回填 fallbackEnv）。 / On startup, restore unexpired WAL events into the memory queue and clean up the loaded WAL file; legacy bare-event lines are backfilled with fallbackEnv. */
+  async loadFromWal(nowMs: number = Date.now(), fallbackEnv?: TelemetryEnv): Promise<number> {
+    const items = await this.readWalRaw(nowMs, fallbackEnv)
     await unlink(this.walFile).catch(() => {})
     if (items.length === 0) return 0
     // 若 WAL 超出内存上限，保留最新的 memoryLimit 条并把其余写回 WAL / If the WAL exceeds the memory limit, keep the newest memoryLimit entries and write the rest back to the WAL
@@ -169,25 +188,39 @@ export class TelemetryQueueWal {
     return items.length
   }
 
-  private async readWalRaw(nowMs: number): Promise<TelemetryEventEnvelope[]> {
+  private async readWalRaw(nowMs: number, fallbackEnv?: TelemetryEnv): Promise<QueuedTelemetryEvent[]> {
     try {
       const raw = await readFile(this.walFile, 'utf8')
-      const out: TelemetryEventEnvelope[] = []
+      const out: QueuedTelemetryEvent[] = []
       const minTs = nowMs - SEVEN_DAYS_MS
       for (const line of raw.split('\n')) {
         const trimmed = line.trim()
         if (!trimmed) continue
         try {
-          const ev = JSON.parse(trimmed) as Partial<TelemetryEventEnvelope>
+          const parsed = JSON.parse(trimmed) as Record<string, unknown>
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+          const wrapped = 'event' in parsed
+          const ev = (wrapped ? parsed.event : parsed) as Partial<TelemetryEventEnvelope> | undefined
           if (
-            typeof ev.event_id === 'string' &&
-            typeof ev.event_name === 'string' &&
-            typeof ev.client_ts === 'number' &&
-            Number.isFinite(ev.client_ts) &&
-            ev.client_ts >= minTs
+            !ev
+            || typeof ev !== 'object'
+            || typeof ev.event_id !== 'string'
+            || typeof ev.event_name !== 'string'
+            || typeof ev.client_ts !== 'number'
+            || !Number.isFinite(ev.client_ts)
+            || ev.client_ts < minTs
           ) {
-            out.push(ev as TelemetryEventEnvelope)
+            continue
           }
+          const envCandidate = wrapped ? parsed.env : undefined
+          let env: TelemetryEnv | null = isTelemetryEnvLike(envCandidate) ? envCandidate : null
+          if (!env && fallbackEnv) env = fallbackEnv
+          if (!env) continue
+          out.push({
+            event: ev as TelemetryEventEnvelope,
+            env,
+            envKey: computeTelemetryEnvKey(env),
+          })
         } catch {
           // 跳过损坏行 / Skip corrupted lines
         }

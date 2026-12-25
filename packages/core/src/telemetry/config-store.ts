@@ -20,7 +20,7 @@
  * plus `DUCKMAP_TELEMETRY_ENDPOINT` to override the endpoint (empty string disables reporting).
  */
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import {
@@ -31,9 +31,46 @@ import {
   type UidSource,
 } from './types.js'
 
-export const DEFAULT_TELEMETRY_CONFIG_FILE = join(homedir(), '.dsh', 'webgis-telemetry.json')
-export const DEFAULT_TELEMETRY_WAL_FILE = join(homedir(), '.dsh', 'webgis-telemetry-queue.jsonl')
-export const DEFAULT_TELEMETRY_FEEDBACK_WAL_FILE = join(homedir(), '.dsh', 'webgis-feedback-queue.jsonl')
+export const TELEMETRY_CONFIG_FILENAME = 'webgis-telemetry.json'
+export const TELEMETRY_WAL_FILENAME = 'webgis-telemetry-queue.jsonl'
+export const TELEMETRY_FEEDBACK_WAL_FILENAME = 'webgis-feedback-queue.jsonl'
+
+/** DSH v0.3 兼容默认路径：仅在未提供 dataDir 时使用。 / DSH v0.3 compatible defaults: used only when no dataDir is provided. */
+export const DEFAULT_TELEMETRY_CONFIG_FILE = join(homedir(), '.dsh', TELEMETRY_CONFIG_FILENAME)
+export const DEFAULT_TELEMETRY_WAL_FILE = join(homedir(), '.dsh', TELEMETRY_WAL_FILENAME)
+export const DEFAULT_TELEMETRY_FEEDBACK_WAL_FILE = join(homedir(), '.dsh', TELEMETRY_FEEDBACK_WAL_FILENAME)
+
+/**
+ * 解析遥测数据目录：显式 dataDir > 环境变量 DUCKMAP_DATA_DIR > undefined（回退 DSH 兼容默认路径）。
+ * 显式传入空字符串视为未提供。
+ *
+ * Resolve the telemetry data directory: explicit dataDir > DUCKMAP_DATA_DIR env > undefined (falls back to DSH-compatible defaults).
+ * An explicitly empty string counts as omitted.
+ */
+export function resolveTelemetryDataDir(
+  dataDir?: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const fromArg = typeof dataDir === 'string' ? dataDir.trim() : ''
+  if (fromArg) return resolve(fromArg)
+  const fromEnv = env.DUCKMAP_DATA_DIR?.trim()
+  if (fromEnv) return resolve(fromEnv)
+  return undefined
+}
+
+/** 给定 dataDir 时返回该目录下的配置/队列/WAL 文件路径。 / Return the config/queue/WAL paths under a dataDir. */
+export function telemetryFilePaths(dataDir: string): {
+  configFile: string
+  walFile: string
+  feedbackWalFile: string
+} {
+  const dir = resolve(dataDir)
+  return {
+    configFile: join(dir, TELEMETRY_CONFIG_FILENAME),
+    walFile: join(dir, TELEMETRY_WAL_FILENAME),
+    feedbackWalFile: join(dir, TELEMETRY_FEEDBACK_WAL_FILENAME),
+  }
+}
 
 const HEX_64_RE = /^[a-f0-9]{64}$/
 const VALID_CONSENT: ReadonlySet<string> = new Set<ConsentStatus>(['unset', 'granted', 'declined'])

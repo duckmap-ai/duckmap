@@ -12,9 +12,9 @@
  */
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir, totalmem } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   createDefaultTelemetryContextResolver,
@@ -30,6 +30,8 @@ import {
   type WorkDirSource,
 } from '@duckmap/core'
 import { DUCKMAP_MCP_VERSION } from './version.js'
+import type { McpToolProfile } from './profiles.js'
+import { deriveCandidateWorkdir, normalizeSafeWorkdir } from './workspace-utils.js'
 
 /** 将全部 Core 日志安全定向到 stderr，防止污染 MCP STDIO JSON-RPC 通道。 */
 export function createStderrLogger(verbose = false): HostLogger {
@@ -158,6 +160,8 @@ export interface McpWorkbenchOptions {
   /** 默认工作区目录；传 `null` 时禁用静态回退（必须由宿主上下文或客户端 cwd 绑定，如 DSH MCP 桥接）。 */
   workdir?: string | null
   dataDir?: string
+  /** MCP 工具档位：full（全部工具，默认）或 lite（16 个高频工具）。 / MCP tool profile: full (default) or lite (16 high-frequency tools). */
+  profile?: McpToolProfile
   /** 显式会话 ID；未传时按 `DUCKMAP_SESSION_ID` > 高熵随机 `mcp-<12位hex>` 自动生成，避免多会话默认撞车。 */
   sessionId?: string
   lang?: 'zh' | 'en'
@@ -205,6 +209,8 @@ export interface McpWorkbenchHandle {
   /** 当前 Agent 活跃会话的工作台 URL（宿主未显式指定时使用其 preferredSurface，默认 desktop）。 */
   readonly workbenchUrl: string
   readonly memoryLimit: string
+  /** DuckMap 数据根目录（`~/.duckmap` 或 `--data-dir`），用于未绑定会话的导出图兜底落盘等。 */
+  readonly dataDir: string
   getActiveSessionId(): string
   /** 按承载形态生成桌面独立版或内嵌精简版工作台 URL（可指定目标 sessionId；未显式传 mode 时使用宿主 preferredSurface）。 */
   getWorkbenchUrl(opts?: { sessionId?: string; mode?: WorkbenchSurfaceMode; topbar?: boolean; theme?: 'light' | 'dark' }): string
@@ -328,7 +334,8 @@ export async function startMcpWorkbench(
   const portCandidates = resolvePortCandidates(opts.port)
   const resumeId = opts.resumeSessionId?.trim() || undefined
   const initialSessionId = resolveMcpSessionId(opts.sessionId ?? resumeId)
-  const dataDir = opts.dataDir ?? join(homedir(), '.duckmap')
+  const envDataDir = process.env.DUCKMAP_DATA_DIR?.trim()
+  const dataDir = opts.dataDir ?? (envDataDir ? resolve(envDataDir) : join(homedir(), '.duckmap'))
   // 隐式默认 cwd 仅在安全时作为兜底；显式传入的 `--workdir` 始终保留为静态回退。
   const fallbackWorkdir: string | null = opts.workdir === undefined
     ? (isUnsafeDefaultWorkdir(process.cwd()) ? null : resolve(process.cwd()))
@@ -357,17 +364,6 @@ export async function startMcpWorkbench(
   const getActiveSessionId = (): string =>
     server?.app.sessionRegistry.activeSessionId ?? initialSessionId
 
-  const normalizeSafeWorkdir = (raw: string | null | undefined): string | null => {
-    const trimmed = typeof raw === 'string' ? raw.trim() : ''
-    if (!trimmed) return null
-    if (isUnsafeDefaultWorkdir(trimmed)) return null
-    try {
-      return resolve(trimmed)
-    } catch {
-      return null
-    }
-  }
-
   const resolveWorkdirForSession = (sessionId?: string): ResolvedWorkDir | null => {
     const sid = sessionId?.trim() || getActiveSessionId()
     const explicit = sessionExplicitWorkdirs.get(sid)
@@ -379,33 +375,6 @@ export async function startMcpWorkbench(
     }
     if (fallbackWorkdir) return { dir: fallbackWorkdir, source: 'default-directory' }
     return null
-  }
-
-  const deriveCandidateWorkdir = (filePath: string): string | null => {
-    let raw = typeof filePath === 'string' ? filePath.trim() : ''
-    if (!raw) return null
-    if (/^file:\/\//i.test(raw)) {
-      try {
-        raw = fileURLToPath(raw)
-      } catch {
-        return null
-      }
-    } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
-      return null
-    }
-    if (raw === '~') return null
-    if (raw.startsWith('~/') || raw.startsWith('~\\')) raw = join(homedir(), raw.slice(2))
-    if (!isAbsolute(raw) && !/^[a-zA-Z]:[\\/]/.test(raw)) return null
-    try {
-      const resolvedFile = resolve(raw)
-      if (!existsSync(resolvedFile)) return null
-      const parentDir = dirname(resolvedFile)
-      if (!parentDir || !existsSync(parentDir) || !statSync(parentDir).isDirectory()) return null
-      if (isUnsafeDefaultWorkdir(parentDir)) return null
-      return resolve(parentDir)
-    } catch {
-      return null
-    }
   }
 
   const resolveUrlCwd = (sessionId?: string): string | undefined => {
@@ -500,6 +469,7 @@ export async function startMcpWorkbench(
     server: srv,
     instanceId: srv.app.instanceId,
     memoryLimit,
+    dataDir,
     get sessionId() {
       return getActiveSessionId()
     },

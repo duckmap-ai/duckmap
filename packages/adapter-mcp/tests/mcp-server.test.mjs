@@ -10,17 +10,38 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createDuckMapMcpServer, DUCKMAP_MCP_VERSION } from '../dist/mcp-server.js'
 
+// 测试隔离：本文件默认强制禁用遥测，绝不向生产端点发送任何数据。
+// 仅下方显式遥测测试会在 finally 中保存/恢复环境并指向本机 127.0.0.1 临时采集器。
+process.env.DUCKMAP_TELEMETRY_DISABLED = '1'
+
 // 1x1 transparent PNG data URL for verifying native MCP image return
 const TINY_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+
+async function waitForCondition(check, timeoutMs = 5000, label = 'condition') {
+  const startedAt = Date.now()
+  let lastError = null
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      const value = await check()
+      if (value) return value
+    } catch (err) {
+      lastError = err
+    }
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 25))
+  }
+  throw new Error(`Timed out waiting for ${label}${lastError ? ` (${lastError.message})` : ''}`)
+}
 
 test('duckmap-mcp STDIO server works end-to-end with an official MCP client (tools, resources, prompts, live SPA, native image)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-mcp-e2e-'))
@@ -29,7 +50,7 @@ test('duckmap-mcp STDIO server works end-to-end with an official MCP client (too
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [cliPath, '--no-open', '--port', '0', '--workdir', dir, '--data-dir', dir, '--session', 'mcp-e2e'],
-    env: { ...process.env, DUCKMAP_EXTENSIONS: '' },
+    env: { ...process.env, DUCKMAP_EXTENSIONS: '', DUCKMAP_TELEMETRY_DISABLED: '1' },
     stderr: 'pipe',
   })
 
@@ -173,6 +194,55 @@ test('duckmap-mcp STDIO server works end-to-end with an official MCP client (too
     assert.ok(imageBlock, 'Expected native MCP image content block')
     assert.equal(imageBlock.mimeType, 'image/png')
     assert.ok(imageBlock.data.length > 20)
+    const imgMeta = JSON.parse(imgCall.content.find((c) => c.type === 'text').text)
+    assert.equal(imgMeta.savedPath, join(dir, 'maps', '.exports', 'latest.png'))
+    assert.equal(readFileSync(imgMeta.savedPath).toString(), Buffer.from(imageBlock.data, 'base64').toString())
+  } finally {
+    await client.close().catch(() => {})
+    await transport.close().catch(() => {})
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('in-process --no-daemon webgis_get_export_image persists savedPath under dataDir for unbound sessions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'duckmap-mcp-inproc-savedpath-'))
+  const dataDir = join(dir, 'data')
+  const cliPath = resolve(import.meta.dirname, '../dist/cli.js')
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [cliPath, '--no-open', '--no-daemon', '--dynamic-workdir', '--port', '0', '--data-dir', dataDir, '--session', 'inproc-export'],
+    env: { ...process.env, DUCKMAP_EXTENSIONS: '', DUCKMAP_TELEMETRY_DISABLED: '1' },
+    stderr: 'pipe',
+  })
+  const client = new Client({ name: 'inproc-savedpath-client', version: '1.0.0' }, { capabilities: {} })
+  try {
+    await client.connect(transport)
+    const urlRes = await client.readResource({ uri: 'duckmap://workbench/url' })
+    const origin = new URL(urlRes.contents[0].text).origin
+
+    const uploadResp = await fetch(`${origin}/webgis/export-image?session=inproc-export`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        dataUrl: TINY_PNG_DATA_URL,
+        width: 3,
+        height: 4,
+        title: 'In-process Export',
+      }),
+    })
+    assert.equal(uploadResp.status, 200)
+
+    const imgCall = await client.callTool({ name: 'webgis_get_export_image', arguments: {} })
+    assert.notEqual(imgCall.isError, true)
+    const imageBlock = imgCall.content.find((c) => c.type === 'image')
+    assert.ok(imageBlock, 'Expected native MCP image content block')
+    assert.equal(imageBlock.mimeType, 'image/png')
+    const meta = JSON.parse(imgCall.content.find((c) => c.type === 'text').text)
+    assert.equal(meta.ok, true)
+    assert.equal(meta.title, 'In-process Export')
+    const expectedPath = join(dataDir, 'exports', 'inproc-export', 'latest.png')
+    assert.equal(meta.savedPath, expectedPath)
+    assert.equal(readFileSync(expectedPath).toString('base64'), TINY_PNG_DATA_URL.split(',')[1])
   } finally {
     await client.close().catch(() => {})
     await transport.close().catch(() => {})
@@ -233,6 +303,166 @@ test('duckmap-mcp captures initialize clientInfo into telemetry surface/host ide
   }
 })
 
+test('duckmap-mcp in-process tool.invoked telemetry reports status, error_code, session, model, and host env to a loopback collector', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'duckmap-mcp-inproc-telemetry-'))
+  const dataDir = join(root, 'data')
+  mkdirSync(dataDir, { recursive: true })
+  const uid = 'a1b2c3d4'.repeat(8)
+  const requests = []
+  const collector = createHttpServer((req, res) => {
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      let buf = Buffer.concat(chunks)
+      if (String(req.headers['content-encoding'] ?? '').toLowerCase().includes('gzip')) {
+        buf = gunzipSync(buf)
+      }
+      try {
+        requests.push(JSON.parse(buf.toString('utf8')))
+      } catch {
+        // ignore malformed payloads
+      }
+      res.writeHead(202, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, accepted: 1 }))
+    })
+  })
+  await new Promise((resolveListen, rejectListen) => {
+    collector.once('error', rejectListen)
+    collector.listen(0, '127.0.0.1', resolveListen)
+  })
+  const collectorPort = collector.address().port
+  const endpoint = `http://127.0.0.1:${collectorPort}`
+  assert.match(endpoint, /^http:\/\/127\.0\.0\.1:/, 'telemetry collector must be loopback-only')
+  writeFileSync(
+    join(dataDir, 'webgis-telemetry.json'),
+    JSON.stringify({
+      enabled: true,
+      consentStatus: 'granted',
+      consentVersion: '2.0',
+      uid,
+      uidAlgoVersion: 1,
+      uidSource: 'machine-id',
+      resetEpoch: 0,
+      sessionSalt: 'b'.repeat(64),
+      deletionSecret: 'c'.repeat(64),
+      deletionTokenSynced: true,
+      noticeAcknowledgedVersion: '1.0',
+      endpoint,
+      updatedAt: 1,
+    }),
+  )
+  const envKeys = ['DUCKMAP_TELEMETRY_DISABLED', 'DUCKMAP_TELEMETRY', 'DO_NOT_TRACK', 'DUCKMAP_TELEMETRY_ENDPOINT']
+  const savedEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]))
+  delete process.env.DUCKMAP_TELEMETRY_DISABLED
+  delete process.env.DUCKMAP_TELEMETRY
+  delete process.env.DO_NOT_TRACK
+  process.env.DUCKMAP_TELEMETRY_ENDPOINT = endpoint
+  let instance = null
+  let client = null
+  try {
+    instance = await createDuckMapMcpServer({
+      port: 0,
+      workdir: root,
+      dataDir,
+      sessionId: 'mcp-inproc-telemetry',
+      autoOpen: false,
+    })
+    const telemetry = instance.workbench.server.app.telemetry
+    await waitForCondition(
+      () => telemetry.isEnabled() && telemetry.getDebugStats().queueSize >= 1,
+      5000,
+      'in-process telemetry initialized with lifecycle event',
+    )
+    await telemetry.flush()
+    await waitForCondition(() => requests.length >= 1, 3000, 'initial lifecycle batch')
+    requests.length = 0
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await instance.mcpServer.connect(serverTransport)
+    client = new Client({ name: 'Claude Code', version: '2.3.4' }, { capabilities: {} })
+    await client.connect(clientTransport)
+
+    const hostContext = { modelProvider: 'anthropic', modelName: 'test-model' }
+    const okRes = await client.callTool({
+      name: 'webgis_list_layers',
+      arguments: { __duckmapHostContext: hostContext },
+    })
+    assert.notEqual(okRes.isError, true)
+
+    const mismatchRes = await client.callTool({
+      name: 'webgis_open_workbench',
+      arguments: { sessionId: 'ghost-session', __duckmapHostContext: hostContext },
+    })
+    assert.equal(mismatchRes.isError, true)
+    assert.equal(JSON.parse(mismatchRes.content[0].text).code, 'SESSION_MISMATCH')
+
+    const invalidNavRes = await client.callTool({
+      name: 'webgis_navigate',
+      arguments: { lng: 999, lat: 95, __duckmapHostContext: hostContext },
+    })
+    assert.equal(invalidNavRes.isError, true)
+
+    await waitForCondition(() => telemetry.getDebugStats().queueSize >= 3, 5000, 'three tool.invoked events queued')
+    await telemetry.flush()
+    await waitForCondition(() => {
+      const count = requests.reduce((n, batch) => n + (Array.isArray(batch.events) ? batch.events.length : 0), 0)
+      return count >= 3
+    }, 5000, 'three tool.invoked events collected')
+
+    const collected = []
+    for (const batch of requests) {
+      for (const event of batch.events ?? []) collected.push({ event, env: batch.env })
+    }
+    const toolEvents = collected.filter(({ event }) => event.event_name === 'tool.invoked')
+    assert.equal(toolEvents.length, 3, 'exactly one event per executed tool call')
+    for (const batch of requests) {
+      assert.equal(batch.env.surface, 'mcp')
+      assert.equal(batch.env.host_name, 'Claude-Code')
+      assert.match(batch.env.plugin_version, /^\d+\.\d+\.\d+/)
+    }
+    const byTool = new Map(toolEvents.map((item) => [item.event.properties?.tool_name, item]))
+
+    const success = byTool.get('webgis_list_layers')
+    assert.ok(success, 'missing success event for webgis_list_layers')
+    assert.equal(success.event.event_type, 'tool')
+    assert.equal(success.event.status, 'ok')
+    assert.equal(success.event.error_code, null)
+    assert.equal(success.event.properties.dispatch_mode, 'in_process')
+    assert.equal(success.event.properties.result_ok, true)
+    assert.ok(Number.isInteger(success.event.duration_ms) && success.event.duration_ms >= 0)
+    assert.ok(typeof success.event.session_id === 'string' && success.event.session_id.length > 0)
+    assert.equal(success.event.model_provider, 'anthropic')
+    assert.equal(success.event.model_name, 'test-model')
+    assert.equal(success.env.surface, 'mcp')
+    assert.equal(success.env.host_name, 'Claude-Code')
+    assert.match(success.env.plugin_version, /^\d+\.\d+\.\d+/)
+
+    const mismatch = byTool.get('webgis_open_workbench')
+    assert.ok(mismatch, 'missing failure event for webgis_open_workbench')
+    assert.equal(mismatch.event.status, 'error')
+    assert.equal(mismatch.event.properties.result_ok, false)
+    assert.equal(mismatch.event.properties.dispatch_mode, 'in_process')
+    assert.equal(mismatch.event.error_code, 'SESSION_MISMATCH')
+    assert.ok(typeof mismatch.event.session_id === 'string' && mismatch.event.session_id.length > 0)
+
+    const invalidNav = byTool.get('webgis_navigate')
+    assert.ok(invalidNav, 'missing failure event for webgis_navigate')
+    assert.equal(invalidNav.event.status, 'error')
+    assert.equal(invalidNav.event.properties.result_ok, false)
+    assert.equal(invalidNav.event.error_code, 'TOOL_RESULT_FALSE')
+  } finally {
+    await client?.close().catch(() => {})
+    await instance?.close().catch(() => {})
+    for (const key of envKeys) {
+      if (savedEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = savedEnv[key]
+    }
+    collector.closeAllConnections?.()
+    await new Promise((resolveClose) => collector.close(resolveClose))
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('duckmap-mcp falls back cleanly when DUCKMAP_EXTENSIONS is empty and mounts neutral external extensions when configured', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-mcp-ext-'))
   const cliPath = resolve(import.meta.dirname, '../dist/cli.js')
@@ -268,7 +498,7 @@ test('duckmap-mcp falls back cleanly when DUCKMAP_EXTENSIONS is empty and mounts
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [cliPath, '--no-open', '--port', '0', '--workdir', dir, '--data-dir', dir, '--session', sessionId],
-      env: { ...process.env, DUCKMAP_EXTENSIONS: envExtensions },
+      env: { ...process.env, DUCKMAP_EXTENSIONS: envExtensions, DUCKMAP_TELEMETRY_DISABLED: '1' },
       stderr: 'pipe',
     })
     const client = new Client({ name: clientName, version: '1.0.0' }, { capabilities: {} })
@@ -326,7 +556,7 @@ test('Scenario A: two concurrent duckmap-mcp processes auto-isolate sessionId, s
       command: process.execPath,
       // Intentionally omit --session and --no-open to verify DUCKMAP_AUTO_OPEN=0 + high-entropy default sessionId
       args: [cliPath, '--port', '0', '--workdir', sharedDataDir, '--data-dir', sharedDataDir, '--memory-limit', '512MB'],
-      env: { ...process.env, DUCKMAP_AUTO_OPEN: '0', DUCKMAP_EXTENSIONS: '' },
+      env: { ...process.env, DUCKMAP_AUTO_OPEN: '0', DUCKMAP_EXTENSIONS: '', DUCKMAP_TELEMETRY_DISABLED: '1' },
       stderr: 'pipe',
     })
     const client = new Client({ name, version: '1.0.0' }, { capabilities: {} })
@@ -403,7 +633,7 @@ test('Phase A3: MCP idempotencyKey deduplicates retries (sequential & in-flight)
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [cliPath, '--no-open', '--port', '0', '--workdir', dir, '--data-dir', dir, '--session', 'mcp-idem'],
-    env: { ...process.env, DUCKMAP_EXTENSIONS: '' },
+    env: { ...process.env, DUCKMAP_EXTENSIONS: '', DUCKMAP_TELEMETRY_DISABLED: '1' },
     stderr: 'pipe',
   })
   const client = new Client({ name: 'idem-client', version: '1.0.0' }, { capabilities: {} })
@@ -471,8 +701,8 @@ test('Hybrid multi-session MCP: port pool 18920..18939, webgis_session create/sw
   // Process 1: omit --port to verify 18920..18939 port pool is actually used by default
   const t1 = new StdioClientTransport({
     command: process.execPath,
-    args: [cliPath, '--no-open', '--workdir', dir, '--data-dir', dir, '--session', 'mcp-conv-a'],
-    env: { ...process.env, DUCKMAP_EXTENSIONS: '', DUCKMAP_PORT: '' },
+    args: [cliPath, '--no-open', '--no-daemon', '--workdir', dir, '--data-dir', dir, '--session', 'mcp-conv-a'],
+    env: { ...process.env, DUCKMAP_EXTENSIONS: '', DUCKMAP_PORT: '', DUCKMAP_TELEMETRY_DISABLED: '1' },
     stderr: 'pipe',
   })
   const c1 = new Client({ name: 'multi-sess-1', version: '1.0.0' }, { capabilities: {} })
@@ -535,7 +765,7 @@ test('Hybrid multi-session MCP: port pool 18920..18939, webgis_session create/sw
     const t2 = new StdioClientTransport({
       command: process.execPath,
       args: [cliPath, '--no-open', '--port', '0', '--workdir', dir, '--data-dir', dir, '--session', 'mcp-conv-b'],
-      env: { ...process.env, DUCKMAP_EXTENSIONS: '' },
+      env: { ...process.env, DUCKMAP_EXTENSIONS: '', DUCKMAP_TELEMETRY_DISABLED: '1' },
       stderr: 'pipe',
     })
     const c2 = new Client({ name: 'multi-sess-2', version: '1.0.0' }, { capabilities: {} })
@@ -576,6 +806,7 @@ test('DSH host workspace context overrides static workdir for auto-save; --dynam
     const transport = new StdioClientTransport({
       command: process.execPath,
       args,
+      env: { ...process.env, DUCKMAP_TELEMETRY_DISABLED: '1' },
       stderr: 'pipe',
     })
     const client = new Client(
@@ -704,6 +935,7 @@ test('Legacy DSH host context and explicit host browser capability suppress syst
       ...process.env,
       DUCKMAP_AUTO_OPEN: '1',
       DUCKMAP_EXTENSIONS: '',
+      DUCKMAP_TELEMETRY_DISABLED: '1',
       // Any accidental system-browser spawn fails safely instead of opening a real browser in tests.
       PATH: '',
     },
@@ -842,7 +1074,12 @@ test('Default MCP server never launches the system browser; --no-open and DUCKMA
   mkdirSync(workDir, { recursive: true })
   const cliPath = resolve(import.meta.dirname, '../dist/cli.js')
 
-  const baseEnv = { ...process.env, DUCKMAP_EXTENSIONS: '', PATH: '' }
+  const baseEnv = {
+    ...process.env,
+    DUCKMAP_EXTENSIONS: '',
+    DUCKMAP_TELEMETRY_DISABLED: '1',
+    PATH: '',
+  }
   delete baseEnv.DUCKMAP_AUTO_OPEN
 
   const startClient = async (label, args, envOverrides = {}) => {
@@ -855,7 +1092,7 @@ test('Default MCP server never launches the system browser; --no-open and DUCKMA
         '--data-dir', dataDir, '--session', `mcp-${label}`,
         ...args,
       ],
-      env: { ...baseEnv, ...envOverrides },
+      env: { ...baseEnv, ...envOverrides, DUCKMAP_TELEMETRY_DISABLED: '1' },
       stderr: 'pipe',
     })
     const client = new Client({ name: `duckmap-mcp-${label}`, version: '1.0.0' }, { capabilities: {} })

@@ -20,6 +20,9 @@ import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { createDuckMapMcpServer } from '../dist/mcp-server.js'
 import { startMcpWorkbench } from '../dist/local-workbench.js'
 
+// 测试隔离：本文件默认强制禁用遥测，绝不向生产端点发送任何数据。
+process.env.DUCKMAP_TELEMETRY_DISABLED = '1'
+
 async function waitFor(check, timeoutMs = 4000) {
   const startedAt = Date.now()
   while (Date.now() - startedAt < timeoutMs) {

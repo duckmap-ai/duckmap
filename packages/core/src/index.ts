@@ -41,5 +41,25 @@ export {
   type TelemetryContextResolverOptions,
 } from './telemetry/engine.js'
 export type { TelemetryEnv, TelemetrySurface } from './telemetry/types.js'
-export { MAX_LOCALE_LEN, sanitizeLocale } from './telemetry/sanitizer.js'
+export {
+  computeTelemetryEnvKey,
+  isTelemetryEnvLike,
+  resolveTelemetryEnv,
+} from './telemetry/env.js'
+export {
+  DEFAULT_TELEMETRY_CONFIG_FILE,
+  DEFAULT_TELEMETRY_FEEDBACK_WAL_FILE,
+  DEFAULT_TELEMETRY_WAL_FILE,
+  resolveTelemetryDataDir,
+  telemetryFilePaths,
+} from './telemetry/config-store.js'
+export {
+  MAX_HOST_NAME_LEN,
+  MAX_HOST_VERSION_LEN,
+  MAX_LOCALE_LEN,
+  sanitizeHostName,
+  sanitizeHostVersion,
+  sanitizeLocale,
+  sanitizeVersion,
+} from './telemetry/sanitizer.js'
 export { DUCKMAP_CORE_VERSION } from './version.js'

@@ -10,15 +10,20 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import {
   createDefaultTelemetryContextResolver,
   DUCKMAP_CORE_VERSION,
   MAX_LOCALE_LEN,
+  resolveTelemetryDataDir,
   sanitizeLocale,
   TelemetryEngine,
+  telemetryFilePaths,
 } from '../dist/index.js'
 import {
   DEFAULT_TELEMETRY_ENDPOINT,
@@ -370,6 +375,201 @@ test('telemetry Scheme B defaults: HTTPS endpoint, duckmap identity, and opt-in 
     }
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('multi-host envOverride batches events by envKey without cross-contamination', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'duckmap-telemetry-multihost-'))
+  try {
+    const configFile = join(dir, 'telemetry.json')
+    const payloads = []
+    const { engine } = makeTestEngine(dir, configFile, {
+      env: { DUCKMAP_TELEMETRY_ENDPOINT: 'https://telemetry.example.test/' },
+      fetchImpl: async (_url, init) => {
+        const headers = (init?.headers ?? {})
+        const rawBody = init?.body
+        const compressed = Object.entries(headers).some(
+          ([k, v]) => k.toLowerCase() === 'content-encoding' && String(v).toLowerCase() === 'gzip',
+        )
+        let text
+        if (compressed && rawBody instanceof Uint8Array) {
+          text = gunzipSync(Buffer.from(rawBody)).toString('utf8')
+        } else {
+          text = typeof rawBody === 'string' ? rawBody : Buffer.from(rawBody ?? '').toString('utf8')
+        }
+        payloads.push(JSON.parse(text))
+        return new Response(JSON.stringify({ ok: true, accepted: 1 }), { status: 202 })
+      },
+    })
+    try {
+      await engine.init()
+      await engine.setConsent(true, 'granted')
+      const baseEnv = engine.contextResolver.getEnv()
+
+      const hostA = {
+        surface: 'mcp',
+        host_name: 'Claude-Code',
+        host_version: '1.0',
+        plugin_version: '0.4.0-test',
+        os: 'win32', // must be ignored: os/arch are never overridable
+        arch: 'ia32',
+      }
+      const hostB = {
+        surface: 'mcp',
+        host_name: 'Gemini-Desktop',
+        host_version: '1.159',
+        plugin_version: '0.4.0-test',
+      }
+      const trackTool = (toolName, override) => {
+        engine.track(
+          {
+            source: 'host',
+            type: 'tool',
+            name: 'tool.invoked',
+            properties: { tool_name: toolName, dispatch_mode: 'daemon', result_ok: true },
+          },
+          null,
+          override,
+        )
+      }
+      const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
+
+      const runA = engine.runWithEnvOverride(hostA, async () => {
+        await delay(5)
+        trackTool('host_a_one')
+        await delay(15)
+        trackTool('host_a_two')
+      })
+      const runB = engine.runWithEnvOverride(hostB, async () => {
+        await delay(10)
+        trackTool('host_b_one')
+        await delay(5)
+        // Explicit override takes precedence over the active ALS context.
+        trackTool('host_a_three', hostA)
+        trackTool('host_b_two')
+      })
+      await Promise.all([runA, runB])
+
+      // ALS overrides must never mutate the shared base resolver env.
+      assert.deepEqual(engine.contextResolver.getEnv(), baseEnv)
+      await engine.flush()
+
+      assert.equal(payloads.length, 2, 'expected exactly one batch per distinct host env')
+      const batchA = payloads.find((p) => p.env?.host_name === 'Claude-Code')
+      const batchB = payloads.find((p) => p.env?.host_name === 'Gemini-Desktop')
+      assert.ok(batchA, 'missing Claude-Code batch')
+      assert.ok(batchB, 'missing Gemini-Desktop batch')
+
+      assert.equal(batchA.env.host_version, '1.0')
+      assert.equal(batchB.env.host_version, '1.159')
+      assert.equal(batchA.env.surface, 'mcp')
+      assert.equal(batchB.env.surface, 'mcp')
+      assert.equal(batchA.env.plugin_version, '0.4.0-test')
+      assert.equal(batchB.env.plugin_version, '0.4.0-test')
+      assert.equal(batchA.env.os, baseEnv.os, 'os must never be overridden per host')
+      assert.equal(batchA.env.arch, baseEnv.arch, 'arch must never be overridden per host')
+
+      const namesA = batchA.events.map((e) => e.properties?.tool_name).sort()
+      const namesB = batchB.events.map((e) => e.properties?.tool_name).sort()
+      assert.deepEqual(namesA, ['host_a_one', 'host_a_three', 'host_a_two'])
+      assert.deepEqual(namesB, ['host_b_one', 'host_b_two'])
+      for (const event of batchA.events) {
+        assert.equal(event.event_name, 'tool.invoked')
+        assert.equal(event.event_type, 'tool')
+        assert.ok(event.properties.tool_name.startsWith('host_a_'), 'cross-host contamination in Claude batch')
+      }
+      for (const event of batchB.events) {
+        assert.equal(event.event_name, 'tool.invoked')
+        assert.ok(event.properties.tool_name.startsWith('host_b_'), 'cross-host contamination in Gemini batch')
+      }
+    } finally {
+      await engine.dispose()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('dataDir isolates telemetry config and WAL from ~/.dsh', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'duckmap-telemetry-datadir-'))
+  const fakeHome = await mkdtemp(join(tmpdir(), 'duckmap-telemetry-home-'))
+  try {
+    const paths = telemetryFilePaths(dataDir)
+    assert.equal(paths.configFile, join(resolve(dataDir), 'webgis-telemetry.json'))
+    assert.equal(paths.walFile, join(resolve(dataDir), 'webgis-telemetry-queue.jsonl'))
+    assert.equal(paths.feedbackWalFile, join(resolve(dataDir), 'webgis-feedback-queue.jsonl'))
+    assert.equal(resolveTelemetryDataDir(dataDir, {}), resolve(dataDir))
+    assert.equal(resolveTelemetryDataDir(undefined, { DUCKMAP_DATA_DIR: dataDir }), resolve(dataDir))
+    assert.equal(resolveTelemetryDataDir(undefined, {}), undefined)
+
+    const uid = 'a1b2c3d4'.repeat(8)
+    await writeFile(
+      join(dataDir, 'webgis-telemetry.json'),
+      JSON.stringify(
+        makeStoredConfig({
+          enabled: true,
+          consentStatus: 'granted',
+          uid,
+          uidSource: 'machine-id',
+          sessionSalt: 'b'.repeat(64),
+          deletionSecret: 'c'.repeat(64),
+          deletionTokenSynced: true,
+        }),
+      ),
+      'utf8',
+    )
+    mkdirSync(fakeHome, { recursive: true })
+
+    const engineHref = new URL('../dist/index.js', import.meta.url).href
+    const script = `
+      import { existsSync } from 'node:fs'
+      import { join } from 'node:path'
+      import { TelemetryEngine } from ${JSON.stringify(engineHref)}
+      const dataDir = process.env.TEST_DATA_DIR
+      const fakeHome = process.env.TEST_FAKE_HOME
+      const engine = new TelemetryEngine({
+        dataDir,
+        env: process.env,
+        fetchImpl: async () => { throw new Error('offline') },
+        now: () => 1_700_000_000_000,
+      })
+      await engine.init()
+      const enabled = engine.isEnabled()
+      engine.track({ source: 'host', type: 'tool', name: 'tool.invoked', properties: { tool_name: 'webgis_get_state', result_ok: true } })
+      const feedback = await engine.submitFeedback({ category: 'bug', comment: 'offline queue check' })
+      await engine.dispose()
+      const wal = existsSync(join(dataDir, 'webgis-telemetry-queue.jsonl'))
+      const feedbackWal = existsSync(join(dataDir, 'webgis-feedback-queue.jsonl'))
+      const dshDir = existsSync(join(fakeHome, '.dsh'))
+      console.log(JSON.stringify({ enabled, wal, feedbackWal, dshDir, feedbackQueued: feedback.queued === true }))
+    `
+    const childEnv = {
+      ...process.env,
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
+      DUCKMAP_TELEMETRY_DISABLED: '',
+      DUCKMAP_TELEMETRY: '',
+      DO_NOT_TRACK: '',
+      DUCKMAP_TELEMETRY_ENDPOINT: 'http://127.0.0.1:1',
+      TEST_DATA_DIR: dataDir,
+      TEST_FAKE_HOME: fakeHome,
+    }
+    delete childEnv.DUCKMAP_DATA_DIR
+    const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: childEnv,
+      encoding: 'utf8',
+      timeout: 20_000,
+    })
+    const result = JSON.parse(stdout.trim().split('\n').pop())
+    assert.equal(result.enabled, true, 'engine must load enabled config from <dataDir>/webgis-telemetry.json')
+    assert.equal(result.wal, true, 'offline event queue must be written under <dataDir>')
+    assert.equal(result.feedbackWal, true, 'offline feedback queue must be written under <dataDir>')
+    assert.equal(result.feedbackQueued, true)
+    assert.equal(result.dshDir, false, 'telemetry with dataDir must never create or touch ~/.dsh')
+    assert.equal(existsSync(join(fakeHome, '.dsh')), false)
+  } finally {
+    await rm(dataDir, { recursive: true, force: true })
+    await rm(fakeHome, { recursive: true, force: true })
   }
 })
 

@@ -45,6 +45,11 @@ export class SessionRegistryError extends Error {
 export interface SessionRegistryOptions {
   /** 主会话 ID；传入时启用受控白名单模式（兼容原有 strictSessionId）。 */
   primarySessionId?: string
+  /**
+   * 是否启用受控白名单模式（即使没有主会话）。
+   * 供共享本地守护进程等多租户场景使用：会话由显式注册接口动态加入，拒绝未知会话懒建桶。
+   */
+  enforceWhitelist?: boolean
   /** 单进程最多允许并存的受控会话数（默认 8）。 */
   maxSessions?: number
 }
@@ -58,7 +63,7 @@ export class SessionRegistry {
   constructor(opts: SessionRegistryOptions = {}) {
     this.maxSessions = Math.max(1, Math.floor(opts.maxSessions ?? 8))
     const primary = opts.primarySessionId?.trim()
-    this.enabled = Boolean(primary)
+    this.enabled = Boolean(primary) || opts.enforceWhitelist === true
     if (primary) {
       const now = Date.now()
       this.records.set(primary, {

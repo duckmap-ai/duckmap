@@ -240,6 +240,11 @@ export interface CreateDuckMapAppOptions {
   telemetryContextResolver?: TelemetryContextResolverLike
   /** 受控会话白名单模式的主会话 ID（兼容原单会话严格模式；启用后拒绝未知 sessionId 懒建桶）。 */
   strictSessionId?: string
+  /**
+   * 无主会话的受控白名单模式（供共享本地守护进程使用）：
+   * 启用后拒绝未知 sessionId 懒建桶，会话由外部显式注册接口加入。
+   */
+  sessionWhitelist?: boolean
   /** 单进程最多允许并存的受控会话数（默认 8）。 */
   maxSessions?: number
   /** 非活跃对照/闲置会话自动脱水休眠超时（毫秒；默认 30 分钟，传 0 关闭后台定时脱水）。 */
@@ -329,6 +334,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   const strictSessionId = opts.strictSessionId?.trim() || undefined
   const sessionRegistry = new SessionRegistry({
     ...(strictSessionId ? { primarySessionId: strictSessionId } : {}),
+    ...(opts.sessionWhitelist === true ? { enforceWhitelist: true } : {}),
     maxSessions: opts.maxSessions ?? 8,
   })
   const sessionDehydrateMs = opts.sessionDehydrateMs ?? 30 * 60_000
@@ -739,6 +745,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     logger: runtime.logger,
     pluginConfig: config.telemetry,
     contextResolver: opts.telemetryContextResolver,
+    dataDir,
   })
   const telemetryRoutes = createTelemetryRouteHandlers(telemetry)
   void telemetry.init().catch(() => {})
@@ -1656,6 +1663,19 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     if (sessionRegistry.enabled && !isSessionExempt) {
       if (!sessionId) {
         sessionId = sessionRegistry.activeSessionId ?? strictSessionId
+        if (!sessionId) {
+          // 多租户白名单且无任何已注册会话：没有可回退的全局活跃会话，必须显式提供 session。
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'A session parameter is required.',
+              code: 'SESSION_REQUIRED',
+              instanceId,
+            }),
+          )
+          return
+        }
       } else if (!sessionRegistry.has(sessionId)) {
         res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(
