@@ -9,4 +9,4 @@
  */
 
 /** duckmap-mcp 包版本号单一事实来源（供 MCP serverInfo、遥测 plugin_version 与 CLI 复用）。 */
-export const DUCKMAP_MCP_VERSION = '0.4.0-rc.1' as const
+export const DUCKMAP_MCP_VERSION = '0.4.0-rc.2' as const

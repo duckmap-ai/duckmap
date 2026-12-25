@@ -70,7 +70,7 @@ function parseArgs(argv) {
     else if (a === '--lang' && argv[i + 1]) opts.lang = argv[++i]
     else if (a === '-h' || a === '--help') {
       console.log(`
-DuckMap Standalone Workbench CLI (v0.4.0-rc.1)
+DuckMap Standalone Workbench CLI (v0.4.0-rc.2)
 
 Usage:
   pnpm start [-- --port 4321 --workdir <dir> --lang zh|en --demo --no-open]

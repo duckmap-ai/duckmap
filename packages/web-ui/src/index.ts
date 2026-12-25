@@ -18,4 +18,4 @@ export * from './chunk-loader.js'
 export * from './icons/ChevronDownIcon.js'
 export * from './workbench/DuckMapWorkbench.js'
 
-export const DUCKMAP_WEB_UI_VERSION = '0.4.0-rc.1' as const
+export const DUCKMAP_WEB_UI_VERSION = '0.4.0-rc.2' as const
