@@ -191,7 +191,7 @@ export function WebgisConfigCard({
       <TelemetryConfigSection t={t} />
       <div className={styles.settingsAbout}>
         <span>{t('settings.author', { name: 'DuckMap' })}</span>
-        <a href="https://github.com/peterMaa/duckmap/issues" target="_blank" rel="noopener noreferrer">
+        <a href="https://github.com/duckmap-ai/duckmap/issues" target="_blank" rel="noopener noreferrer">
           {t('settings.feedback', { link: 'GitHub Issues' })}
         </a>
       </div>

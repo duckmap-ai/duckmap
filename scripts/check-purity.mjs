@@ -127,6 +127,11 @@ const FORBIDDEN_TERMS = [
   // 个人邮箱与作者实名（字符串拼接避免自扫描）
   part('myshow', '@outlook.com'),
   part('Jason ', '亚军'),
+  // 遥测私有 IP、旧遥测客户端标签与旧个人仓外链（字符串拼接避免自扫描）
+  part('8.148.', '191.7'),
+  part('dsh-duckmap', '-telemetry-v1'),
+  part('peterMaa/', 'duckmap-public'),
+  part('peterMaa/', 'duckmap'),
 ]
 
 const PRICING_RULES = [
@@ -134,6 +139,15 @@ const PRICING_RULES = [
   { label: 'pricing table: CNY symbol amount', re: new RegExp('\\u00a5\\s*\\d{2,5}') },
   { label: 'pricing table: currency code amount', re: new RegExp('\\b(?:USD|CNY|RMB)\\s*\\d{2,5}\\b', 'i') },
 ]
+
+// 禁止非回环明文 HTTP IP 端点（允许本地回环 127.0.0.1；精确白名单仅放行 SSRF 负向安全测试中的 169.254.169.254）
+const PLAINTEXT_HTTP_IP_RE = new RegExp(
+  part('http:', '//') + '(?!127\\.0\\.0\\.1(?:[:/]|$))\\d+\\.\\d+\\.\\d+\\.\\d+',
+)
+const PLAINTEXT_HTTP_IP_ALLOWLIST = new Map([
+  // SSRF 阻断负向测试：验证 169.254.169.254 云元数据地址被拦截
+  ['packages/core/tests/sqlstudio-services.test.mjs', /^http:\/\/169\.254\.169\.254\b/],
+])
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-spa', '.turbo', 'coverage', '.git'])
 const BINARY_EXTS = new Set([
@@ -188,6 +202,19 @@ for (const file of uniqueScanFiles) {
       p.re.lastIndex = 0
       if (p.re.test(line)) {
         violations.push({ file: relFile, line: i + 1, rule: p.label, text: line.trim() })
+      }
+    }
+    const ipMatch = PLAINTEXT_HTTP_IP_RE.exec(line)
+    if (ipMatch) {
+      const allowRe = PLAINTEXT_HTTP_IP_ALLOWLIST.get(relFile)
+      if (!allowRe || !allowRe.test(ipMatch[0])) {
+        violations.push({
+          file: relFile,
+          line: i + 1,
+          rule: 'hardcoded plaintext HTTP IP endpoint',
+          term: ipMatch[0],
+          text: line.trim(),
+        })
       }
     }
   }

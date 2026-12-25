@@ -7,18 +7,18 @@
  * This file is part of duckmap and is licensed under the MIT License.
  * See the LICENSE file in the repository root for the full license text.
  *
- * TelemetryEngine：Host 侧核心编排引擎（默认开启 Opt-out + 即时 Kill Switch + 惰性身份 + Fail-Open）。
+ * TelemetryEngine：Host 侧核心编排引擎（默认关闭 Opt-in + 即时 Kill Switch + 惰性身份 + Fail-Open）。
  *
  * 铁律：
- * 1. 默认开启（enabled=true，Opt-out）：新用户首次进入 Web 地图窗口提示一次，可在设置中随时关闭；仅环境变量锁定或用户显式关闭/拒绝时采集关闭（零网络请求、零定时器、零磁盘队列、零系统指纹探测）。
+ * 1. 默认关闭（enabled=false，Opt-in）：仅在用户显式开启且端点非空、未被环境变量锁定时启用；关闭时零网络请求、零定时器、零磁盘队列、零系统指纹探测。
  * 2. 关闭开关（Instant Kill Switch）：内存置 false -> 中断在途请求 -> 清定时器 -> 清内存队列 -> 删除 WAL -> 原子落盘。
  * 3. 显式反馈独立通道：未开启自动遥测时也可提交单次显式反馈，且绝不改动 enabled/consentStatus，不触发自动事件上报。
  * 4. 所有公开 API 全部 Fail-Open，任何内部异常绝不抛出影响插件主流程。
  *
- * TelemetryEngine: host-side orchestration engine (on by default / opt-out + instant kill switch + lazy identity + fail-open).
+ * TelemetryEngine: host-side orchestration engine (off by default / opt-in + instant kill switch + lazy identity + fail-open).
  *
  * Hard rules:
- * 1. On by default (enabled=true, opt-out): new users get a one-time notice on first entry into the Web Map window and can turn it off anytime in settings; collection stops (no network requests, timers, on-disk queues or system fingerprint probes) only when env-locked or explicitly disabled/declined.
+ * 1. Off by default (enabled=false, opt-in): active only when explicitly enabled with a non-empty endpoint and not env-locked; when disabled there are zero network requests, timers, on-disk queues, or system fingerprint probes.
  * 2. Instant kill switch: memory flag false -> abort in-flight requests -> clear timers -> clear in-memory queue -> delete WAL -> atomic persist.
  * 3. Explicit feedback has its own channel: one-off feedback works without auto telemetry and never changes enabled/consentStatus or fires automatic events.
  * 4. Every public API is fail-open; internal errors never escape and never break the host plugin flow.
@@ -216,6 +216,7 @@ export class TelemetryEngine {
   readonly contextResolver: TelemetryContextResolverLike
   private readonly configFile: string
   private readonly lockedByEnv: boolean
+  private readonly endpoint: string
   private readonly flushBatchSize: number
   private readonly flushIntervalMs: number
   private readonly now: () => number
@@ -240,6 +241,7 @@ export class TelemetryEngine {
     this.logger = opts.logger
     this.configFile = opts.configFile ?? DEFAULT_TELEMETRY_CONFIG_FILE
     this.lockedByEnv = isTelemetryLockedByEnv(opts.pluginConfig?.disabled, opts.env)
+    this.endpoint = resolveTelemetryEndpoint(opts.pluginConfig?.endpoint, opts.env)
     this.flushBatchSize = opts.flushBatchSize ?? DEFAULT_FLUSH_BATCH_SIZE
     this.flushIntervalMs = opts.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS
     this.now = opts.now ?? (() => Date.now())
@@ -250,7 +252,7 @@ export class TelemetryEngine {
     this.queue = new TelemetryQueueWal({ walFile: opts.walFile ?? DEFAULT_TELEMETRY_WAL_FILE })
     this.feedbackQueue = new FeedbackQueueWal({ walFile: opts.feedbackWalFile ?? DEFAULT_TELEMETRY_FEEDBACK_WAL_FILE })
     this.transport = new TelemetryHttpTransport({
-      endpoint: resolveTelemetryEndpoint(opts.pluginConfig?.endpoint, opts.env),
+      endpoint: this.endpoint,
       pluginVersion: this.contextResolver.pluginVersion,
       feedbackMaxAttempts: opts.feedbackMaxAttempts,
       feedbackRetryDelayMs: opts.feedbackRetryDelayMs,
@@ -259,18 +261,18 @@ export class TelemetryEngine {
     })
   }
 
-  /** 启动初始化：只读配置，默认开启（Opt-out）时惰性派生身份、恢复 WAL 与启动定时器；被环境变量锁定或显式关闭时零采集。 / Startup init: read config; when on by default (opt-out) derive identity lazily, restore the WAL and start timers; zero collection when env-locked or explicitly disabled. */
+  /** 启动初始化：只读配置，仅在已显式开启且端点非空、未被环境变量锁定时惰性派生身份、恢复 WAL 与启动定时器；默认关闭时零采集。 / Startup init: read config; only when explicitly enabled with a non-empty endpoint and not env-locked derive identity lazily, restore WAL, and start timers; zero collection when off by default. */
   async init(): Promise<void> {
     if (this.initialized || this.disposed) return
     this.initialized = true
     try {
       this.stored = await readTelemetryConfig(this.configFile)
-      // 仅当用户曾主动提交反馈且本地存在待补发队列时才在后台静默补发；未提交过反馈时零网络、零落盘 / Silently flush in the background only when the user once submitted feedback and a pending queue exists locally; with no prior feedback there is zero network and zero disk I/O
-      if (await this.feedbackQueue.hasPending(this.now()).catch(() => false)) {
+      // 仅当端点非空且用户曾主动提交反馈、本地存在待补发队列时才在后台静默补发；未提交过反馈时零网络、零落盘 / Silently flush in the background only when an endpoint is configured and a pending feedback queue exists locally; zero network and zero disk I/O otherwise
+      if (this.endpoint && (await this.feedbackQueue.hasPending(this.now()).catch(() => false))) {
         void this.flushPendingFeedback()
       }
       if (!this.isEnabled()) {
-        // 被环境变量锁定或显式关闭：零系统探测、零定时器、零 WAL 读取、零网络请求 / Env-locked or explicitly disabled: zero system probing, zero timers, zero WAL reads, zero network requests
+        // 默认关闭、端点留空、被环境变量锁定或显式关闭：零系统探测、零定时器、零 WAL 读取、零网络请求 / Default-off, blank endpoint, env-locked, or explicitly disabled: zero system probing, zero timers, zero WAL reads, zero network requests
         return
       }
       const { cfg, changed } = await ensureStoredIdentity(this.stored, this.identityEnvProvider)
@@ -294,7 +296,13 @@ export class TelemetryEngine {
 
   /** 当前是否允许自动采集与上报。 / Whether automatic collection and reporting are currently allowed. */
   isEnabled(): boolean {
-    return !this.disposed && !this.lockedByEnv && this.stored.enabled === true && this.stored.consentStatus === 'granted'
+    return (
+      !this.disposed &&
+      !this.lockedByEnv &&
+      this.endpoint !== '' &&
+      this.stored.enabled === true &&
+      this.stored.consentStatus === 'granted'
+    )
   }
 
   getConfigView(): TelemetryConfigView {
@@ -365,7 +373,7 @@ export class TelemetryEngine {
         return this.getConfigView()
       }
 
-      // ---- Opt-out Grant (re-enable in settings) ----
+      // ---- Opt-in Grant ----
       const nextBase: TelemetryStoredConfig = {
         ...this.stored,
         enabled: true,
@@ -377,7 +385,7 @@ export class TelemetryEngine {
       this.stored = cfg
       await writeTelemetryConfig(this.stored, this.configFile).catch((err) => this.debugLog('save config failed', err))
       this.transport.resetCircuit()
-      this.startTimers()
+      if (this.endpoint) this.startTimers()
       return this.getConfigView()
     } catch (err) {
       this.debugLog('setConsent failed', err)

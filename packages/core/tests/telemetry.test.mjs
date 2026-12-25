@@ -20,6 +20,18 @@ import {
   sanitizeLocale,
   TelemetryEngine,
 } from '../dist/index.js'
+import {
+  DEFAULT_TELEMETRY_ENDPOINT,
+  TELEMETRY_APP_ID,
+  TELEMETRY_PUBLIC_CLIENT_TAG,
+} from '../dist/telemetry/types.js'
+import {
+  defaultStoredConfig,
+  isTelemetryLockedByEnv,
+  parseStoredConfig,
+  resolveTelemetryEndpoint,
+} from '../dist/telemetry/config-store.js'
+import { computeTelemetryDigest } from '../dist/telemetry/transport.js'
 
 const LOCALE_RE = /^[a-zA-Z0-9_-]{1,16}$/
 
@@ -318,4 +330,140 @@ test('telemetry resolver accepts MCP surface + clientInfo host identity updates 
   assert.equal(env.host_name, 'dsh')
   assert.equal(env.host_version, '0.3.2')
   assert.equal(env.dsh_version, '0.3.2')
+})
+
+test('telemetry Scheme B defaults: HTTPS endpoint, duckmap identity, and opt-in default-off', async () => {
+  assert.equal(DEFAULT_TELEMETRY_ENDPOINT, 'https://telemetry.duckmap.app')
+  assert.equal(TELEMETRY_APP_ID, 'duckmap')
+  assert.equal(TELEMETRY_PUBLIC_CLIENT_TAG, 'duckmap-telemetry-v1')
+
+  const base = defaultStoredConfig()
+  assert.equal(base.enabled, false)
+  assert.equal(base.consentStatus, 'unset')
+
+  assert.equal(parseStoredConfig('{}').enabled, false)
+  assert.equal(parseStoredConfig('{}').consentStatus, 'unset')
+  assert.equal(parseStoredConfig('not-json').enabled, false)
+  assert.equal(parseStoredConfig(JSON.stringify({ enabled: true, consentStatus: 'granted' })).enabled, true)
+  assert.equal(parseStoredConfig(JSON.stringify({ enabled: false, consentStatus: 'declined' })).consentStatus, 'declined')
+
+  const dir = await mkdtemp(join(tmpdir(), 'duckmap-telemetry-optin-'))
+  try {
+    const configFile = join(dir, 'telemetry.json')
+    let fetchCalls = 0
+    const { engine, probeState } = makeTestEngine(dir, configFile, {
+      fetchImpl: async () => {
+        fetchCalls += 1
+        return new Response(JSON.stringify({ ok: true, accepted: 1 }), { status: 202 })
+      },
+    })
+    try {
+      await engine.init()
+      assert.equal(engine.isEnabled(), false)
+      assert.equal(engine.getConfigView().enabled, false)
+      assert.equal(engine.getConfigView().consentStatus, 'unset')
+      assert.equal(probeState.calls, 0)
+      assert.equal(fetchCalls, 0)
+      await assert.rejects(() => readFile(configFile, 'utf8'))
+    } finally {
+      await engine.dispose()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('telemetry env controls: DO_NOT_TRACK=1, DUCKMAP_TELEMETRY=0, DUCKMAP_TELEMETRY_DISABLED=1, and DUCKMAP_TELEMETRY_ENDPOINT override/blank', async () => {
+  assert.equal(isTelemetryLockedByEnv(false, {}), false)
+  assert.equal(isTelemetryLockedByEnv(true, {}), true)
+  assert.equal(isTelemetryLockedByEnv(false, { DO_NOT_TRACK: '1' }), true)
+  assert.equal(isTelemetryLockedByEnv(false, { DUCKMAP_TELEMETRY: '0' }), true)
+  assert.equal(isTelemetryLockedByEnv(false, { DUCKMAP_TELEMETRY: 'false' }), true)
+  assert.equal(isTelemetryLockedByEnv(false, { DUCKMAP_TELEMETRY_DISABLED: '1' }), true)
+
+  assert.equal(resolveTelemetryEndpoint(undefined, {}), 'https://telemetry.duckmap.app')
+  assert.equal(
+    resolveTelemetryEndpoint(undefined, { DUCKMAP_TELEMETRY_ENDPOINT: 'https://custom.example.com/' }),
+    'https://custom.example.com',
+  )
+  assert.equal(resolveTelemetryEndpoint(undefined, { DUCKMAP_TELEMETRY_ENDPOINT: '' }), '')
+  assert.equal(resolveTelemetryEndpoint(undefined, { DUCKMAP_TELEMETRY_ENDPOINT: '   ' }), '')
+  assert.equal(resolveTelemetryEndpoint('', {}), '')
+
+  const dir = await mkdtemp(join(tmpdir(), 'duckmap-telemetry-env-'))
+  try {
+    // 1. Blank DUCKMAP_TELEMETRY_ENDPOINT suppresses all reporting (batch & feedback)
+    let blankFetchCalls = 0
+    const blankConfig = join(dir, 'blank.json')
+    const { engine: blankEngine } = makeTestEngine(dir, blankConfig, {
+      env: { DUCKMAP_TELEMETRY_ENDPOINT: '' },
+      fetchImpl: async () => {
+        blankFetchCalls += 1
+        return new Response(JSON.stringify({ ok: true }), { status: 202 })
+      },
+    })
+    try {
+      await blankEngine.init()
+      await blankEngine.setConsent(true, 'granted')
+      assert.equal(blankEngine.isEnabled(), false)
+      blankEngine.track({ source: 'host', type: 'tool', name: 'tool.invoked', properties: { tool_name: 'test' } })
+      await blankEngine.flush()
+      const fb = await blankEngine.submitFeedback({ category: 'bug', comment: 'hello' })
+      assert.equal(fb.ok, false)
+      assert.equal(blankFetchCalls, 0)
+    } finally {
+      await blankEngine.dispose()
+    }
+
+    // 2. DUCKMAP_TELEMETRY=0 locks telemetry off even after setConsent(true)
+    const lockedConfig = join(dir, 'locked.json')
+    const { engine: lockedEngine } = makeTestEngine(dir, lockedConfig, {
+      env: { DUCKMAP_TELEMETRY: '0' },
+    })
+    try {
+      await lockedEngine.init()
+      const view = await lockedEngine.setConsent(true, 'granted')
+      assert.equal(view.lockedByEnv, true)
+      assert.equal(view.enabled, false)
+      assert.equal(lockedEngine.isEnabled(), false)
+    } finally {
+      await lockedEngine.dispose()
+    }
+
+    // 3. Opt-in with custom endpoint sends duckmap app_id, duckmap/ client header, and duckmap-telemetry-v1 digest
+    const sent = []
+    const activeConfig = join(dir, 'active.json')
+    const { engine: activeEngine } = makeTestEngine(dir, activeConfig, {
+      env: { DUCKMAP_TELEMETRY_ENDPOINT: 'https://telemetry.example.test/' },
+      fetchImpl: async (url, init) => {
+        sent.push({ url: String(url), headers: init?.headers, body: String(init?.body ?? '') })
+        return new Response(JSON.stringify({ ok: true, accepted: 1 }), { status: 202 })
+      },
+    })
+    try {
+      await activeEngine.init()
+      await activeEngine.setConsent(true, 'granted')
+      assert.equal(activeEngine.isEnabled(), true)
+      activeEngine.track({
+        source: 'host',
+        type: 'tool',
+        name: 'tool.invoked',
+        properties: { tool_name: 'webgis_get_state', result_ok: true },
+      })
+      await activeEngine.flush()
+      assert.equal(sent.length, 1)
+      assert.equal(sent[0].url, 'https://telemetry.example.test/v1/telemetry/events')
+      const payload = JSON.parse(sent[0].body)
+      assert.equal(payload.app_id, 'duckmap')
+      assert.equal(sent[0].headers['x-telemetry-client'], `duckmap/${DUCKMAP_CORE_VERSION}`)
+      assert.equal(
+        sent[0].headers['x-telemetry-digest'],
+        computeTelemetryDigest(sent[0].body, payload.sent_at, 'duckmap-telemetry-v1'),
+      )
+    } finally {
+      await activeEngine.dispose()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

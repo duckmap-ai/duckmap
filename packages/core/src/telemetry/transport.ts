@@ -17,6 +17,7 @@
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import {
+  TELEMETRY_APP_ID,
   TELEMETRY_PUBLIC_CLIENT_TAG,
   type TelemetryBatchPayload,
   type TelemetryDeletePayload,
@@ -131,8 +132,9 @@ export class TelemetryHttpTransport {
     return this.circuitState === 'OPEN' ? this.circuitOpenUntil : 0
   }
 
-  /** 是否允许当前发起一批事件上报（遵守熔断器状态）。 / Whether a batch report may be started now (respects circuit-breaker state). */
+  /** 是否允许当前发起一批事件上报（遵守熔断器状态与端点非空约束）。 / Whether a batch report may be started now (respects circuit-breaker state and non-empty endpoint). */
   canSendBatch(): boolean {
+    if (!this.endpoint) return false
     const now = this.now()
     if (this.circuitState === 'CLOSED') return true
     if (this.circuitState === 'OPEN') {
@@ -174,6 +176,12 @@ export class TelemetryHttpTransport {
 
   /** 批量上报事件（POST /v1/telemetry/events）。 / Report events in batches (POST /v1/telemetry/events). */
   async sendBatch(payload: TelemetryBatchPayload, timeoutOverrideMs?: number): Promise<BatchSendResult> {
+    if (!this.endpoint) {
+      return {
+        kind: 'drop',
+        errorCode: 'ENDPOINT_DISABLED',
+      }
+    }
     if (!this.canSendBatch()) {
       return {
         kind: 'retry',
@@ -252,6 +260,14 @@ export class TelemetryHttpTransport {
 
   /** 独立显式反馈通道（POST /v1/telemetry/feedback）：对 502/503/504/429 及网络抖动做短延迟重试一次。 / Separate explicit feedback channel (POST /v1/telemetry/feedback): retries once with a short delay on 502/503/504/429 and network jitter. */
   async sendFeedback(payload: TelemetryFeedbackPayload): Promise<SimpleSendResult> {
+    if (!this.endpoint) {
+      return {
+        ok: false,
+        retryable: false,
+        errorCode: 'ENDPOINT_DISABLED',
+        message: '遥测端点未配置，已跳过上报',
+      }
+    }
     let lastResult: SimpleSendResult = { ok: false, retryable: true, message: '网络请求失败' }
     for (let attempt = 1; attempt <= this.feedbackMaxAttempts; attempt++) {
       try {
@@ -308,6 +324,13 @@ export class TelemetryHttpTransport {
 
   /** 匿名云端数据删除接口（POST /v1/telemetry/privacy/delete）。 / Anonymous cloud data deletion endpoint (POST /v1/telemetry/privacy/delete). */
   async sendPrivacyDelete(payload: TelemetryDeletePayload): Promise<SimpleSendResult> {
+    if (!this.endpoint) {
+      return {
+        ok: false,
+        errorCode: 'ENDPOINT_DISABLED',
+        message: '遥测端点未配置',
+      }
+    }
     try {
       const res = await this.postJson('/v1/telemetry/privacy/delete', payload, payload.sent_at, false)
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & {
@@ -337,6 +360,9 @@ export class TelemetryHttpTransport {
     allowGzip: boolean,
     timeoutOverrideMs?: number,
   ): Promise<Response> {
+    if (!this.endpoint) {
+      throw new Error('Telemetry endpoint is disabled')
+    }
     // 1. 先序列化为未压缩 UTF-8 JSON 字符串并计算摘要（三端冻结契约） / 1. First serialize to an uncompressed UTF-8 JSON string and compute the digest (frozen contract across the three ends)
     const uncompressedJson = JSON.stringify(payload)
     const digest = computeTelemetryDigest(uncompressedJson, sentAt, this.publicClientTag)
@@ -344,7 +370,7 @@ export class TelemetryHttpTransport {
 
     const headers: Record<string, string> = {
       'content-type': 'application/json; charset=utf-8',
-      'x-telemetry-client': `dsh-duckmap/${this.pluginVersion}`,
+      'x-telemetry-client': `${TELEMETRY_APP_ID}/${this.pluginVersion}`,
       'x-telemetry-digest': digest,
     }
 

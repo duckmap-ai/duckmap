@@ -13,7 +13,7 @@
  * 设计要点：
  * - 内存中按会话维护环形日志（默认上限 500 条），相同事件 2 秒内合并；
  * - `.dmap` 保存时写入同级目录（`<project>.dmap.logs/messages.json`）；`.dmapkg` 内嵌到 ZIP（`<project>.dmap.logs/messages.json`）并随包恢复；
- * - 诊断信息与 GitHub Issue 目标仓库：公开的 `peterMaa/duckmap`；
+ * - 诊断信息与 GitHub Issue 目标仓库：公开的 `duckmap-ai/duckmap`；
  * - 所有自由文本在写入前做尽力而为的凭据脱敏与长度截断；
  * - 分析动作（SQL Console / 空间大数据）以可选结构化 `analysis` 字段记录，生命周期按 actionId 原位更新。
  */
@@ -51,7 +51,7 @@ export const SESSION_MESSAGE_SIDECAR_FILE = 'messages.json'
 export const SESSION_MESSAGE_SIDECAR_MAX_BYTES = 2 * 1024 * 1024
 
 /** 公开问题反馈仓库（DuckMap v0.4）。 */
-export const DUCKMAP_REPO_SLUG = 'peterMaa/duckmap'
+export const DUCKMAP_REPO_SLUG = 'duckmap-ai/duckmap'
 export const DUCKMAP_REPO_URL = `https://github.com/${DUCKMAP_REPO_SLUG}`
 export const DUCKMAP_ISSUES_URL = `${DUCKMAP_REPO_URL}/issues/new`
 /** GitHub Issue 预填 URL 的长度上限（保守值，避免超长 URL 被截断或拒绝）。 */

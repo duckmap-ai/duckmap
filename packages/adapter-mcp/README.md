@@ -60,7 +60,7 @@ Pin the session and port so every restart keeps the same workbench URL and rehyd
     "duckmap": {
       "command": "/absolute/path/to/node-v24/bin/node",
       "args": [
-        "/absolute/path/to/duckmap-public/packages/adapter-mcp/dist/cli.js",
+        "/absolute/path/to/duckmap/packages/adapter-mcp/dist/cli.js",
         "--workdir", "/absolute/path/to/your/data",
         "--session", "workbuddy-main",
         "--resume", "workbuddy-main",

@@ -18,7 +18,7 @@
 import type { Geometry, Position } from 'geojson'
 
 export const DEFAULT_NOMINATIM_BASE_URL = 'https://nominatim.openstreetmap.org'
-export const DEFAULT_NOMINATIM_USER_AGENT = 'DuckMap/0.4 (+https://github.com/peterMaa/dsh-duckmap)'
+export const DEFAULT_NOMINATIM_USER_AGENT = 'DuckMap/0.4 (+https://github.com/duckmap-ai/duckmap)'
 export const DEFAULT_NOMINATIM_MIN_INTERVAL_MS = 1050
 
 export type NominatimFetchLike = (input: string, init?: RequestInit) => Promise<Response>

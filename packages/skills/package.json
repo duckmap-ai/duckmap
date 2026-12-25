@@ -1,6 +1,6 @@
 {
   "name": "@duckmap/skills",
-  "version": "0.4.0-dev.0",
+  "version": "0.4.0-rc.1",
   "description": "Cross-platform AI Spatial Analyst Skills for Claude Code, Claude Desktop, OpenAI Codex CLI, and DeepSeek Harness (DSH).",
   "license": "MIT",
   "type": "module",

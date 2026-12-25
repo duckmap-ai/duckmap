@@ -1,6 +1,7 @@
 {
   "name": "duckmap-mcp",
-  "version": "0.4.0-dev.0",
+  "version": "0.4.0-rc.1",
+  "mcpName": "io.github.duckmap-ai/duckmap-mcp",
   "description": "DuckMap MCP Server — connect Claude Code, Claude Desktop, Codex, Cursor, and Antigravity to a Local-First DuckDB + WebGIS Workbench.",
   "license": "MIT",
   "type": "module",
@@ -19,6 +20,11 @@
       "default": "./dist/mcp-server.js"
     }
   },
+  "files": [
+    "dist",
+    "icon.png",
+    "README.md"
+  ],
   "dependencies": {
     "@duckmap/core": "workspace:*",
     "@duckmap/shared": "workspace:*",

@@ -35,7 +35,7 @@ export function TelemetryFirstRunNotice({ t }: { t: WebgisT }): JSX.Element | nu
     const bridge = ensureClientTelemetrySingleton()
     const applyView = (view: ClientTelemetryConfigView | null): void => {
       if (cancelled || !view) return
-      setVisible(!view.lockedByEnv && view.consentStatus !== 'declined' && !view.noticeAcknowledged)
+      setVisible(!view.lockedByEnv && view.enabled && view.consentStatus === 'granted' && !view.noticeAcknowledged)
     }
     applyView(bridge.getConfig())
     const unsub = bridge.subscribeConfig(applyView)

@@ -16,7 +16,8 @@
  *   - `dist/geo-worker.js` — isolated worker bundled beside `cli.js`
  *   - `spa/`               — built `@duckmap/web-ui/dist-spa` frontend assets
  *   - `assets/`            — runtime wasm / worker / css assets from `@duckmap/core/assets`
- *   - `package.json`       — clean manifest with ZERO `workspace:*` deps, synced `engines`, strict `files`
+ *   - `icon.png`           — DuckMap brand icon from `packages/adapter-mcp/icon.png`
+ *   - `package.json`       — clean manifest with ZERO `workspace:*` deps, synced `engines`, `mcpName` for the MCP Registry, strict `files`
  *   - `README.md`, `LICENSE`
  *
  * What it NEVER packs:
@@ -153,6 +154,7 @@ function main() {
   const workerEntry = join(ROOT, 'packages/core/dist/geo-worker.js')
   const spaDir = join(ROOT, 'packages/web-ui/dist-spa')
   const coreAssetsDir = join(ROOT, 'packages/core/assets')
+  const iconPath = join(ROOT, 'packages/adapter-mcp/icon.png')
   const readmePath = join(ROOT, 'packages/adapter-mcp/README.md')
   const licensePath = join(ROOT, 'LICENSE')
 
@@ -161,6 +163,7 @@ function main() {
   assertExists(workerEntry, 'core geo-worker')
   assertExists(join(spaDir, 'index.html'), 'web-ui dist-spa')
   assertExists(coreAssetsDir, 'core assets')
+  assertExists(iconPath, 'adapter-mcp icon')
   assertExists(readmePath, 'adapter-mcp README')
   assertExists(licensePath, 'root LICENSE')
 
@@ -197,9 +200,10 @@ function main() {
     externals,
   })
 
-  console.log('[pack-mcp] copying spa/, assets/, README.md, LICENSE ...')
+  console.log('[pack-mcp] copying spa/, assets/, icon.png, README.md, LICENSE ...')
   cpSync(spaDir, join(stageDir, 'spa'), { recursive: true })
   cpSync(coreAssetsDir, join(stageDir, 'assets'), { recursive: true })
+  cpSync(iconPath, join(stageDir, 'icon.png'))
   cpSync(readmePath, join(stageDir, 'README.md'))
   cpSync(licensePath, join(stageDir, 'LICENSE'))
 
@@ -210,6 +214,7 @@ function main() {
   const stagedPkg = {
     name: pkgName,
     version: pkgVersion,
+    mcpName: mcpPkg.mcpName,
     description: mcpPkg.description,
     license: pkgLicense,
     type: 'module',
@@ -220,7 +225,7 @@ function main() {
     exports: {
       '.': './dist/index.js',
     },
-    files: ['dist', 'spa', 'assets', 'README.md', 'LICENSE'],
+    files: ['dist', 'spa', 'assets', 'icon.png', 'README.md', 'LICENSE'],
     engines: rootPkg.engines,
     dependencies: runtimeDeps,
   }

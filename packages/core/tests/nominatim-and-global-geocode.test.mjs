@@ -84,6 +84,7 @@ test('nominatim-geocode: point geocoding, caching, User-Agent header, polygon bo
   assert.deepEqual(p2, p1)
   assert.equal(calls, 1, 'Second identical query must hit process LRU cache')
   assert.match(lastUserAgent, /DuckMap\//)
+  assert.match(lastUserAgent, /https:\/\/github\.com\/duckmap-ai\/duckmap/)
 
   // 2. Polygon boundary geocode
   const poly = await fetchPolygonWithNominatim('Austin, Texas', opts)

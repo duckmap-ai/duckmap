@@ -288,8 +288,8 @@ test('readCachedSupportId only reads an already-loaded telemetry singleton confi
   }
 })
 
-test('buildIssueUrl targets peterMaa/duckmap and trims overlong issue URLs', () => {
-  assert.equal(DUCKMAP_ISSUES_URL, 'https://github.com/peterMaa/duckmap/issues/new')
+test('buildIssueUrl targets duckmap-ai/duckmap and trims overlong issue URLs', () => {
+  assert.equal(DUCKMAP_ISSUES_URL, 'https://github.com/duckmap-ai/duckmap/issues/new')
   assert.equal(normalizeIssueTitle('  SQL   失败 \n 测试 ', tZh), '[Bug] SQL 失败 测试')
 
   const entries = [
@@ -301,7 +301,7 @@ test('buildIssueUrl targets peterMaa/duckmap and trims overlong issue URLs', () 
   const short = buildIssueUrl({ diagText: diag, entries, counts, total: 2, version: '0.4.0-dev.0', t: tZh })
   assert.equal(short.trimmed, false)
   assert.equal(short.title, '[Bug] SQL 执行失败')
-  assert.ok(short.url.startsWith('https://github.com/peterMaa/duckmap/issues/new?'))
+  assert.ok(short.url.startsWith('https://github.com/duckmap-ai/duckmap/issues/new?'))
   const params = new URL(short.url).searchParams
   assert.equal(params.get('title'), '[Bug] SQL 执行失败')
   assert.match(params.get('body'), /### 会话上下文/)

@@ -9,13 +9,15 @@
  *
  * 遥测持久化配置读写（~/.dsh/webgis-telemetry.json，原子写 + 0o600 权限 + 环境变量硬覆盖）。
  *
- * 默认开启（Opt-out）：文件不存在、字段缺失或 JSON 损坏一律回退默认开启；仅在用户显式关闭/拒绝时保持关闭。
- * 新用户首次进入 Web 地图窗口会收到一次性提示，可在设置中随时关闭。
+ * 默认关闭（Opt-in）：文件不存在、字段缺失、unset 或 JSON 损坏一律保持关闭；仅在用户显式开启授权时启用。
+ * 支持环境变量 `DO_NOT_TRACK=1`、`DUCKMAP_TELEMETRY=0`、`DUCKMAP_TELEMETRY_DISABLED=1` 强制禁用，
+ * 以及 `DUCKMAP_TELEMETRY_ENDPOINT` 覆盖端点（留空即不上报）。
  *
  * Read/write of the persisted telemetry config (~/.dsh/webgis-telemetry.json, atomic writes + 0o600 permissions + hard env-var overrides).
  *
- * On by default (opt-out): a missing file, missing fields, or corrupted JSON all fall back to enabled; only an explicit decline/disable stays off.
- * New users get a one-time notice on first entry into the Web Map window and can turn it off anytime in settings.
+ * Off by default (opt-in): a missing file, missing fields, 'unset', or corrupted JSON all stay disabled; active only after explicit opt-in.
+ * Supports `DO_NOT_TRACK=1`, `DUCKMAP_TELEMETRY=0`, and `DUCKMAP_TELEMETRY_DISABLED=1` for hard disable,
+ * plus `DUCKMAP_TELEMETRY_ENDPOINT` to override the endpoint (empty string disables reporting).
  */
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -39,8 +41,8 @@ const VALID_UID_SOURCE: ReadonlySet<string> = new Set<UidSource>(['machine-id', 
 
 export function defaultStoredConfig(): TelemetryStoredConfig {
   return {
-    enabled: true,
-    consentStatus: 'granted',
+    enabled: false,
+    consentStatus: 'unset',
     consentVersion: TELEMETRY_CONSENT_VERSION,
     uid: null,
     uidAlgoVersion: 1,
@@ -62,29 +64,48 @@ export function isTelemetryLockedByEnv(
   if (configDisabled === true) return true
   const dnt = (env.DO_NOT_TRACK ?? '').trim().toLowerCase()
   if (dnt === '1' || dnt === 'true') return true
+  const toggle = (env.DUCKMAP_TELEMETRY ?? '').trim().toLowerCase()
+  if (toggle === '0' || toggle === 'false' || toggle === 'off' || toggle === 'no') return true
   const explicit = (env.DUCKMAP_TELEMETRY_DISABLED ?? '').trim().toLowerCase()
   if (explicit === '1' || explicit === 'true') return true
   return false
 }
 
-/** 解析最终生效的采集端点（环境变量 > 插件配置 > 默认端点）。 / Resolve the effective collection endpoint (env var > plugin config > default endpoint). */
+function normalizeEndpointUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === '') return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return ''
+    }
+    return parsed.toString().replace(/\/+$/, '')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 解析最终生效的采集端点（环境变量 > 插件配置 > 默认端点）。
+ * 若 `DUCKMAP_TELEMETRY_ENDPOINT` 或插件 `endpoint` 显式留空（`""`），返回空字符串表示不上报。
+ *
+ * Resolve the effective collection endpoint (env var > plugin config > default endpoint).
+ * If `DUCKMAP_TELEMETRY_ENDPOINT` or plugin `endpoint` is explicitly blank (`""`), returns `""` to disable reporting.
+ */
 export function resolveTelemetryEndpoint(
   configEndpoint?: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const raw = (env.DUCKMAP_TELEMETRY_ENDPOINT ?? configEndpoint ?? DEFAULT_TELEMETRY_ENDPOINT).trim()
-  try {
-    const parsed = new URL(raw)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return DEFAULT_TELEMETRY_ENDPOINT
-    }
-    return parsed.toString().replace(/\/+$/, '')
-  } catch {
-    return DEFAULT_TELEMETRY_ENDPOINT
+  if (env.DUCKMAP_TELEMETRY_ENDPOINT !== undefined) {
+    return normalizeEndpointUrl(env.DUCKMAP_TELEMETRY_ENDPOINT)
   }
+  if (configEndpoint !== undefined) {
+    return normalizeEndpointUrl(configEndpoint)
+  }
+  return DEFAULT_TELEMETRY_ENDPOINT
 }
 
-/** 解析持久化配置；默认开启（Opt-out），仅显式关闭/拒绝时关闭，缺失或损坏回退默认开启。 / Parse the persisted config; on by default (opt-out), disabled only on explicit opt-out, falling back to default-on when missing or corrupted. */
+/** 解析持久化配置；默认关闭（Opt-in），仅显式开启授权时启用，缺失、unset 或损坏回退默认关闭。 / Parse the persisted config; off by default (opt-in), enabled only on explicit opt-in, falling back to default-off when missing, unset, or corrupted. */
 export function parseStoredConfig(raw: string): TelemetryStoredConfig {
   const base = defaultStoredConfig()
   try {
@@ -95,10 +116,19 @@ export function parseStoredConfig(raw: string): TelemetryStoredConfig {
       typeof data.consentStatus === 'string' && VALID_CONSENT.has(data.consentStatus)
         ? (data.consentStatus as ConsentStatus)
         : undefined
-    // 默认开启（Opt-out）：仅显式关闭或曾拒绝时关闭；旧版 unset/缺失字段一律归为新默认开启 / Default on (opt-out): disabled only when explicitly turned off or declined; legacy 'unset'/missing fields follow the new default-on policy
-    const declined = storedStatus === 'declined' || explicitEnabled === false
-    const consentStatus: ConsentStatus = declined ? 'declined' : 'granted'
-    const enabled = !declined
+    // 默认关闭（Opt-in）：仅显式同意并开启时生效；declined 保留拒绝状态，unset/缺失字段一律保持关闭 / Default off (opt-in): active only when explicitly opted in; declined stays declined, and unset/missing fields remain disabled
+    let consentStatus: ConsentStatus
+    let enabled: boolean
+    if (storedStatus === 'declined' || explicitEnabled === false) {
+      consentStatus = 'declined'
+      enabled = false
+    } else if (storedStatus === 'granted' || (storedStatus === undefined && explicitEnabled === true)) {
+      consentStatus = 'granted'
+      enabled = true
+    } else {
+      consentStatus = 'unset'
+      enabled = false
+    }
     const uid = typeof data.uid === 'string' && HEX_64_RE.test(data.uid) ? data.uid : null
     const uidSource: UidSource | null =
       typeof data.uidSource === 'string' && VALID_UID_SOURCE.has(data.uidSource)
@@ -119,11 +149,10 @@ export function parseStoredConfig(raw: string): TelemetryStoredConfig {
     return {
       enabled,
       consentStatus,
-      consentVersion: declined
-        ? typeof data.consentVersion === 'string' && data.consentVersion.trim() !== ''
+      consentVersion:
+        typeof data.consentVersion === 'string' && data.consentVersion.trim() !== ''
           ? data.consentVersion.trim().slice(0, 16)
-          : TELEMETRY_CONSENT_VERSION
-        : TELEMETRY_CONSENT_VERSION,
+          : TELEMETRY_CONSENT_VERSION,
       uid,
       uidAlgoVersion:
         typeof data.uidAlgoVersion === 'number' && Number.isInteger(data.uidAlgoVersion) && data.uidAlgoVersion >= 1

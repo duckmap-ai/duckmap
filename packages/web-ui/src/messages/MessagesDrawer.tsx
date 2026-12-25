@@ -8,9 +8,9 @@
  * See the LICENSE file in the repository root for the full license text.
  *
  * 地图内消息与诊断抽屉：铃铛入口（带数量/错误徽标）、筛选计数、可展开消息卡片、
- * 复制诊断信息、清除、报告问题弹窗（可编辑诊断信息 + GitHub Issue 预填，目标 peterMaa/duckmap）。
+ * 复制诊断信息、清除、报告问题弹窗（可编辑诊断信息 + GitHub Issue 预填，目标 duckmap-ai/duckmap）。
  * In-map messages & diagnostics drawer with bell entry, filter counts, expandable cards,
- * copy diagnostics, clear, and report-issue modal targeting peterMaa/duckmap.
+ * copy diagnostics, clear, and report-issue modal targeting duckmap-ai/duckmap.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'

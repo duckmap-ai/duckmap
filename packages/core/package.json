@@ -1,6 +1,6 @@
 {
   "name": "@duckmap/core",
-  "version": "0.4.0-dev.0",
+  "version": "0.4.0-rc.1",
   "description": "Host-agnostic DuckMap spatial core: DuckDB engine, spatial compute, formats, tiles, SQL Console backend, and HTTP/tool runtime.",
   "license": "MIT",
   "type": "module",
