@@ -68,6 +68,7 @@ import {
 } from './tool-format.js'
 import {
   applyToolProfile,
+  MCP_ORCHESTRATION_TOOL_NAME_SET,
   isToolAllowedInProfile,
   normalizeToolProfile,
   resolveToolProfile,
@@ -1367,7 +1368,11 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         return { status: 200, payload: currentHealth() }
       case `GET ${DAEMON_PREFIX}/tools`: {
         const profile = normalizeToolProfile(requestUrl.searchParams.get('profile')) ?? defaultProfile
-        const tools = applyToolProfile(app.tools.list().map(coreToolToMcpTool), profile)
+        const coreTools = app.tools
+          .list()
+          .filter((tool) => !MCP_ORCHESTRATION_TOOL_NAME_SET.has(tool.name))
+          .map(coreToolToMcpTool)
+        const tools = applyToolProfile(coreTools, profile)
         return {
           status: 200,
           payload: {

@@ -106,9 +106,17 @@ export const ENABLED_ALLOWLIST: ReadonlySet<string> = new Set([
   '/webgis/datasources/tables',
   '/webgis/maplibre-gl.css',
   '/webgis/maplibre-gl-csp-worker.js',
+  '/webgis/earcut-worker.js',
+  '/webgis/gis.js',
+  '/webgis/deck.js',
   '/webgis/tile3d.js',
+  '/webgis/draw.js',
+  '/webgis/export.js',
+  '/webgis/sqlstudio.js',
+  '/webgis/dash.js',
   '/webgis/draco_decoder.wasm',
   '/webgis/draco_wasm_wrapper.js',
+  '/webgis/plugins',
 ])
 
 /** 路由门：插件关闭且路径不在白名单 → 应拒绝（503）。 / Route gate: reject (503) when plugin is disabled and pathname is not allowlisted. */

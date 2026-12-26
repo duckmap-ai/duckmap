@@ -93,6 +93,8 @@ export interface RouteApi {
   servicesFile: string
   mapServicesFile: string
   basemapSchemesFile: string
+  /** 可选多目录静态资产搜索链（优先于 packages/core/assets/）。 */
+  readonly assetDirs?: readonly string[]
   customServicesCache: { get: () => CustomMapService[]; set: (v: CustomMapService[]) => void }
   basemapSchemesCache: { get: () => BasemapSchemesState; set: (v: BasemapSchemesState) => void }
   postgisPasswordRef: string

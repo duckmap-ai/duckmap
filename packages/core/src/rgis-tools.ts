@@ -32,8 +32,8 @@ import {
   type RgisImportMode,
 } from './rgis-project.js'
 import {
-  isUnsupportedRgisFileName,
-  RGIS_OPEN_UNSUPPORTED_MESSAGE,
+  isPlainRgisFileName,
+  rgisReadOnlyMigrationNotice,
 } from '@duckmap/shared/dmap-project'
 import {
   analyzeDmapExportPlan,
@@ -102,12 +102,12 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
   ctx.tools.register(defineTool({
     name: 'webgis_import_project',
     description:
-      '【打开地图文件】支持导入 .dmap（MapLibre Style JSON v8 轻量地图）、.dmapkg（DuckMap ZIP 便携包）与 .rgispkg（RustGIS 便携包）到当前 GIS 会话。'
+      '【打开地图文件】支持导入 .dmap（MapLibre Style JSON v8 轻量地图）、.dmapkg（DuckMap ZIP 便携包）、.rgispkg（RustGIS 便携包）以及只读迁移兼容的 .rgis / .rgisx 到当前 GIS 会话。'
       + '还原图层几何、属性、专题符号、图层显隐与叠放顺序、底图、叠加瓦片服务、视野及声明式状态绑定。'
-      + '旧版 .duckmap / .duckmap.zip 与非打包 .rgis / .rgisx 文件暂不支持打开；mode="replace"（清空当前图层并重新打开）或 mode="merge"（保留当前图层并追加）。'
-      + ' / English: Open a .dmap / .dmapkg / .rgispkg project into the current GIS session; legacy .duckmap and non-package .rgis are unsupported.',
+      + '旧版 .duckmap / .duckmap.zip 文件不支持打开；.rgis / .rgisx 导入不会改写原文件，后续保存升级为 .dmap；mode="replace"（清空当前图层并重新打开）或 mode="merge"（保留当前图层并追加）。'
+      + ' / English: Open a .dmap / .dmapkg / .rgispkg (and read-only legacy .rgis / .rgisx) project into the current GIS session; legacy .duckmap files remain unsupported.',
     parameters: {
-      path: { type: 'string', required: true, description: '本地 .dmap / .dmapkg / .rgispkg 路径或公网 http(s) URL / English: Local .dmap/.dmapkg/.rgispkg path or http(s) URL' },
+      path: { type: 'string', required: true, description: '本地 .dmap / .dmapkg / .rgispkg / .rgis 路径或公网 http(s) URL / English: Local .dmap/.dmapkg/.rgispkg/.rgis path or http(s) URL' },
       mode: { type: 'string', description: "加载方式：'replace'（清空并重新打开，默认）或 'merge'（追加到当前地图） / English: Import mode: 'replace' (clear & open, default) or 'merge' (append to current map)" },
       mapIndex: { type: 'integer', description: '多地图 .rgispkg 工程中指定加载第几张地图（从 0 开始，默认取 active_map） / English: Zero-based map index in multi-map .rgispkg projects' },
       mapName: { type: 'string', description: '多地图 .rgispkg 工程中按地图名称选择要加载的地图 / English: Select map by name in multi-map .rgispkg projects' },
@@ -143,6 +143,18 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
         let baseDir: string | undefined
         let resolvedLocalPath: string | undefined
         let parsedDmap: Awaited<ReturnType<typeof parseDmapProject>> | null = null
+        let isPlainRgis = false
+
+        const isRgisJsonBytes = (u8: Uint8Array): boolean => {
+          const head = new TextDecoder('utf-8', { fatal: false })
+            .decode(u8.subarray(0, Math.min(u8.byteLength, 64 * 1024)))
+            .replace(/^\uFEFF/, '')
+            .trimStart()
+          return head.startsWith('{') && (
+            (/"format"\s*:\s*\d+/.test(head) && (/"requires"\s*:/.test(head) || /"maps"\s*:\s*\[/.test(head)))
+            || (/"requires"\s*:/.test(head) && /"maps"\s*:\s*\[/.test(head))
+          )
+        }
 
         if (remote) {
           const fetched = await fetchData(rawPath, { maxBytes: Math.min(RGIS_MAX_BYTES, 256 * 1024 * 1024) })
@@ -151,7 +163,6 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
           const resolved = await resolveWorkspacePath(ctx, exec.agent?.id, rawPath, true)
           resolvedLocalPath = resolved
           if (isLegacyDuckmapFileName(resolved)) throw new Error(LEGACY_DMAP_UNSUPPORTED_MESSAGE)
-          if (isUnsupportedRgisFileName(resolved)) throw new Error(RGIS_OPEN_UNSUPPORTED_MESSAGE)
           if (isDmapKgFileName(resolved)) {
             const parsed = await parseDmapProjectFromPath(resolved)
             const applied = await applyDmapProjectToState(parsed, st, exec.agent?.id, mode, {
@@ -179,27 +190,33 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
           }
           const buf = await readFile(resolved)
           if (/\.zip$/i.test(resolved) && isLegacyDuckmapZipBuffer(buf)) throw new Error(LEGACY_DMAP_UNSUPPORTED_MESSAGE)
+          const u8 = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
           const isDmap = isDmapFileName(resolved) || isDmapKgFileName(resolved)
             || (/\.zip$/i.test(resolved) && isDmapKgBuffer(buf))
             || (/\.json$/i.test(resolved) && isDmapJsonBuffer(buf))
           const isRgispkg = /\.rgispkg$/i.test(resolved) || (/\.zip$/i.test(resolved) && isRgisZipBuffer(buf))
-          if (!isDmap && !isRgispkg) {
-            throw new Error(`不支持的工程扩展名（支持 .dmap / .dmapkg / .rgispkg；旧 .duckmap 与纯 .rgis 暂不支持）：${resolved}`)
+          isPlainRgis = !isRgispkg && (isPlainRgisFileName(resolved) || (!isDmap && isRgisJsonBytes(u8)))
+          if (!isDmap && !isRgispkg && !isPlainRgis) {
+            throw new Error(`不支持的工程扩展名（支持 .dmap / .dmapkg / .rgispkg / .rgis；旧 .duckmap 不支持）：${resolved}`)
           }
-          bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+          bytes = u8
           baseDir = dirname(resolved)
-          if (isDmap) {
+          if (isDmap && !isRgisJsonBytes(u8)) {
             parsedDmap = await parseDmapProject(bytes, { baseDir, fileName: resolved })
+          } else if (isDmap && isRgisJsonBytes(u8)) {
+            isPlainRgis = true
           }
         }
 
         if (!parsedDmap) {
           if (isLegacyDuckmapFileName(rawPath) || isLegacyDuckmapZipBuffer(bytes)) throw new Error(LEGACY_DMAP_UNSUPPORTED_MESSAGE)
-          if (isUnsupportedRgisFileName(rawPath)) throw new Error(RGIS_OPEN_UNSUPPORTED_MESSAGE)
-          if (isDmapFileName(rawPath) || isDmapKgFileName(rawPath) || isDmapKgBuffer(bytes) || isDmapJsonBuffer(bytes)) {
+          if (!isPlainRgis && !isRgisZipBuffer(bytes) && (isPlainRgisFileName(rawPath) || isRgisJsonBytes(bytes))) {
+            isPlainRgis = true
+          }
+          if (!isPlainRgis && (isDmapFileName(rawPath) || isDmapKgFileName(rawPath) || isDmapKgBuffer(bytes) || isDmapJsonBuffer(bytes))) {
             parsedDmap = await parseDmapProject(bytes, { ...(baseDir ? { baseDir } : {}), fileName: rawPath })
-          } else if (!isRgisZipBuffer(bytes)) {
-            throw new Error(RGIS_OPEN_UNSUPPORTED_MESSAGE)
+          } else if (!isRgisZipBuffer(bytes) && !isPlainRgis) {
+            throw new Error(`不支持的工程文件格式（支持 .dmap / .dmapkg / .rgispkg / .rgis；旧 .duckmap 不支持）：${rawPath}`)
           }
         }
 
@@ -260,6 +277,9 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
             resolvedLocalPath ? { sourcePath: resolvedLocalPath } : undefined,
           )
         }
+        const notices = isPlainRgis
+          ? [...applied.notices, rgisReadOnlyMigrationNotice(exec.locale ?? 'zh')]
+          : applied.notices
         return {
           ok: true,
           projectName: applied.projectName,
@@ -268,7 +288,7 @@ export function registerRgisProjectTools(ctx: Context, deps: RgisToolDeps): void
           layerIds: applied.layerIds as unknown as JsonValue,
           layerCount: applied.layerCount,
           totalFeatures: applied.totalFeatures,
-          notices: applied.notices as unknown as JsonValue,
+          notices: notices as unknown as JsonValue,
           message: applied.message,
         }
       } catch (err) {

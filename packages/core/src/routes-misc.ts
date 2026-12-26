@@ -74,10 +74,10 @@ export const handleServicesVisibility: RouteHandler = (req, res, _url, _pathname
   })()
 }
 
-export const handleStaticAsset: RouteHandler = async (req, res, _url, pathname, _sessionId, _state) => {
+export const handleStaticAsset: RouteHandler = async (req, res, _url, pathname, _sessionId, _state, api) => {
   // 白名单静态资源：文件名固定，路径剥离防穿越（earcut-worker.js → earcut-worker.min.js 实际文件） / Allowlisted static assets: fixed filenames with path stripping against traversal (maps earcut-worker.js -> earcut-worker.min.js).
   const file = pathname.split('/').pop()!
-  await serveAsset(req, res, file === 'earcut-worker.js' ? 'earcut-worker.min.js' : file)
+  await serveAsset(req, res, file === 'earcut-worker.js' ? 'earcut-worker.min.js' : file, api.assetDirs)
 }
 
 /** 单会话最大 SSE 并发连接数（防多标签页或异常重连打满句柄；超限时淘汰最旧连接）。 */

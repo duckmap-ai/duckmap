@@ -188,6 +188,27 @@ test('verify-dsh-bundle.mjs passes on valid 8-chunk layout and rejects .cjs, bad
     const shellLeakRes = verifyDshBundle(shellLeakCase)
     assert.equal(shellLeakRes.ok, false)
     assert.ok(shellLeakRes.errors.some((e) => e.includes('MapLibreOverlay')))
+
+    // Negative 7: bare Node built-in ESM import / dynamic import without node: prefix
+    const bareImportCase = createValidMockOutputDir(join(base, 'bare-import'))
+    writeFileSync(
+      join(bareImportCase.assetsDir, 'draw.js'),
+      makeValidWrappedBundle('dsh-duckmap/draw', 'async function load() { return import("crypto"); } module.exports = { load };'),
+      'utf8',
+    )
+    const bareImportRes = verifyDshBundle(bareImportCase)
+    assert.equal(bareImportRes.ok, false)
+    assert.ok(bareImportRes.errors.some((e) => e.includes('crypto')))
+
+    const bareStaticImportCase = createValidMockOutputDir(join(base, 'bare-static-import'))
+    writeFileSync(
+      join(bareStaticImportCase.assetsDir, 'export.js'),
+      makeValidWrappedBundle('dsh-duckmap/export', 'import fs from "fs"; module.exports = { fs };'),
+      'utf8',
+    )
+    const bareStaticImportRes = verifyDshBundle({ ...bareStaticImportCase, runVmSmoke: false })
+    assert.equal(bareStaticImportRes.ok, false)
+    assert.ok(bareStaticImportRes.errors.some((e) => e.includes('fs')))
   } finally {
     rmSync(base, { recursive: true, force: true })
   }

@@ -10,7 +10,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, truncate, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -131,11 +131,12 @@ function makeStyleDoc() {
   }
 }
 
-test('Load map from local rejects non-package RustGIS Format 2 content (.rgis / mislabeled .dmap)', async () => {
+test('Load map from local opens non-package RustGIS Format 2 content (.rgis / .rgisx / mislabeled .dmap) in read-only migration mode', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'duckmap-load-map-'))
   try {
-    const file = join(dir, 'h3_like.dmap')
-    await writeFile(file, JSON.stringify(makeRgisDoc()), 'utf8')
+    const file = join(dir, 'h3_like.rgis')
+    const rawDoc = JSON.stringify(makeRgisDoc())
+    await writeFile(file, rawDoc, 'utf8')
     assert.equal(mapNameOfProjectFile(file), 'h3_like')
 
     const state = emptyWebgisState()
@@ -150,10 +151,37 @@ test('Load map from local rejects non-package RustGIS Format 2 content (.rgis / 
       makeApi(new SessionMessageStore()),
     )
     const body = await res.json()
-    assert.equal(res.status, 400)
-    assert.equal(body.code, 'RGIS_FORMAT_UNSUPPORTED')
-    assert.match(body.message, /\.rgis/)
-    assert.equal(state.layers.length, 0)
+    assert.equal(res.status, 200)
+    assert.equal(body.ok, true)
+    assert.equal(body.projectFormat, 'rgis')
+    assert.equal(body.readOnlyMigration, true)
+    assert.equal(state.layers.length, 1)
+    assert.equal(state.projectPath, null)
+    assert.equal(state.projectFormat, null)
+    assert.ok(Array.isArray(body.notices) && body.notices.some((n) => /\.dmap/.test(String(n))))
+    // Original .rgis file must never be overwritten
+    assert.equal(await readFile(file, 'utf8'), rawDoc)
+
+    // .rgisx extension is also accepted read-only
+    const rgisxFile = join(dir, 'legacy_compat.rgisx')
+    await writeFile(rgisxFile, rawDoc, 'utf8')
+    const stateX = emptyWebgisState()
+    const resX = mockRes()
+    await handleLoadMapLocal(
+      mockReq({ path: rgisxFile }),
+      resX,
+      new URL('http://localhost/webgis/load-map-local'),
+      '/webgis/load-map-local',
+      'sess-map-x',
+      stateX,
+      makeApi(new SessionMessageStore()),
+    )
+    const bodyX = await resX.json()
+    assert.equal(resX.status, 200)
+    assert.equal(bodyX.ok, true)
+    assert.equal(bodyX.projectFormat, 'rgis')
+    assert.equal(stateX.layers.length, 1)
+    assert.equal(stateX.projectPath, null)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -225,7 +253,7 @@ test('Load map from local opens MapLibre Style v8 .dmap, binds path, and rejects
   }
 })
 
-test('load-local rejects mislabeled RustGIS .dmap and opens .rgispkg packages read-only', async () => {
+test('load-local opens RustGIS .rgis / mislabeled .dmap and .rgispkg packages read-only', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'duckmap-load-local-'))
   try {
     const file = join(dir, 'mislabeled.dmap')
@@ -242,9 +270,12 @@ test('load-local rejects mislabeled RustGIS .dmap and opens .rgispkg packages re
       makeApi(new SessionMessageStore()),
     )
     const body = await res.json()
-    assert.equal(res.status, 400)
-    assert.equal(body.code, 'RGIS_FORMAT_UNSUPPORTED')
-    assert.equal(state.layers.length, 0)
+    assert.equal(res.status, 200)
+    assert.equal(body.ok, true)
+    assert.equal(body.projectFormat, 'rgis')
+    assert.equal(body.readOnlyMigration, true)
+    assert.equal(state.layers.length, 1)
+    assert.equal(state.projectPath, null)
 
     // .rgispkg remains supported for open (read-only: does not bind projectPath to the package)
     const pkgFile = join(dir, 'compat.rgispkg')

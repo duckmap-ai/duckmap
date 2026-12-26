@@ -19,6 +19,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { ExportImageRef } from '@duckmap/shared/wire-types'
+import type { CoreToolExecContext } from './core-tool.js'
 import { writeFileAtomic } from '../fs-atomic.js'
 import { isInternalDshDir, type ResolvedWorkDir, type WorkDirSource } from '../host-workdir.js'
 
@@ -86,12 +87,38 @@ export interface WorkspaceBridge {
   readExportImage?(ref: ExportImageRef): Promise<Buffer | null>
 }
 
+/** 视觉读图调用参数（供原生适配器与宿主自定义视觉通道透传）。 */
+export interface VisionAnalyzeOptions {
+  provider?: string
+  model?: string
+  system?: string
+  maxTokens?: number
+  signal?: AbortSignal
+  ref?: ExportImageRef
+}
+
 /** 视觉读图能力（替代 ctx.llm 视觉委派链）。 */
 export interface VisionProvider {
-  /** 当主对话模型不支持图片时，委派外部视觉模型解读地图截图。 */
-  analyzeImage?(imageBase64: string, mimeType: string, prompt: string): Promise<string>
-  /** 当前宿主主模型本身是否支持接收工具返回的图片内容（MCP 下通常为 true）。 */
-  hostSupportsToolImages(sessionId?: string): boolean
+  /** 当主对话模型不支持图片时，委派外部/宿主视觉模型解读地图截图。 */
+  analyzeImage?(
+    imageBase64: string,
+    mimeType: string,
+    prompt: string,
+    opts?: VisionAnalyzeOptions,
+  ): Promise<string>
+  /**
+   * 可选的宿主原生流式/直连视觉委派（如 DSH `ctx.llm.stream` 直接消费图片附件引用，无需重复编码）。
+   * 若实现该方法，`vision-chain` 优先走此通道，否则回退 `analyzeImage`。
+   */
+  analyzeImageWithProvider?(
+    provider: string,
+    model: string,
+    ref: ExportImageRef,
+    prompt: string,
+    opts?: Omit<VisionAnalyzeOptions, 'provider' | 'model' | 'ref'>,
+  ): Promise<string>
+  /** 当前宿主主模型本身是否支持接收工具返回的图片内容（支持异步探测；MCP 下通常为 true）。 */
+  hostSupportsToolImages(sessionId?: string, exec?: CoreToolExecContext): boolean | Promise<boolean>
 }
 
 /** @duckmap/core 唯一依赖的宿主运行时契约。 */

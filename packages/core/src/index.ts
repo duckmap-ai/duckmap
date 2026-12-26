@@ -64,3 +64,12 @@ export {
   sanitizeVersion,
 } from './telemetry/sanitizer.js'
 export { DUCKMAP_CORE_VERSION } from './version.js'
+export {
+  resolveAllowlistedAssetPath,
+  serveAsset,
+  STATIC_ASSET_ALLOWLIST,
+} from './http-utils.js'
+export {
+  registerMapInteractionTools,
+  type MapInteractionToolDeps,
+} from './map-interaction-tools.js'

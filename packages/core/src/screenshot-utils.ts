@@ -16,6 +16,7 @@
  * and session-state types.
  */
 import type { ExportImageRef, ImageMediaType } from '@duckmap/shared/wire-types'
+import type { CoreToolExecContext } from './runtime/core-tool.js'
 import type { VisionProvider, WorkspaceBridge } from './runtime/host-runtime.js'
 import type { GeoViewport } from './geo.js'
 import { unprojectCssToLngLat } from './geo.js'
@@ -124,9 +125,10 @@ export function digestLine(d: LayerDigest): string {
 export async function modelSupportsImage(
   vision: VisionProvider,
   sessionId?: string,
+  exec?: CoreToolExecContext,
 ): Promise<boolean> {
   try {
-    return vision.hostSupportsToolImages(sessionId)
+    return Boolean(await vision.hostSupportsToolImages(sessionId, exec))
   } catch {
     return false
   }

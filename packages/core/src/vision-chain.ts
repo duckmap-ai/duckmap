@@ -237,21 +237,36 @@ export function failureCodeFor(kinds: VisionFailureKind[]): string {
  */
 async function nativeVisionCall(
   runtime: HostRuntime,
-  _provider: string,
-  _model: string,
+  provider: string,
+  model: string,
   ref: ExportImageRef,
   prompt: string,
-  _options: { signal: AbortSignal; maxTokens: number; system?: string },
+  options: { signal: AbortSignal; maxTokens: number; system?: string },
 ): Promise<string> {
+  if (runtime.vision.analyzeImageWithProvider) {
+    return runtime.vision.analyzeImageWithProvider(provider, model, ref, prompt, {
+      signal: options.signal,
+      maxTokens: options.maxTokens,
+      ...(options.system !== undefined ? { system: options.system } : {}),
+    })
+  }
   if (!runtime.vision.analyzeImage) {
-    throw new Error("Host vision provider does not support native image analysis")
+    throw new Error('Host vision provider does not support native image analysis')
   }
   const buf = await runtime.workspace.readExportImage?.(ref)
-  if (!buf) throw new Error("Failed to read screenshot image bytes")
+  if (!buf) throw new Error('Failed to read screenshot image bytes')
   return runtime.vision.analyzeImage(
-    buf.toString("base64"),
+    buf.toString('base64'),
     ref.mediaType ?? ref.mimeType ?? 'image/png',
     prompt,
+    {
+      provider,
+      model,
+      signal: options.signal,
+      maxTokens: options.maxTokens,
+      ...(options.system !== undefined ? { system: options.system } : {}),
+      ref,
+    },
   )
 }
 

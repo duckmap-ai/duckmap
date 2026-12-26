@@ -24,14 +24,21 @@ export type McpToolProfile = 'full' | 'lite'
 /** 工具档位环境变量名（运行时拼接，避免与保留前缀词表冲突）。 / Tool profile env var name (joined at runtime to avoid reserved-prefix collisions). */
 export const PROFILE_ENV_KEY = ['DUCKMAP', 'PROFILE'].join('_')
 
-/** lite 档位精确白名单（顺序即 tools/list 输出顺序）。 / Exact lite allowlist (order defines tools/list output order). */
-export const LITE_PROFILE_TOOLS = [
-  // Orchestration (5)
+/** MCP 桥接层本地编排工具名集合（由 MCP 桥接独立暴露，避免与 `@duckmap/core` 同名工具重复）。 */
+export const MCP_ORCHESTRATION_TOOL_NAMES = [
   'webgis_session',
   'webgis_open_workbench',
   'webgis_get_state',
   'webgis_navigate',
   'webgis_get_export_image',
+] as const
+
+export const MCP_ORCHESTRATION_TOOL_NAME_SET: ReadonlySet<string> = new Set(MCP_ORCHESTRATION_TOOL_NAMES)
+
+/** lite 档位精确白名单（顺序即 tools/list 输出顺序）。 / Exact lite allowlist (order defines tools/list output order). */
+export const LITE_PROFILE_TOOLS = [
+  // Orchestration (5)
+  ...MCP_ORCHESTRATION_TOOL_NAMES,
   // Core (11)
   'webgis_inspect_file',
   'webgis_list_dataset_layers',

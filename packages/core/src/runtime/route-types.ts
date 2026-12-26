@@ -15,9 +15,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { BasemapSchemesState, CustomMapService } from '@duckmap/shared'
 import type { HostRuntime } from './host-runtime.js'
 
-/** 出图 / 导入 / 点选 / 导航 / 底图 / 工程引用的自增序号。 */
+/** 出图 / 导入 / 点选 / 导航 / 视口捕获 / 底图 / 工程引用的自增序号。 */
 export interface Seqs {
   pickSeq: number
+  captureSeq: number
   importSeq: number
   exportSeq: number
   navigateSeq: number
@@ -28,6 +29,7 @@ export interface Seqs {
 export function createInitialSeqs(): Seqs {
   return {
     pickSeq: 0,
+    captureSeq: 0,
     importSeq: 0,
     exportSeq: 0,
     navigateSeq: 0,

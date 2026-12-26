@@ -79,19 +79,26 @@ function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function findUnshimmedNodeBuiltinRequires(content) {
+function findUnshimmedNodeBuiltinLeaks(content) {
   const hits = []
-  const reqRe = /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g
-  let m
-  while ((m = reqRe.exec(content)) !== null) {
-    const spec = m[1]
-    if (spec.startsWith('node:')) {
-      hits.push(spec)
-      continue
-    }
-    const base = spec.split('/')[0]
-    if (NODE_BUILTIN_SET.has(base)) {
-      hits.push(spec)
+  const patterns = [
+    /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+    /\b(?:import|export)\s+(?:[^'"\n;]*?\s+from\s+)?['"]([^'"]+)['"]/g,
+    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+  ]
+  for (const re of patterns) {
+    let m
+    while ((m = re.exec(content)) !== null) {
+      const spec = m[1]
+      if (!spec || spec.startsWith('.') || spec.startsWith('/') || spec.startsWith('@')) continue
+      if (spec.startsWith('node:')) {
+        hits.push(spec)
+        continue
+      }
+      const base = spec.split('/')[0]
+      if (NODE_BUILTIN_SET.has(base)) {
+        hits.push(spec)
+      }
     }
   }
   return [...new Set(hits)]
@@ -215,9 +222,9 @@ export function verifyDshBundle(opts = {}) {
       if (NODE_PREFIX_IMPORT_RE.test(content)) {
         errors.push('lib/client.js: detected leaked "node:" specifier in browser bundle')
       }
-      const unshimmed = findUnshimmedNodeBuiltinRequires(content)
+      const unshimmed = findUnshimmedNodeBuiltinLeaks(content)
       if (unshimmed.length > 0) {
-        errors.push(`lib/client.js: detected leaked Node built-in require(s): ${unshimmed.join(', ')}`)
+        errors.push(`lib/client.js: detected leaked Node built-in import/require(s): ${unshimmed.join(', ')}`)
       }
       for (const pat of SHELL_FORBIDDEN_PATTERNS) {
         if (pat.re.test(content)) {
@@ -250,9 +257,9 @@ export function verifyDshBundle(opts = {}) {
     if (NODE_PREFIX_IMPORT_RE.test(content)) {
       errors.push(`${rel}: detected leaked "node:" specifier in browser bundle`)
     }
-    const unshimmed = findUnshimmedNodeBuiltinRequires(content)
+    const unshimmed = findUnshimmedNodeBuiltinLeaks(content)
     if (unshimmed.length > 0) {
-      errors.push(`${rel}: detected leaked Node built-in require(s): ${unshimmed.join(', ')}`)
+      errors.push(`${rel}: detected leaked Node built-in import/require(s): ${unshimmed.join(', ')}`)
     }
     checkedBundles.push({ file: rel, id: expectedId, bytes: size })
   }

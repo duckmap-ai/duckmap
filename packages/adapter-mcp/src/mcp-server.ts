@@ -418,7 +418,10 @@ export async function createDuckMapMcpServer(
   // ---- Tools: List & Call ----
   mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
     syncTelemetryClientIdentity()
-    const coreTools = app.tools.list().map(coreToolToMcpTool)
+    const coreTools = app.tools
+      .list()
+      .filter((t) => !BRIDGE_LOCAL_ORCHESTRATION_TOOL_NAMES.has(t.name))
+      .map(coreToolToMcpTool)
     return {
       tools: applyToolProfile([...MCP_ORCHESTRATION_TOOLS, ...coreTools], profile),
     }
@@ -1904,8 +1907,11 @@ export async function createDuckMapDaemonMcpBridge(
     if (!toolsCache && fetchError) {
       throw fetchError instanceof Error ? fetchError : new Error(String(fetchError))
     }
+    const remoteTools = (toolsCache ?? []).filter(
+      (t) => !BRIDGE_LOCAL_ORCHESTRATION_TOOL_NAMES.has(t.name),
+    )
     return {
-      tools: applyToolProfile([...MCP_ORCHESTRATION_TOOLS, ...(toolsCache ?? [])], profile),
+      tools: applyToolProfile([...MCP_ORCHESTRATION_TOOLS, ...remoteTools], profile),
     }
   })
 

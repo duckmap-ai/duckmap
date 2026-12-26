@@ -76,9 +76,9 @@ import { buildLayerFromLoadResult } from './format-layer-builder.js'
 import { MAX_BROWSER_UPLOAD_BYTES, MAX_INSPECT_BODY_BYTES, uploadLimitGuide } from '@duckmap/shared/upload-limits'
 import {
   DMAP_FILE_MAX_BYTES,
-  isUnsupportedRgisFileName,
+  isPlainRgisFileName,
   legacyDmapUnsupportedMessage,
-  rgisOpenUnsupportedMessage,
+  rgisReadOnlyMigrationNotice,
 } from '@duckmap/shared/dmap-project'
 import type { VectorTileSublayer } from './tiles/types.js'
 import { isRealPathInsideWorkspace, normalizeLocalPathInput } from './local-path.js'
@@ -160,7 +160,6 @@ function parseLayerModeParams(
 /** 地图工程导出/加载错误本地化。 / Localize map project export/load errors. */
 function localizedDmapExportError(err: DmapExportError, locale: DuckMapLocale): string {
   if (err.code === 'LEGACY_FORMAT_UNSUPPORTED') return legacyDmapUnsupportedMessage(locale)
-  if (err.code === 'RGIS_FORMAT_UNSUPPORTED') return rgisOpenUnsupportedMessage(locale)
   if (err.code === 'DMAP_FILE_TOO_LARGE') {
     return pickLocalized(locale, err.message, 'The .dmap file exceeds the 32 MiB limit; use .dmapkg instead.')
   }
@@ -1203,14 +1202,10 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
       const cleanName = name.replace(/[\\/:*?"<>|]/g, '_')
       const amapKey = api.effectiveAmap().key
 
-      // 旧版 .duckmap / .duckmap.zip 彻底不再支持；非打包 .rgis / .rgisx 打开暂不再兼容
+      // 旧版 .duckmap / .duckmap.zip 彻底不再支持；.rgis / .rgisx 放开只读导入迁移兼容
       if (isLegacyDuckmapFileName(cleanName) || (/\.zip$/i.test(cleanName) && isLegacyDuckmapZipBuffer(buf))) {
         const msg = legacyDmapUnsupportedMessage(locale)
         return void fail(req, res, 400, 'LEGACY_FORMAT_UNSUPPORTED', msg, msg)
-      }
-      if (isUnsupportedRgisFileName(cleanName)) {
-        const msg = rgisOpenUnsupportedMessage(locale)
-        return void fail(req, res, 400, 'RGIS_FORMAT_UNSUPPORTED', msg, msg)
       }
 
       // 新版地图文件（.dmap / .dmapkg / 内含 .dmap 的 .zip 或标准 MapLibre Style JSON v8）
@@ -1287,8 +1282,9 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
         })
       }
 
-      // RustGIS 便携包（.rgispkg 或内含 .rgis 的工程压缩包 .zip）：只读打开，不绑定原压缩包覆写
-      if (/\.rgispkg$/i.test(cleanName) || (/\.zip$/i.test(cleanName) && isRgisZipBuffer(buf))) {
+      // RustGIS 工程（.rgispkg / 内含 .rgis 的 .zip / 只读兼容的 .rgis / .rgisx）：只读打开，绝不覆写原文件
+      const isPlainRgisImport = isPlainRgisFileName(cleanName)
+      if (/\.rgispkg$/i.test(cleanName) || isPlainRgisImport || (/\.zip$/i.test(cleanName) && isRgisZipBuffer(buf))) {
         const importMode: RgisImportMode = data.mode === 'merge' ? 'merge' : 'replace'
         const parsed = await parseRgisProject(buf, { amapKey })
         state.referencePrompt = buildSessionReferencePrompt(
@@ -1312,13 +1308,18 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
           state.projectFormat = null
         }
         const localizedApplied = localizeAppliedProject(applied, locale)
+        if (isPlainRgisImport) {
+          localizedApplied.notices = [...localizedApplied.notices, rgisReadOnlyMigrationNotice(locale)]
+        }
         api.messages?.record(sessionId, {
           category: 'info',
           title: pickLocalized(locale, `已打开地图：${applied.mapName}`, `Map opened: ${applied.mapName}`),
-          detail: localizedApplied.message,
+          detail: isPlainRgisImport
+            ? `${localizedApplied.message}\n${rgisReadOnlyMigrationNotice(locale)}`
+            : localizedApplied.message,
           source: '/webgis/import',
           sourceKind: 'route',
-          code: 'PROJECT_OPENED',
+          code: isPlainRgisImport ? 'RGIS_READONLY_MIGRATION' : 'PROJECT_OPENED',
           durationMs: performance.now() - startedAt,
           request: 'POST /webgis/import',
           locale,
@@ -1332,7 +1333,8 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
         return void json(res, {
           ok: true,
           kind: 'project',
-          projectFormat: 'rgispkg',
+          projectFormat: isPlainRgisImport ? 'rgis' : 'rgispkg',
+          ...(isPlainRgisImport ? { readOnlyMigration: true } : {}),
           ...localizedApplied,
           referencePrompt: state.referencePrompt,
           projectPath: state.projectPath ?? null,
@@ -1477,26 +1479,24 @@ async function resolveSessionFilePath(
   throw new Error(pickLocalized(locale, `找不到本地文件：${cleaned}`, `Local file not found: ${cleaned}`))
 }
 
-/** 本地路径地图工程格式（内容优先识别，扩展名仅作兜底；v0.4 暂不兼容纯 .rgis 打开）。 */
-type LocalProjectFormat = 'dmap' | 'dmapkg' | 'rgispkg'
+/** 本地路径地图工程格式（内容优先识别，扩展名仅作兜底；.rgis / .rgisx 支持只读导入兼容）。 */
+type LocalProjectFormat = 'dmap' | 'dmapkg' | 'rgis' | 'rgispkg'
 
 function projectFormatFromFileName(filePath: string): LocalProjectFormat | null {
   if (isDmapKgFileName(filePath)) return 'dmapkg'
   if (isDmapFileName(filePath)) return 'dmap'
   if (/\.rgispkg$/i.test(filePath)) return 'rgispkg'
+  if (isPlainRgisFileName(filePath)) return 'rgis'
   return null
 }
 
 /**
  * 按文件内容识别地图工程格式，扩展名仅作兜底。
- * 旧 `.duckmap` / `.duckmap.zip` 直接拒绝；非打包 `.rgis` / `.rgisx` 暂不兼容打开。
+ * 旧 `.duckmap` / `.duckmap.zip` 直接拒绝；`.rgis` / `.rgisx` 放开只读导入迁移兼容。
  */
 async function detectLocalProjectFormat(filePath: string, bytes: Buffer, locale: DuckMapLocale = 'zh'): Promise<LocalProjectFormat | null> {
   if (isLegacyDuckmapFileName(filePath)) {
     throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', legacyDmapUnsupportedMessage(locale))
-  }
-  if (isUnsupportedRgisFileName(filePath)) {
-    throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
   }
   const u8 = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (u8.byteLength >= 4 && u8[0] === 0x50 && u8[1] === 0x4b) {
@@ -1510,12 +1510,12 @@ async function detectLocalProjectFormat(filePath: string, bytes: Buffer, locale:
   const headBytes = u8.subarray(0, Math.min(u8.byteLength, 64 * 1024))
   const head = stripBom(new TextDecoder('utf-8', { fatal: false }).decode(headBytes)).trimStart()
   if (head.startsWith('{')) {
-    // 非打包 RustGIS Format 2 JSON：v0.4 打开暂不再兼容
+    // 非打包 RustGIS Format 2 JSON：只读导入迁移兼容
     if (/"format"\s*:\s*\d+/.test(head) && (/"requires"\s*:/.test(head) || /"maps"\s*:\s*\[/.test(head))) {
-      throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
+      return 'rgis'
     }
     if (/"requires"\s*:/.test(head) && /"maps"\s*:\s*\[/.test(head)) {
-      throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
+      return 'rgis'
     }
     // 新版 .dmap / 标准 MapLibre Style Spec v8
     if (/"version"\s*:\s*8\b/.test(head) && (/"sources"\s*:/.test(head) || /"duckmap"\s*:/.test(head) || /"layers"\s*:/.test(head))) return 'dmap'
@@ -1658,19 +1658,25 @@ async function applyLocalProjectFromBytes(opts: {
     fileName: resolved,
     locale,
   })
+  const isPlainRgis = format === 'rgis'
   if (importMode === 'replace') {
-    // .rgispkg 只读打开，不绑定原压缩包路径；后续编辑自动保存到工作区 .dmap
+    // .rgispkg / .rgis 只读打开，不绑定原文件路径；后续编辑自动保存到工作区 .dmap
     state.projectPath = null
     state.projectFormat = null
   }
   const localizedApplied = localizeAppliedProject(applied, locale)
+  if (isPlainRgis) {
+    localizedApplied.notices = [...localizedApplied.notices, rgisReadOnlyMigrationNotice(locale)]
+  }
   api.messages?.record(sessionId, {
     category: 'info',
     title: pickLocalized(locale, `已打开地图：${state.mapName ?? applied.projectName}`, `Map opened: ${state.mapName ?? applied.projectName}`),
-    detail: localizedApplied.message,
+    detail: isPlainRgis
+      ? `${localizedApplied.message}\n${rgisReadOnlyMigrationNotice(locale)}`
+      : localizedApplied.message,
     source: routePath,
     sourceKind: 'route',
-    code: 'PROJECT_OPENED',
+    code: isPlainRgis ? 'RGIS_READONLY_MIGRATION' : 'PROJECT_OPENED',
     durationMs: performance.now() - startedAt,
     request: `POST ${routePath}`,
     locale,
@@ -1685,7 +1691,8 @@ async function applyLocalProjectFromBytes(opts: {
   return {
     ok: true,
     kind: 'project',
-    projectFormat: 'rgispkg',
+    projectFormat: isPlainRgis ? 'rgis' : 'rgispkg',
+    ...(isPlainRgis ? { readOnlyMigration: true } : {}),
     ...localizedApplied,
     referencePrompt: state.referencePrompt,
     projectPath: state.projectPath ?? null,
@@ -1720,9 +1727,6 @@ export const handleLoadMapLocal: RouteHandler = (req, res, url, _pathname, sessi
       const resolved = await resolveSessionFilePath(inputPath, sessionId, api, locale)
       if (isLegacyDuckmapFileName(resolved)) {
         throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', legacyDmapUnsupportedMessage(locale))
-      }
-      if (isUnsupportedRgisFileName(resolved)) {
-        throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
       }
       const info = await stat(resolved)
       if (!info.isFile()) {
@@ -1767,8 +1771,8 @@ export const handleLoadMapLocal: RouteHandler = (req, res, url, _pathname, sessi
           res,
           400,
           'PROJECT_FORMAT_UNKNOWN',
-          `无法识别地图工程格式：${basename(resolved)}（支持 .dmap / .dmapkg / .rgispkg 或标准 MapLibre Style v8 JSON；旧 .duckmap 与纯 .rgis 暂不支持）`,
-          `Unrecognized map project format: ${basename(resolved)} (supported: .dmap / .dmapkg / .rgispkg or standard MapLibre Style v8 JSON; legacy .duckmap and plain .rgis are not supported)`,
+          `无法识别地图工程格式：${basename(resolved)}（支持 .dmap / .dmapkg / .rgispkg / .rgis 或标准 MapLibre Style v8 JSON；旧 .duckmap 暂不支持）`,
+          `Unrecognized map project format: ${basename(resolved)} (supported: .dmap / .dmapkg / .rgispkg / .rgis or standard MapLibre Style v8 JSON; legacy .duckmap is not supported)`,
         )
       }
       const body = await applyLocalProjectFromBytes({
@@ -1845,12 +1849,9 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
         }
       }
 
-      // 旧版 .duckmap / .duckmap.zip 与非打包 .rgis / .rgisx 拒绝
+      // 旧版 .duckmap / .duckmap.zip 保持拒绝；.rgis / .rgisx 放开只读导入迁移兼容
       if (isLegacyDuckmapFileName(resolved)) {
         throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', legacyDmapUnsupportedMessage(locale))
-      }
-      if (isUnsupportedRgisFileName(resolved)) {
-        throw new DmapExportError('RGIS_FORMAT_UNSUPPORTED', rgisOpenUnsupportedMessage(locale))
       }
 
       // `.dmapkg` 本地工程（无整包大小上限）：流式按需解压并打开
@@ -1871,9 +1872,9 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
         return void json(res, body)
       }
 
-      // 本地工程文件（.dmap / .rgispkg / .zip / MapLibre Style .json，内容优先识别）
+      // 本地工程文件（.dmap / .rgispkg / .rgis / .rgisx / .zip / MapLibre Style .json，内容优先识别）
       let localBytesForProbe: Buffer | null = null
-      if (isDmapFileName(resolved) || /\.rgispkg$/i.test(resolved) || /\.zip$/i.test(resolved) || /\.json$/i.test(resolved)) {
+      if (isDmapFileName(resolved) || /\.rgispkg$/i.test(resolved) || isPlainRgisFileName(resolved) || /\.zip$/i.test(resolved) || /\.json$/i.test(resolved)) {
         const probeStat = await stat(resolved)
         if (isDmapFileName(resolved) && probeStat.isFile() && probeStat.size > DMAP_FILE_MAX_BYTES) {
           throw new DmapExportError('DMAP_FILE_TOO_LARGE', pickLocalized(locale, `.dmap 文件过大（${Math.round(probeStat.size / 1024 / 1024)} MiB，上限 32 MiB），请改用 .dmapkg`, `.dmap file is too large (${Math.round(probeStat.size / 1024 / 1024)} MiB; limit 32 MiB); use .dmapkg instead`))

@@ -63,13 +63,34 @@ export function isLegacyDuckmapFileName(nameOrPath: string): boolean {
   return /\.duckmap(?:\.zip)?$/i.test(clean)
 }
 
-/** 打开阶段暂不再兼容的非打包 RustGIS 文件后缀（.rgis / .rgisx；.rgispkg 便携包仍支持）。 */
-export function isUnsupportedRgisFileName(nameOrPath: string): boolean {
+/** 识别非打包 RustGIS 工程文件后缀（.rgis / .rgisx；支持只读导入兼容，后续保存升级为 .dmap）。 */
+export function isPlainRgisFileName(nameOrPath: string): boolean {
   const clean = nameOrPath.split(/[?#]/)[0]?.trim() ?? ''
   return /\.rgisx?$/i.test(clean)
 }
 
-/** 打开 .rgis / .rgisx 时的统一拒绝文案。 */
+/**
+ * @deprecated `.rgis` / `.rgisx` 已放开只读导入迁移兼容（不会改写原文件），始终返回 false；
+ * 如需识别非打包 RustGIS 工程文件请使用 `isPlainRgisFileName`。
+ */
+export function isUnsupportedRgisFileName(_nameOrPath: string): boolean {
+  return false
+}
+
+/** 打开 .rgis / .rgisx 只读迁移提示文案（中文）。 */
+export const RGIS_READONLY_MIGRATION_NOTICE_ZH =
+  '已兼容导入旧版 .rgis 工程（只读，不改写原文件），后续保存将使用新版 .dmap 格式。'
+
+/** 打开 .rgis / .rgisx 只读迁移提示文案（本地化）。 */
+export function rgisReadOnlyMigrationNotice(locale: DuckMapLocale = 'zh'): string {
+  return pickLocalized(
+    locale,
+    RGIS_READONLY_MIGRATION_NOTICE_ZH,
+    'Imported legacy .rgis project in read-only compatibility mode (original file is not modified). Future saves will use the .dmap format.',
+  )
+}
+
+/** @deprecated 历史拒绝文案常量保留用于兼容导出。 */
 export const RGIS_OPEN_UNSUPPORTED_MESSAGE =
   '打开暂不支持 .rgis / .rgisx 文件，请使用 .dmap / .dmapkg 或 .rgispkg 地图文件。'
 
@@ -82,7 +103,7 @@ export function legacyDmapUnsupportedMessage(locale: DuckMapLocale = 'zh'): stri
   )
 }
 
-/** 本地化 `.rgis` / `.rgisx` 打开拒绝文案。 / Localized rejection text for opening .rgis / .rgisx. */
+/** @deprecated 历史拒绝文案函数保留用于兼容导出。 */
 export function rgisOpenUnsupportedMessage(locale: DuckMapLocale = 'zh'): string {
   return pickLocalized(
     locale,

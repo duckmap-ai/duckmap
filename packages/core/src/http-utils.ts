@@ -12,7 +12,8 @@
  * HTTP utilities for /webgis/* routes: JSON responses, body reader, attachment downloads, browser trust boundary, and static asset allowlist.
  * Extracted from src/index.ts (former module-level helpers and body size constants).
  */
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { resolve as resolvePath, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   MAX_BROWSER_UPLOAD_BYTES, MAX_IMPORT_BODY_BYTES, MAX_LAYER_ACTION_BODY_BYTES,
@@ -228,6 +229,89 @@ export function isTrustedLocalRequest(req: import('node:http').IncomingMessage):
   }
 }
 
+/** 静态资源严格 12 文件白名单（7 懒 chunk + 5 vendor 资产）。 */
+export const STATIC_ASSET_ALLOWLIST: ReadonlySet<string> = new Set([
+  'maplibre-gl.css',
+  'maplibre-gl-csp-worker.js',
+  'earcut-worker.min.js',
+  'gis.js',
+  'deck.js',
+  'tile3d.js',
+  'draw.js',
+  'export.js',
+  'draco_decoder.wasm',
+  'draco_wasm_wrapper.js',
+  'sqlstudio.js',
+  'dash.js',
+])
+
+const CORE_DEFAULT_ASSETS_DIR = fileURLToPath(new URL('../assets', import.meta.url))
+
+function isSafeAssetFileName(file: string): boolean {
+  if (!file || file.includes('\0') || file.includes('/') || file.includes('\\') || file.includes('..')) {
+    return false
+  }
+  return STATIC_ASSET_ALLOWLIST.has(file)
+}
+
+function isPathWithinDir(baseDirReal: string, targetReal: string): boolean {
+  const prefix = baseDirReal.endsWith(sep) ? baseDirReal : `${baseDirReal}${sep}`
+  return targetReal.startsWith(prefix)
+}
+
+/**
+ * 按 `assetDirs -> packages/core/assets/` 顺序安全解析白名单静态资源，
+ * 严防路径穿越（`..`）与 symlink 逃逸。
+ */
+export async function resolveAllowlistedAssetPath(
+  file: string,
+  extraDirs?: readonly string[],
+): Promise<{ status: 'ok'; path: string } | { status: 'forbidden' } | { status: 'not_found' }> {
+  if (!isSafeAssetFileName(file)) {
+    return { status: 'forbidden' }
+  }
+  const searchDirs: string[] = []
+  const seen = new Set<string>()
+  for (const rawDir of [...(extraDirs ?? []), CORE_DEFAULT_ASSETS_DIR]) {
+    const trimmed = typeof rawDir === 'string' ? rawDir.trim() : ''
+    if (!trimmed) continue
+    const abs = resolvePath(trimmed)
+    if (seen.has(abs)) continue
+    seen.add(abs)
+    searchDirs.push(abs)
+  }
+
+  for (const dir of searchDirs) {
+    let baseReal: string
+    try {
+      baseReal = await realpath(dir)
+    } catch {
+      continue
+    }
+    const candidate = resolvePath(baseReal, file)
+    if (!isPathWithinDir(baseReal, candidate)) {
+      return { status: 'forbidden' }
+    }
+    let fileReal: string
+    try {
+      fileReal = await realpath(candidate)
+    } catch {
+      continue
+    }
+    if (!isPathWithinDir(baseReal, fileReal)) {
+      return { status: 'forbidden' }
+    }
+    try {
+      const info = await stat(fileReal)
+      if (!info.isFile()) continue
+    } catch {
+      continue
+    }
+    return { status: 'ok', path: fileReal }
+  }
+  return { status: 'not_found' }
+}
+
 /**
  * 白名单静态资源服务（文件名固定；earcut-worker.js → earcut-worker.min.js 实际文件）。
  * Allowlisted static asset server (fixed filenames; earcut-worker.js maps to earcut-worker.min.js).
@@ -242,14 +326,20 @@ export async function serveAsset(
   req: import('node:http').IncomingMessage,
   res: import('node:http').ServerResponse,
   file: string,
+  extraDirs?: readonly string[],
 ): Promise<void> {
-  if (file !== 'maplibre-gl.css' && file !== 'maplibre-gl-csp-worker.js' && file !== 'earcut-worker.min.js'
-    && file !== 'gis.js' && file !== 'deck.js' && file !== 'tile3d.js' && file !== 'draw.js' && file !== 'export.js'
-    && file !== 'draco_decoder.wasm' && file !== 'draco_wasm_wrapper.js'
-    && file !== 'sqlstudio.js' && file !== 'dash.js') {
-    return notFound(res, 'forbidden asset')
+  const resolved = await resolveAllowlistedAssetPath(file, extraDirs)
+  if (resolved.status === 'forbidden') {
+    if (!res.headersSent && !res.writableEnded) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('forbidden asset')
+    }
+    return
   }
-  const path = fileURLToPath(new URL(`../assets/${file}`, import.meta.url))
+  if (resolved.status === 'not_found') {
+    return notFound(res, 'asset not found')
+  }
+  const path = resolved.path
   try {
     const body = await readFile(path)
     const type = file.endsWith('.css')

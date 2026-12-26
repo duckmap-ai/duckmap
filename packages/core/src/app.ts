@@ -16,7 +16,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -26,7 +26,7 @@ import {
   type BasemapSchemesState,
   type CustomMapService,
 } from '@duckmap/shared'
-import type { AmapConfig } from './amap-config.js'
+import { AMAP_KEY_REF, type AmapConfig, type AmapStored } from './amap-config.js'
 import { arrowCacheClearSession } from './arrow-cache.js'
 import { applyDmapProjectToState, isDmapFileName, parseDmapProjectFromPath } from './dmap-project.js'
 import { createDataSourcesManager } from './datasources-manager.js'
@@ -40,7 +40,7 @@ import { filterFullLocation } from './duckdb/location-filter.js'
 import { registerDuckDbTools } from './duckdb-tools.js'
 import { isWebgisRouteBlocked, loadPluginEnabled } from './enabled.js'
 import { disposeAllPlans, disposePlansForSession } from './formats/plan-store.js'
-import { sweepDeadProcTempDirs } from './fs-atomic.js'
+import { sweepDeadProcTempDirs, writeFileAtomic } from './fs-atomic.js'
 import { GeoJobRunner } from './geo-jobs.js'
 import { registerGeoTools } from './geo-tools.js'
 import { registerGisAssistantSkill, registerGisAssistantTools } from './gis-assistant-skill.js'
@@ -58,6 +58,8 @@ import { localizeRuntimeList, localizeRuntimeText, localizedErrorText } from './
 import type { DuckMapLocale } from '@duckmap/shared/locale'
 import { dropLayerResources } from './layer-resources.js'
 import { registerLocatorTool } from './locator-tools.js'
+import { registerMapInteractionTools } from './map-interaction-tools.js'
+import { readBasemapSchemes, readCustomMapServices } from './map-resources-io.js'
 import {
   SessionMessageStore,
   classifyHttpFailure,
@@ -208,15 +210,20 @@ import { readSessionTitleSafe } from './host-workdir.js'
 import { createSqlStudioManager } from './sql-studio/manager.js'
 import { TelemetryEngine, type TelemetryContextResolverLike } from './telemetry/engine.js'
 import { createTelemetryRouteHandlers } from './telemetry/routes-telemetry.js'
-import type { TiandituConfig } from './tianditu-config.js'
-import type { CartoConfig } from './carto-config.js'
+import { TIANDITU_KEY_REF, type TiandituConfig, type TiandituStored } from './tianditu-config.js'
+import { CARTO_KEY_REF, type CartoConfig, type CartoStored } from './carto-config.js'
 import {
   handleTile3DAdd,
   handleTile3DAsset,
   registerTile3DTools,
   revokeTile3dTokensForSession,
 } from './tile3d.js'
-import type { Tile3DConfig } from './tile3d-config.js'
+import {
+  CESIUM_ION_TOKEN_REF,
+  GOOGLE_3DTILES_KEY_REF,
+  type Tile3DConfig,
+  type Tile3DStored,
+} from './tile3d-config.js'
 import type { VisionConfig } from './vision-chain.js'
 import { awaitBasemapExtraction } from './wait-utils.js'
 
@@ -263,6 +270,10 @@ export interface CreateDuckMapAppOptions {
   autoSaveDebounceMs?: number
   /** 宿主默认界面语言（未显式传入 exec.locale 或会话语言时用于工具结果/消息本地化；默认 zh）。 */
   defaultLocale?: DuckMapLocale
+  /** 是否注册像素↔经纬度换算工具（`webgis_project` / `webgis_unproject`）；默认 false（仅宿主显式开启时注册）。 */
+  enablePixelTools?: boolean
+  /** 可选多目录静态资产搜索链（按序优先于 `packages/core/assets/` 解析，严防路径穿越与 symlink 逃逸）。 */
+  assetDirs?: readonly string[]
 }
 
 export interface DuckMapHealthSnapshot {
@@ -332,6 +343,8 @@ export interface DuckMapApp {
   readonly messages: SessionMessageStore
   /** 分析动作生命周期记录器（SQL Console / 空间大数据 → 消息中心）。 */
   readonly analysisActions: AnalysisActionRecorder
+  /** 启动期持久化配置与凭据水合完成 Promise（含旧明文凭据一次性迁移）。 */
+  readonly configReady: Promise<void>
   /** 关闭所有资源（先自动快照，再回收 Sessions / PlanStore / DuckDB / PostGIS / GeoJobRunner / Telemetry / Extensions / TempDir）。 */
   dispose(): Promise<void>
 }
@@ -706,15 +719,19 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
 
   const effectiveVision = (): VisionConfig | null => visionVal ?? config.vision ?? null
   const effectivePostgis = (): PostgisConfig => ({ ...(config.postgis ?? {}), ...(postgisVal ?? {}) })
-  const effectiveAmap = (): AmapConfig => ({ key: amapVal?.key ?? config.amapKey ?? '' })
+  const effectiveAmap = (): AmapConfig => ({
+    key: amapVal?.key || config.amapKey || process.env[AMAP_KEY_REF] || '',
+  })
   const effectiveTianditu = (): TiandituConfig =>
     tiandituVal
       ? { ...tiandituVal, key: tiandituVal.key || (config.tiandituKey ?? '') }
       : { key: config.tiandituKey ?? '', vector: true, imagery: true }
-  const effectiveCarto = (): CartoConfig => ({ key: cartoVal?.key ?? config.cartoKey ?? '' })
+  const effectiveCarto = (): CartoConfig => ({
+    key: cartoVal?.key || config.cartoKey || process.env[CARTO_KEY_REF] || '',
+  })
   const effectiveTile3D = (): Tile3DConfig => ({
-    cesiumIonToken: tile3dVal?.cesiumIonToken ?? config.cesiumIonToken ?? '',
-    googleMapsApiKey: tile3dVal?.googleMapsApiKey ?? config.googleMapsApiKey ?? '',
+    cesiumIonToken: tile3dVal?.cesiumIonToken || config.cesiumIonToken || process.env[CESIUM_ION_TOKEN_REF] || '',
+    googleMapsApiKey: tile3dVal?.googleMapsApiKey || config.googleMapsApiKey || process.env[GOOGLE_3DTILES_KEY_REF] || '',
   })
 
   const db = createDbManager({
@@ -758,10 +775,189 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   })
   const telemetryRoutes = createTelemetryRouteHandlers(telemetry)
   void telemetry.init().catch(() => {})
-  void loadPluginEnabled(enabledFile).catch(() => {})
-  void loadRenderConfig(renderFile, (cfg) => {
-    getDuckDb(config.duckdb).setThreshold(cfg.sampleThreshold)
-  }).catch(() => {})
+
+  /**
+   * 启动期持久化配置与凭据水合：
+   * 并行读取 `<dataDir>/webgis-*.json` 并解析 `runtime.credentials`，
+   * 兼容旧版明文密钥配置一次性迁移至 `CredentialStore`（重写磁盘文件仅保留 `*Ref`），
+   * 不影响 `PluginManager` 同步初始化时序与 `getHealth().workerId` / `plugins.fingerprint()`。
+   */
+  async function hydratePersistedConfigs(): Promise<void> {
+    const hydrateAmap = async (): Promise<void> => {
+      try {
+        const raw = await readFile(amapFile, 'utf8')
+        const parsed = JSON.parse(raw) as AmapStored & { key?: string }
+        if (!parsed || typeof parsed !== 'object') return
+        let key = ''
+        if (typeof parsed.key === 'string' && parsed.key) {
+          await runtime.credentials.set(AMAP_KEY_REF, parsed.key).catch((err: unknown) => {
+            runtime.logger.warn?.('[webgis] 高德密钥迁移到凭据存储失败: %s', err instanceof Error ? err.message : String(err))
+          })
+          key = parsed.key
+          await writeFileAtomic(amapFile, JSON.stringify({ keyRef: AMAP_KEY_REF })).catch(() => {})
+        } else {
+          const ref = typeof parsed.keyRef === 'string' && parsed.keyRef ? parsed.keyRef : AMAP_KEY_REF
+          key = (await runtime.credentials.get(ref).catch(() => null)) ?? ''
+        }
+        if (amapVal === null) amapVal = { key }
+      } catch { /* file absent or unreadable */ }
+    }
+
+    const hydrateTianditu = async (): Promise<void> => {
+      try {
+        const raw = await readFile(tiandituFile, 'utf8')
+        const parsed = JSON.parse(raw) as TiandituStored & { key?: string }
+        if (!parsed || typeof parsed !== 'object') return
+        let key = ''
+        if (typeof parsed.key === 'string' && parsed.key) {
+          await runtime.credentials.set(TIANDITU_KEY_REF, parsed.key).catch((err: unknown) => {
+            runtime.logger.warn?.('[webgis] 天地图密钥迁移到凭据存储失败: %s', err instanceof Error ? err.message : String(err))
+          })
+          key = parsed.key
+          const migrated: TiandituStored = {
+            keyRef: TIANDITU_KEY_REF,
+            vector: parsed.vector !== false,
+            imagery: parsed.imagery !== false,
+          }
+          await writeFileAtomic(tiandituFile, JSON.stringify(migrated)).catch(() => {})
+        } else {
+          const ref = typeof parsed.keyRef === 'string' && parsed.keyRef ? parsed.keyRef : TIANDITU_KEY_REF
+          key = (await runtime.credentials.get(ref).catch(() => null)) ?? ''
+        }
+        if (tiandituVal === null) {
+          tiandituVal = { key, vector: parsed.vector !== false, imagery: parsed.imagery !== false }
+        }
+      } catch { /* file absent or unreadable */ }
+    }
+
+    const hydrateCarto = async (): Promise<void> => {
+      try {
+        const raw = await readFile(cartoFile, 'utf8')
+        const parsed = JSON.parse(raw) as CartoStored & { key?: string }
+        if (!parsed || typeof parsed !== 'object') return
+        let key = ''
+        if (typeof parsed.key === 'string' && parsed.key) {
+          await runtime.credentials.set(CARTO_KEY_REF, parsed.key).catch((err: unknown) => {
+            runtime.logger.warn?.('[webgis] CartoDB 密钥迁移到凭据存储失败: %s', err instanceof Error ? err.message : String(err))
+          })
+          key = parsed.key
+          await writeFileAtomic(cartoFile, JSON.stringify({ keyRef: CARTO_KEY_REF })).catch(() => {})
+        } else {
+          const ref = typeof parsed.keyRef === 'string' && parsed.keyRef ? parsed.keyRef : CARTO_KEY_REF
+          key = (await runtime.credentials.get(ref).catch(() => null)) ?? ''
+        }
+        if (cartoVal === null) cartoVal = { key }
+      } catch { /* file absent or unreadable */ }
+    }
+
+    const hydrateTile3D = async (): Promise<void> => {
+      try {
+        const raw = await readFile(tile3dFile, 'utf8')
+        const parsed = JSON.parse(raw) as Tile3DStored & {
+          cesiumIonToken?: string
+          googleMapsApiKey?: string
+        }
+        if (!parsed || typeof parsed !== 'object') return
+        let cesiumIonToken = ''
+        let googleMapsApiKey = ''
+        let needsRewrite = false
+        if (typeof parsed.cesiumIonToken === 'string' && parsed.cesiumIonToken) {
+          await runtime.credentials.set(CESIUM_ION_TOKEN_REF, parsed.cesiumIonToken).catch(() => {})
+          cesiumIonToken = parsed.cesiumIonToken
+          needsRewrite = true
+        } else {
+          const ref = typeof parsed.cesiumIonTokenRef === 'string' && parsed.cesiumIonTokenRef
+            ? parsed.cesiumIonTokenRef
+            : CESIUM_ION_TOKEN_REF
+          cesiumIonToken = (await runtime.credentials.get(ref).catch(() => null)) ?? ''
+        }
+        if (typeof parsed.googleMapsApiKey === 'string' && parsed.googleMapsApiKey) {
+          await runtime.credentials.set(GOOGLE_3DTILES_KEY_REF, parsed.googleMapsApiKey).catch(() => {})
+          googleMapsApiKey = parsed.googleMapsApiKey
+          needsRewrite = true
+        } else {
+          const ref = typeof parsed.googleMapsApiKeyRef === 'string' && parsed.googleMapsApiKeyRef
+            ? parsed.googleMapsApiKeyRef
+            : GOOGLE_3DTILES_KEY_REF
+          googleMapsApiKey = (await runtime.credentials.get(ref).catch(() => null)) ?? ''
+        }
+        if (needsRewrite) {
+          await writeFileAtomic(
+            tile3dFile,
+            JSON.stringify({
+              cesiumIonTokenRef: CESIUM_ION_TOKEN_REF,
+              googleMapsApiKeyRef: GOOGLE_3DTILES_KEY_REF,
+            }),
+          ).catch(() => {})
+        }
+        if (tile3dVal === null) tile3dVal = { cesiumIonToken, googleMapsApiKey }
+      } catch { /* file absent or unreadable */ }
+    }
+
+    const hydratePostgis = async (): Promise<void> => {
+      try {
+        const raw = await readFile(postgisFile, 'utf8')
+        const parsed = JSON.parse(raw) as PostgisConfig & { passwordRef?: string }
+        if (!parsed || typeof parsed !== 'object') return
+        if (typeof parsed.password === 'string' && parsed.password) {
+          await runtime.credentials.set(postgisPasswordRef, parsed.password).catch((err: unknown) => {
+            runtime.logger.warn?.('[webgis] PostGIS 密码迁移到凭据存储失败: %s', err instanceof Error ? err.message : String(err))
+          })
+          const toFile = { ...parsed, passwordRef: postgisPasswordRef }
+          delete toFile.password
+          await writeFileAtomic(postgisFile, JSON.stringify(toFile)).catch(() => {})
+        } else if (typeof parsed.passwordRef === 'string' && parsed.passwordRef) {
+          const resolved = await runtime.credentials.get(parsed.passwordRef).catch(() => null)
+          if (resolved) parsed.password = resolved
+        }
+        if (postgisVal === null) postgisVal = parsed
+      } catch { /* file absent or unreadable */ }
+    }
+
+    const hydrateVision = async (): Promise<void> => {
+      try {
+        const raw = await readFile(visionFile, 'utf8')
+        const parsed = JSON.parse(raw) as VisionConfig
+        if (parsed && typeof parsed === 'object' && parsed.model && (parsed.provider || parsed.baseURL)) {
+          if (visionVal === null) visionVal = parsed
+        }
+      } catch { /* file absent or unreadable */ }
+    }
+
+    const hydrateMapResources = async (): Promise<void> => {
+      const [servicesList, schemesState] = await Promise.all([
+        readCustomMapServices(mapServicesFile, servicesFile).catch(() => [] as CustomMapService[]),
+        readBasemapSchemes(basemapSchemesFile).catch(() => emptyBasemapSchemesState()),
+      ])
+      if (customServicesVal.length === 0 && servicesList.length > 0) {
+        customServicesVal = servicesList
+      }
+      if (basemapSchemesVal.schemes.length === 0 && (schemesState.schemes.length > 0 || schemesState.activeSchemeId)) {
+        basemapSchemesVal = schemesState
+      }
+    }
+
+    await Promise.all([
+      loadPluginEnabled(enabledFile).catch(() => {}),
+      loadRenderConfig(renderFile, (cfg) => {
+        getDuckDb(config.duckdb).setThreshold(cfg.sampleThreshold)
+      }).catch(() => {}),
+      hydrateAmap(),
+      hydrateTianditu(),
+      hydrateCarto(),
+      hydrateTile3D(),
+      hydrateVision(),
+      hydrateMapResources(),
+      hydratePostgis().then(() => datasources.ensureLoaded().catch(() => {})),
+    ])
+  }
+  const configReady = hydratePersistedConfigs().catch(() => {})
+
+  const resolvedAssetDirs: string[] = []
+  for (const dir of [...(opts.assetDirs ?? []), ...(config.assetsDir ? [config.assetsDir] : [])]) {
+    const trimmed = dir.trim()
+    if (trimmed && !resolvedAssetDirs.includes(trimmed)) resolvedAssetDirs.push(trimmed)
+  }
 
   const routeApi: RouteApi = {
     runtime,
@@ -799,6 +995,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     servicesFile,
     mapServicesFile,
     basemapSchemesFile,
+    ...(resolvedAssetDirs.length > 0 ? { assetDirs: resolvedAssetDirs } : {}),
     customServicesCache: { get: () => customServicesVal, set: (v) => { customServicesVal = v } },
     basemapSchemesCache: { get: () => basemapSchemesVal, set: (v) => { basemapSchemesVal = v } },
     postgisPasswordRef,
@@ -983,7 +1180,17 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     },
   })
 
-  registerPixelTools(toolHost, stateFor)
+  registerMapInteractionTools(toolHost, {
+    stateFor,
+    seqs,
+    effectiveVision,
+    anonPolledAt,
+    bumpActivateGis,
+    notifyStateChanged,
+  })
+  if (opts.enablePixelTools === true) {
+    registerPixelTools(toolHost, stateFor)
+  }
   registerLocatorTool(toolHost, stateFor, effectiveVision)
   registerTile3DTools(tools, runtime, { stateFor, effectiveTile3D, bumpActivateGis })
   registerHtmlPaneTools(tools, runtime, { stateFor, bumpActivateGis })
@@ -2177,5 +2384,6 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     dispose,
     messages,
     analysisActions,
+    configReady,
   }
 }

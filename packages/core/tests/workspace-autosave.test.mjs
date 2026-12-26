@@ -246,12 +246,37 @@ describe('v0.4 Agent workspace auto-save (<workdir>/maps/, 1 map = 1 .dmap, Stra
       assert.match(flushPkg.relativePath, /^maps\/同事交付包\.dmap$/)
       assert.equal((await readFile(pkgPath)).byteLength, origSize)
 
-      // Reject plain .rgis via webgis_import_project
+      // Open plain .rgis via webgis_import_project in read-only migration mode (never overwrites original .rgis)
       const rgisPath = join(dir, 'legacy.rgis')
-      await writeFile(rgisPath, '{"format":2,"requires":[],"maps":[]}', 'utf8')
-      const rejRgis = await srv.app.tools.invoke('webgis_import_project', { path: rgisPath }, { agent: { id: 's-ws' } })
-      assert.equal(rejRgis.ok, false)
-      assert.match(rejRgis.message, /\.rgis/)
+      const rgisRaw = JSON.stringify({
+        format: 2,
+        name: 'Legacy Rgis',
+        requires: [],
+        active_map: 0,
+        maps: [{
+          id: 'm1',
+          name: 'Legacy Map',
+          layers: [{
+            id: 'rl1',
+            name: '遗留点',
+            source_type: 'geojson',
+            visible: true,
+            data: makePointsFc(2),
+          }],
+        }],
+      })
+      await writeFile(rgisPath, rgisRaw, 'utf8')
+      const impRgis = await srv.app.tools.invoke('webgis_import_project', { path: rgisPath }, { agent: { id: 's-ws' } })
+      assert.equal(impRgis.ok, true)
+      assert.ok(Array.isArray(impRgis.notices) && impRgis.notices.some((n) => /\.dmap/.test(String(n))))
+      assert.equal(await readFile(rgisPath, 'utf8'), rgisRaw)
+
+      // Legacy .duckmap remains strictly rejected
+      const duckmapPath = join(dir, 'legacy.duckmap')
+      await writeFile(duckmapPath, '{}', 'utf8')
+      const rejDuckmap = await srv.app.tools.invoke('webgis_import_project', { path: duckmapPath }, { agent: { id: 's-ws' } })
+      assert.equal(rejDuckmap.ok, false)
+      assert.match(rejDuckmap.message, /\.duckmap/)
     } finally {
       await srv.close()
       await rm(dir, { recursive: true, force: true })
