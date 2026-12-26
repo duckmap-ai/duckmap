@@ -830,6 +830,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       }
       requestedWorkdir = checked.dir
     }
+    const previousDir = resolveWorkdirForSession(sessionId)?.dir ?? null
     const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 200) : undefined
     const activate = body.activate !== false
     if (!app.sessionRegistry.has(sessionId)) {
@@ -850,9 +851,17 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       layerCount: 0,
       error: err instanceof Error ? err.message : String(err),
     }))
+    let rebindWarning: WorkdirRebindWarning | undefined
     if (requestedWorkdir) {
       sessionExplicitWorkdirs.set(sessionId, requestedWorkdir)
       sessionCandidateDirs.delete(sessionId)
+      let existingLayerCount = 0
+      try {
+        existingLayerCount = app.routeApi.stateFor(sessionId).layers.length
+      } catch {
+        existingLayerCount = 0
+      }
+      rebindWarning = buildWorkdirRebindWarning(previousDir, requestedWorkdir, existingLayerCount)
     }
     app.sessionRegistry.touch(sessionId)
     return {
@@ -863,6 +872,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         session: app.sessionRegistry.get(sessionId) ?? null,
         workspace: workspaceInfo(sessionId),
         workbenchUrl: workbenchUrlFor(sessionId),
+        ...(rebindWarning ?? {}),
       },
     }
   }
@@ -910,14 +920,19 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         if (!checked.ok) {
           return { status: 400, payload: { ok: false, code: 'INVALID_WORKDIR', message: checked.message } }
         }
+        const previousDir = resolveWorkdirForSession(sessionId)?.dir ?? null
         const rec = app.sessionRegistry.get(sessionId)
         if (rec?.dehydrated) {
           await app.rehydrateSession(sessionId).catch(() => {})
         }
-        const previousDir = resolveWorkdirForSession(sessionId)?.dir ?? null
         sessionExplicitWorkdirs.set(sessionId, checked.dir)
         sessionCandidateDirs.delete(sessionId)
-        const existingLayerCount = app.routeApi.stateFor(sessionId).layers.length
+        let existingLayerCount = 0
+        try {
+          existingLayerCount = app.routeApi.stateFor(sessionId).layers.length
+        } catch {
+          existingLayerCount = 0
+        }
         rebindWarning = buildWorkdirRebindWarning(previousDir, checked.dir, existingLayerCount)
       }
     } else if (action === 'bind_host') {

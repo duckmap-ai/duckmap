@@ -16,7 +16,7 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isUnsafeDefaultWorkdir } from '@duckmap/core'
+import { isUnsafeDefaultWorkdir, type WorkDirSource } from '@duckmap/core'
 
 /** 核心工具参数中可能携带本地数据文件路径的字段（Option A 候选工作区推断用）。 */
 export const CANDIDATE_PATH_ARG_KEYS = ['path', 'filePath', 'file', 'sourcePath', 'inputPath', 'url', 'source'] as const
@@ -125,18 +125,40 @@ export function workspaceHintFor(
   if (layerCount > 0) {
     return `No workspace bound for this session (host did not provide cwd or MCP roots), and this canvas already has ${layerCount} layer(s). If you are starting a new project/task and know its folder from host context, call webgis_session(action="create", activate=true, workdir="<abs_dir>") for an isolated canvas; to keep this canvas and bind its workspace, call webgis_session(action="set_workdir", workdir="<abs_dir>").`
   }
-  return 'No workspace bound for this session (host did not provide cwd or MCP roots). If you already know the user\'s active project directory from host context, call webgis_session(action="set_workdir", workdir="<abs_dir>") to bind it (maps save to <dir>/maps/). Otherwise, stay unbound until a local file is loaded or the user specifies a folder.'
+  return 'No workspace bound for this session (host did not provide cwd or MCP roots). If you already know the user\'s active project directory from host context, call webgis_session(action="set_workdir", workdir="<abs_dir>") to bind it (maps save to <dir>/maps/). Only bind a directory you are certain is the user\'s active project; never guess. Otherwise, stay unbound until a local file is loaded or the user specifies a folder.'
+}
+
+export interface SessionHintView {
+  dir: string | null
+  source: WorkDirSource | null
+}
+
+/** 共享持久连接宿主的条件式会话隔离提示（仅由 webgis_get_state / duckmap://state 暴露，与 workspaceHint 互斥）。 */
+export function sessionHintFor(workspace: SessionHintView, layerCount: number): string | undefined {
+  if (workspace.dir === null) return undefined
+  const dir = workspace.dir
+  if (workspace.source === 'session-explicit') {
+    if (layerCount > 0) {
+      return `This session is bound to ${dir} and already has ${layerCount} layer(s). If this is a new conversation, a new task, or a different project from ${dir}, do not add to this canvas: first call webgis_session(action="create", activate=true, workdir="<current_project_dir>") to isolate a fresh canvas. If you are continuing work on this canvas, ignore this hint.`
+    }
+    return `This session was explicitly bound to ${dir}, possibly from an earlier conversation. If the current project belongs to a different directory, call webgis_session(action="create", activate=true, workdir="<current_project_dir>") to isolate a fresh canvas instead of reusing this binding. If you are continuing work in ${dir}, ignore this hint.`
+  }
+  if (workspace.source === 'default-directory' && layerCount > 0) {
+    return `This session is bound to ${dir} and already has ${layerCount} layer(s). If this is a new conversation, a new task, or a different project from ${dir}, do not add to this canvas: first call webgis_session(action="create", activate=true, workdir="<current_project_dir>") to isolate a fresh canvas. If you are continuing work on this canvas, ignore this hint.`
+  }
+  return undefined
 }
 
 export interface WorkdirRebindWarning {
+  warningCode: 'WORKDIR_REBOUND_DIRTY_CANVAS'
   previousWorkdir: string
   existingLayerCount: number
   warning: string
 }
 
 /**
- * 检查 `set_workdir` 是否把一个「已有图层且原本绑定在另一目录」的会话改绑到了新目录。
- * 典型场景：全局长驻桌面 MCP 宿主（如 Antigravity Desktop / Claude Desktop）从项目 A 切到项目 B 时复用了共享粘性会话。
+ * 检查 `set_workdir` 或 `resume(workdir=...)` 是否把一个「已有图层且原本绑定在另一目录」的会话改绑到了新目录。
+ * 典型场景：全局长驻桌面 MCP 宿主从项目 A 切到项目 B 时复用了共享粘性会话。
  * 仅输出结构化预警，不阻断操作。
  */
 export function buildWorkdirRebindWarning(
@@ -147,6 +169,7 @@ export function buildWorkdirRebindWarning(
   const prev = typeof previousDir === 'string' ? previousDir.trim() : ''
   if (!prev || prev === nextDir || existingLayerCount <= 0) return undefined
   return {
+    warningCode: 'WORKDIR_REBOUND_DIRTY_CANVAS',
     previousWorkdir: prev,
     existingLayerCount,
     warning: `Session was previously bound to a different workspace (${prev}) and already has ${existingLayerCount} layer(s). If you switched projects or started a new task, call webgis_session(action="create", activate=true, workdir="${nextDir}") for a clean isolated canvas.`,

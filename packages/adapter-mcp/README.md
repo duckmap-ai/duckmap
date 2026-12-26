@@ -84,9 +84,10 @@ DuckMap resolves each session's workspace independently, in this order:
 
 Maps are saved under `<workdir>/maps/`. When no workspace is bound, DuckMap stays unbound and never writes into `/`, `~`, `~/.duckmap`, or host-internal directories:
 
-- **Unbound state guidance**: `webgis_get_state` returns a `workspaceHint` prompting the agent to bind a known project directory with `webgis_session(action="set_workdir", workdir="/abs/path")`, or to open an isolated canvas with `webgis_session(action="create", activate=true, workdir="/abs/path")` when the current canvas already has layers.
+- **Unbound state guidance (`workspaceHint`)**: `webgis_get_state` returns a `workspaceHint` prompting the agent to bind a known project directory with `webgis_session(action="set_workdir", workdir="/abs/path")` (only when certain of the active project directory; never guessing), or to open an isolated canvas with `webgis_session(action="create", activate=true, workdir="/abs/path")` when the current canvas already has layers.
 - **Candidate inference (Option A)**: When an unbound session inspects or loads a local data file, DuckMap surfaces `candidateDir` and `workspaceHint` so the agent can ask you to confirm `<candidateDir>/maps/` before calling `set_workdir`.
-- **Cross-workspace rebind warning**: Rebinding a non-empty session to a different directory via `set_workdir` succeeds without blocking, and includes `previousWorkdir`, `existingLayerCount`, and `warning` advising the agent to create an isolated canvas when switching projects.
+- **Shared-connection session isolation (`sessionHint`)**: In persistent hosts without per-project `cwd` or MCP Roots, `webgis_get_state` returns a conditional `sessionHint` when a session is explicitly bound or has layers on a default directory, reminding the agent to isolate a new project or conversation with `webgis_session(action="create", activate=true, workdir="/abs/path")`.
+- **Cross-workspace rebind warning**: Rebinding a non-empty session to a different directory via `set_workdir` or `resume(workdir=...)` succeeds without blocking, and includes `warningCode: "WORKDIR_REBOUND_DIRTY_CANVAS"`, `previousWorkdir`, `existingLayerCount`, and `warning` advising the agent to create an isolated canvas when switching projects.
 
 ---
 

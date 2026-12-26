@@ -78,6 +78,7 @@ import {
   normalizeSafeWorkdir,
   validateRequestedWorkdir,
   workspaceHintFor,
+  type WorkdirRebindWarning,
 } from './workspace-utils.js'
 import { DUCKMAP_MCP_VERSION } from './version.js'
 
@@ -129,7 +130,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_get_state',
     description:
-      'Inspect the current DuckMap session state: active basemap, bound workspace (dir, source, mapsDir, roots), all layers (id, name, geometryTypes, featureCount, visible, color, mode, bbox), layer groups, and workbench URLs.',
+      'Inspect the current DuckMap session state: sessionId, workspace binding (dir, source, mapsDir, candidateDir, workspaceHint, sessionHint), active basemap, all layers (id, name, geometryTypes, featureCount, visible, color, mode, bbox), layer groups, and workbench URLs.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -644,9 +645,20 @@ export async function createDuckMapMcpServer(
               content: [{ type: 'text', text: JSON.stringify({ ok: false, message: 'No sessionId provided and no saved snapshots found.' }) }],
             }
           }
+          const previousDir = workbench.getWorkspaceInfo(chosenId).dir
           const activate = args.activate !== false
           const resumed = await app.resumeSession(chosenId, { activate, label })
-          if (requestedWorkdir) workbench.setExplicitWorkdir(requestedWorkdir, chosenId)
+          let rebindWarning: WorkdirRebindWarning | undefined
+          if (requestedWorkdir) {
+            workbench.setExplicitWorkdir(requestedWorkdir, chosenId)
+            let existingLayerCount = 0
+            try {
+              existingLayerCount = app.routeApi.stateFor(chosenId).layers.length
+            } catch {
+              existingLayerCount = 0
+            }
+            rebindWarning = buildWorkdirRebindWarning(previousDir, requestedWorkdir, existingLayerCount)
+          }
           const preferredSurface = workbench.getHostBrowserCapability().preferredSurface
           const targetUrl = workbench.getWorkbenchUrl({ sessionId: chosenId })
           const launched = openInBrowser
@@ -665,6 +677,7 @@ export async function createDuckMapMcpServer(
                   workbenchUrl: targetUrl,
                   openedInBrowser: launched,
                   ...hostBrowserResultFields(),
+                  ...(rebindWarning ?? {}),
                 }),
               },
             ],
@@ -704,7 +717,12 @@ export async function createDuckMapMcpServer(
           if (!workbench.setExplicitWorkdir(checked.dir, targetSid)) {
             return invalidWorkdirResult(`Unable to bind workdir "${checked.dir}".`)
           }
-          const existingLayerCount = app.routeApi.stateFor(targetSid).layers.length
+          let existingLayerCount = 0
+          try {
+            existingLayerCount = app.routeApi.stateFor(targetSid).layers.length
+          } catch {
+            existingLayerCount = 0
+          }
           const rebindWarning = buildWorkdirRebindWarning(previousDir, checked.dir, existingLayerCount)
           return {
             content: [
@@ -1090,6 +1108,23 @@ function parseDaemonBody(body: unknown): Record<string, unknown> {
   return body && typeof body === 'object' && !Array.isArray(body)
     ? body as Record<string, unknown>
     : {}
+}
+
+function extractWorkdirRebindWarningFields(body: Record<string, unknown>): Partial<WorkdirRebindWarning> {
+  if (
+    body.warningCode === 'WORKDIR_REBOUND_DIRTY_CANVAS'
+    && typeof body.previousWorkdir === 'string'
+    && typeof body.existingLayerCount === 'number'
+    && typeof body.warning === 'string'
+  ) {
+    return {
+      warningCode: body.warningCode,
+      previousWorkdir: body.previousWorkdir,
+      existingLayerCount: body.existingLayerCount,
+      warning: body.warning,
+    }
+  }
+  return {}
 }
 
 /**
@@ -1604,6 +1639,7 @@ export async function createDuckMapDaemonMcpBridge(
             workbenchUrl: targetUrl,
             openedInBrowser: launched,
             ...hostBrowserResultFields(),
+            ...extractWorkdirRebindWarningFields(body),
           })
           return ok ? result : { ...result, isError: true }
         }
@@ -1663,9 +1699,7 @@ export async function createDuckMapDaemonMcpBridge(
             sessionId: targetSid,
             workspace: body.workspace,
             workbenchUrl: getWorkbenchUrl({ sessionId: targetSid }),
-            ...(typeof body.previousWorkdir === 'string' ? { previousWorkdir: body.previousWorkdir } : {}),
-            ...(typeof body.existingLayerCount === 'number' ? { existingLayerCount: body.existingLayerCount } : {}),
-            ...(typeof body.warning === 'string' ? { warning: body.warning } : {}),
+            ...extractWorkdirRebindWarningFields(body),
           })
         }
         return errorTextResult({ ok: false, message: `Unknown session action: ${action}` })

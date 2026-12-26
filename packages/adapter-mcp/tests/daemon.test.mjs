@@ -1721,8 +1721,10 @@ test('daemon bridge surfaces unbound state workspaceHint and cross-workdir rebin
   const dataDir = join(root, 'data')
   const projectA = join(root, 'project-a')
   const projectB = join(root, 'project-b')
+  const projectC = join(root, 'project-c')
   mkdirSync(projectA, { recursive: true })
   mkdirSync(projectB, { recursive: true })
+  mkdirSync(projectC, { recursive: true })
   const handle = await startLocalDaemon({ dataDir, port: 0, idleTimeoutMs: 0 })
   let bridge = null
   try {
@@ -1740,7 +1742,10 @@ test('daemon bridge surfaces unbound state workspaceHint and cross-workdir rebin
     assert.equal(emptyState.workspace.dir, null)
     assert.equal(emptyState.layerCount, 0)
     assert.match(emptyState.workspaceHint ?? '', /action="set_workdir"/)
+    assert.match(emptyState.workspaceHint ?? '', /never guess/i)
     assert.doesNotMatch(emptyState.workspaceHint ?? '', /already has \d+ layer/)
+    assert.equal('sessionHint' in emptyState, false)
+    const initialSessionId = emptyState.sessionId
 
     // 2) Add a layer without binding: core tool stays quiet, state hint now recommends create or set_workdir.
     const pt = await bridge.client.callTool({
@@ -1767,6 +1772,7 @@ test('daemon bridge surfaces unbound state workspaceHint and cross-workdir rebin
     )
     assert.equal(bindA.ok, true)
     assert.equal(bindA.workspace.dir, projectA)
+    assert.equal(bindA.warningCode, undefined)
     assert.equal(bindA.warning, undefined)
     assert.equal(bindA.previousWorkdir, undefined)
 
@@ -1775,6 +1781,7 @@ test('daemon bridge surfaces unbound state workspaceHint and cross-workdir rebin
     )
     assert.equal(boundState.workspace.dir, projectA)
     assert.equal(boundState.workspaceHint, undefined)
+    assert.match(boundState.sessionHint ?? '', /already has 1 layer/)
 
     // 4) Rebinding a non-empty session from Project A to Project B returns structured warning without blocking.
     const rebindB = JSON.parse(
@@ -1785,10 +1792,24 @@ test('daemon bridge surfaces unbound state workspaceHint and cross-workdir rebin
     )
     assert.equal(rebindB.ok, true)
     assert.equal(rebindB.workspace.dir, projectB)
+    assert.equal(rebindB.warningCode, 'WORKDIR_REBOUND_DIRTY_CANVAS')
     assert.equal(rebindB.previousWorkdir, projectA)
     assert.equal(rebindB.existingLayerCount, 1)
     assert.match(rebindB.warning ?? '', /action="create"/)
     assert.match(rebindB.warning ?? '', new RegExp(projectA.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+
+    // 5) resume with workdir=projectC on the dirty session also returns structured warning without blocking.
+    const resumeC = JSON.parse(
+      (await bridge.client.callTool({
+        name: 'webgis_session',
+        arguments: { action: 'resume', sessionId: initialSessionId, workdir: projectC, activate: true },
+      })).content[0].text,
+    )
+    assert.equal(resumeC.ok, true)
+    assert.equal(resumeC.warningCode, 'WORKDIR_REBOUND_DIRTY_CANVAS')
+    assert.equal(resumeC.previousWorkdir, projectB)
+    assert.equal(resumeC.existingLayerCount, 1)
+    assert.match(resumeC.warning ?? '', /action="create"/)
   } finally {
     await bridge?.close().catch(() => {})
     await handle.close().catch(() => {})
