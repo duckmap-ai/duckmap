@@ -31,6 +31,7 @@ import { syncActiveSessionForFileEntry } from '../file-entry.js'
 import { showFileEntryToast } from '../file-entry.js'
 import { applyDuckmapTheme, getDuckmapTheme, type DuckmapTheme } from '../theme.js'
 import { WebgisConfigCard } from '../WebgisConfigCard.js'
+import { CliAiDialog } from '../CliAiDialog.js'
 import styles from '../webgis.module.css'
 import { WorkbenchTopbarSlotProvider, WorkbenchTopbarSlotTarget, WorkbenchTutorSlotTarget } from './topbar-slot.js'
 
@@ -87,6 +88,7 @@ export function DuckMapWorkbench({
   })
   const [theme, setTheme] = useState<DuckmapTheme>(() => initialTheme ?? getDuckmapTheme())
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [cliAiOpen, setCliAiOpen] = useState(false)
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected')
   const hostKind = bridgeOverride?.hostKind ?? 'standalone'
   // DSH 内嵌模式始终显示 TopBar（忽略宿主历史传入的 showTopBar=false）；显式 ?topbar=0 仍可关闭。
@@ -311,8 +313,21 @@ export function DuckMapWorkbench({
               <div className={styles.workbenchActions}>
                 <button
                   type="button"
+                  className={cliAiOpen ? `${styles.workbenchBtn} ${styles.workbenchBtnSettingsOpen}` : styles.workbenchBtn}
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    setCliAiOpen((v) => !v)
+                  }}
+                >
+                  {effectiveBridge.t('workbench.cliAi')}
+                </button>
+                <button
+                  type="button"
                   className={settingsOpen ? `${styles.workbenchBtn} ${styles.workbenchBtnSettingsOpen}` : styles.workbenchBtn}
-                  onClick={() => setSettingsOpen((v) => !v)}
+                  onClick={() => {
+                    setCliAiOpen(false)
+                    setSettingsOpen((v) => !v)
+                  }}
                 >
                   {effectiveBridge.t('workbench.settings')}
                 </button>
@@ -330,6 +345,13 @@ export function DuckMapWorkbench({
               sessionCwd={sessionCwd}
               t={effectiveBridge.t}
             />
+            {cliAiOpen && (
+              <CliAiDialog
+                t={effectiveBridge.t}
+                sessionId={effectiveSessionId}
+                onClose={() => setCliAiOpen(false)}
+              />
+            )}
             {settingsOpen && (
               <aside
                 style={{
