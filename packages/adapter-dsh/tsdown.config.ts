@@ -337,6 +337,38 @@ function resolveCssSourcePath(source: string, importer: string | undefined): str
   return emitted
 }
 
+function makeThreadsBrowserAliasPlugin() {
+  return {
+    name: 'dsh-duckmap-threads-browser-alias',
+    resolveId(source: string, importer: string | undefined) {
+      if (!source) return null
+      const normalizedSource = source.replace(/\\/g, '/')
+      const normalizedImporter = importer?.replace(/\\/g, '/') ?? ''
+      const inThreadsPkg = /(?:^|\/)threads\/dist(?:-esm)?\//.test(normalizedImporter)
+
+      if (inThreadsPkg && /^\.\/implementation\.node(?:\.js)?$/.test(normalizedSource)) {
+        const browserEntry = resolve(dirname(importer!), 'implementation.browser.js')
+        if (existsSync(browserEntry)) return browserEntry
+      }
+
+      if (
+        inThreadsPkg &&
+        /^\.\/implementation\.(?:worker_threads|tiny-worker)(?:\.js)?$/.test(normalizedSource)
+      ) {
+        const browserEntry = resolve(dirname(importer!), 'implementation.browser.js')
+        if (existsSync(browserEntry)) return browserEntry
+      }
+
+      if (/(?:^|\/)threads\/dist(?:-esm)?\/master\/implementation\.node(?:\.js)?$/.test(normalizedSource)) {
+        const candidate = normalizedSource.replace(/implementation\.node(?:\.js)?$/, 'implementation.browser.js')
+        if (existsSync(candidate)) return candidate
+      }
+
+      return null
+    },
+  }
+}
+
 function makeNodeShimPlugin() {
   return {
     name: 'dsh-duckmap-node-builtin-shims',
@@ -452,7 +484,12 @@ function makeClientConfig(o: ChunkOpts): UserConfig {
       'import.meta.env.MODE': JSON.stringify(process.env.NODE_ENV ?? 'production'),
       'import.meta.env': JSON.stringify({ MODE: process.env.NODE_ENV ?? 'production' }),
     },
-    plugins: [makeNodeShimPlugin(), makePurityPlugin(), makeCssInlinePlugin()],
+    plugins: [
+      makeThreadsBrowserAliasPlugin(),
+      makeNodeShimPlugin(),
+      makePurityPlugin(),
+      makeCssInlinePlugin(),
+    ],
     outputOptions: {
       codeSplitting: false,
       exports: 'named',

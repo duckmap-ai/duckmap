@@ -14,7 +14,8 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "check:purity": "node scripts/check-purity.mjs",
-    "pack:mcp": "node scripts/pack-mcp.mjs"
+    "pack:mcp": "node scripts/pack-mcp.mjs",
+    "pack:dsh": "node scripts/pack-dsh-plugin.mjs"
   },
   "devDependencies": {
     "turbo": "^2.5.4",
