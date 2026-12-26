@@ -60,6 +60,7 @@ export interface DaemonHealthResponse {
   ok: true
   version: string
   instanceId: string
+  workerId: string
   pid: number
   port: number
   startedAt: number
@@ -83,6 +84,8 @@ export interface DaemonSessionRecord {
   id: string
   role: 'agent' | 'manual'
   label?: string
+  computeMode?: 'shared' | 'dedicated'
+  workerId?: string
   createdAt: number
   lastActivityAt: number
   dehydrated: boolean
@@ -113,6 +116,8 @@ export interface DaemonAttachRequest {
   cwd?: string | null
   label?: string
   leaseId?: string
+  /** 计算隔离模式（预留多实例扩展位：'shared' 共享池 | 'dedicated' 独立计算实例）。 */
+  computeMode?: 'shared' | 'dedicated'
   /** 桥接进程 PID；守护进程据此在宿主被 SIGKILL 后立即判定旧租约失效并允许同粘性键无缝重连。 / Bridge PID; lets the daemon treat a killed host's lease as dead immediately and allow seamless sticky reattach. */
   bridgePid?: number
 }

@@ -105,6 +105,7 @@ export async function startStandaloneDuckMapServer(
   const port = opts.port ?? 0
   const spaRoot = opts.spaDir ? resolve(opts.spaDir) : null
   const app = createDuckMapApp(opts)
+  await app.plugins.initAll()
 
   const preRequestHandler = opts.preRequestHandler
   const server = createServer((req, res) => {

@@ -19,11 +19,16 @@
 import { randomBytes } from 'node:crypto'
 
 export type ManagedSessionRole = 'agent' | 'manual'
+export type SessionComputeMode = 'shared' | 'dedicated'
 
 export interface ManagedSessionRecord {
   id: string
   role: ManagedSessionRole
   label?: string
+  /** 计算隔离模式（预留多实例扩展位：'shared' 共享池 | 'dedicated' 独立计算实例）。 */
+  computeMode: SessionComputeMode
+  /** 承载该会话的计算实例标识（单进程模式为当前 instanceId；多实例模式为子 Worker ID）。 */
+  workerId?: string
   createdAt: number
   lastActivityAt: number
   dehydrated: boolean
@@ -52,16 +57,20 @@ export interface SessionRegistryOptions {
   enforceWhitelist?: boolean
   /** 单进程最多允许并存的受控会话数（默认 8）。 */
   maxSessions?: number
+  /** 默认计算实例标识（写入新建会话的 workerId，单进程模式为 instanceId）。 */
+  defaultWorkerId?: string
 }
 
 export class SessionRegistry {
   readonly enabled: boolean
   readonly maxSessions: number
+  readonly defaultWorkerId?: string
   private readonly records = new Map<string, ManagedSessionRecord>()
   private activeId: string | null = null
 
   constructor(opts: SessionRegistryOptions = {}) {
     this.maxSessions = Math.max(1, Math.floor(opts.maxSessions ?? 8))
+    this.defaultWorkerId = opts.defaultWorkerId?.trim() || undefined
     const primary = opts.primarySessionId?.trim()
     this.enabled = Boolean(primary) || opts.enforceWhitelist === true
     if (primary) {
@@ -69,6 +78,8 @@ export class SessionRegistry {
       this.records.set(primary, {
         id: primary,
         role: 'agent',
+        computeMode: 'shared',
+        ...(this.defaultWorkerId ? { workerId: this.defaultWorkerId } : {}),
         createdAt: now,
         lastActivityAt: now,
         dehydrated: false,
@@ -105,9 +116,13 @@ export class SessionRegistry {
     role?: ManagedSessionRole
     label?: string
     activate?: boolean
+    computeMode?: SessionComputeMode
+    workerId?: string
   } = {}): ManagedSessionRecord {
     const activate = opts.activate === true
     const role: ManagedSessionRole = opts.role ?? (activate ? 'agent' : 'manual')
+    const computeMode: SessionComputeMode = opts.computeMode === 'dedicated' ? 'dedicated' : 'shared'
+    const workerId = opts.workerId?.trim() || this.defaultWorkerId
     const rawId = opts.id?.trim()
     const id = rawId || `${role === 'agent' ? 'mcp' : 'map'}-${randomBytes(6).toString('hex')}`
     if (!id || id.length > 200) {
@@ -117,6 +132,10 @@ export class SessionRegistry {
     if (existing) {
       existing.lastActivityAt = Date.now()
       if (opts.label !== undefined) existing.label = opts.label.trim() || undefined
+      if (opts.computeMode === 'shared' || opts.computeMode === 'dedicated') {
+        existing.computeMode = opts.computeMode
+      }
+      if (opts.workerId?.trim()) existing.workerId = opts.workerId.trim()
       if (activate) {
         this.activeId = id
         existing.role = 'agent'
@@ -134,6 +153,8 @@ export class SessionRegistry {
       id,
       role: activate ? 'agent' : role,
       ...(opts.label?.trim() ? { label: opts.label.trim() } : {}),
+      computeMode,
+      ...(workerId ? { workerId } : {}),
       createdAt: now,
       lastActivityAt: now,
       dehydrated: false,

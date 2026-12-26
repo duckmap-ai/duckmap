@@ -55,7 +55,7 @@ export const LITE_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   webgis_open_workbench:
     'Return the live DuckMap Workbench URL for the active or specified session, optionally in desktop or embedded mode.',
   webgis_get_state:
-    "Inspect the current session's basemap, layers, layer groups, and workbench URLs.",
+    "Inspect the current session's workspace binding, basemap, layers, layer groups, and workbench URLs.",
   webgis_navigate:
     'Pan and zoom the live map canvas to a longitude, latitude, and optional zoom level.',
   webgis_get_export_image:

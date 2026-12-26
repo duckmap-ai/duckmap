@@ -110,6 +110,7 @@ export function coreToolToJsonSchema(tool: CoreToolSpec): Record<string, unknown
 
 export interface CoreToolRegistrar {
   register(tool: CoreToolSpec<any, any>): void
+  unregister?(name: string): boolean
   get(name: string): CoreToolSpec<any, any> | undefined
   has(name: string): boolean
   list(): CoreToolSpec<any, any>[]
@@ -238,6 +239,10 @@ export class InMemoryCoreToolRegistrar implements CoreToolRegistrar {
       },
     }
     this.map.set(tool.name, this.observer ? wrapToolWithObserver(base, this.observer) : base)
+  }
+
+  unregister(name: string): boolean {
+    return this.map.delete(name)
   }
 
   get(name: string): CoreToolSpec<any, any> | undefined {

@@ -150,19 +150,23 @@ function main() {
   const sharedPkg = readJson(join(ROOT, 'packages/shared/package.json'))
 
   const cliEntry = join(ROOT, 'packages/adapter-mcp/dist/cli.js')
+  const duckmapCliEntry = join(ROOT, 'packages/adapter-mcp/dist/duckmap-cli.js')
   const indexEntry = join(ROOT, 'packages/adapter-mcp/dist/index.js')
   const workerEntry = join(ROOT, 'packages/core/dist/geo-worker.js')
   const spaDir = join(ROOT, 'packages/web-ui/dist-spa')
   const coreAssetsDir = join(ROOT, 'packages/core/assets')
+  const skillsDir = join(ROOT, 'packages/adapter-mcp/skills')
   const iconPath = join(ROOT, 'packages/adapter-mcp/icon.png')
   const readmePath = join(ROOT, 'packages/adapter-mcp/README.md')
   const licensePath = join(ROOT, 'LICENSE')
 
   assertExists(cliEntry, 'adapter-mcp cli')
+  assertExists(duckmapCliEntry, 'adapter-mcp duckmap cli')
   assertExists(indexEntry, 'adapter-mcp index')
   assertExists(workerEntry, 'core geo-worker')
   assertExists(join(spaDir, 'index.html'), 'web-ui dist-spa')
   assertExists(coreAssetsDir, 'core assets')
+  assertExists(join(skillsDir, 'duckmap/SKILL.md'), 'duckmap skill')
   assertExists(iconPath, 'adapter-mcp icon')
   assertExists(readmePath, 'adapter-mcp README')
   assertExists(licensePath, 'root LICENSE')
@@ -180,13 +184,20 @@ function main() {
   rmSync(stageDir, { recursive: true, force: true })
   mkdirSync(join(stageDir, 'dist'), { recursive: true })
 
-  console.log('[pack-mcp] bundling dist/cli.js, dist/index.js, dist/geo-worker.js ...')
+  console.log('[pack-mcp] bundling dist/cli.js, dist/duckmap-cli.js, dist/index.js, dist/geo-worker.js ...')
   runEsbuild(esbuildBin, {
     entry: cliEntry,
     outfile: join(stageDir, 'dist/cli.js'),
     externals,
   })
   ensureSingleShebang(join(stageDir, 'dist/cli.js'))
+
+  runEsbuild(esbuildBin, {
+    entry: duckmapCliEntry,
+    outfile: join(stageDir, 'dist/duckmap-cli.js'),
+    externals,
+  })
+  ensureSingleShebang(join(stageDir, 'dist/duckmap-cli.js'))
 
   runEsbuild(esbuildBin, {
     entry: indexEntry,
@@ -200,9 +211,10 @@ function main() {
     externals,
   })
 
-  console.log('[pack-mcp] copying spa/, assets/, icon.png, README.md, LICENSE ...')
+  console.log('[pack-mcp] copying spa/, assets/, skills/, icon.png, README.md, LICENSE ...')
   cpSync(spaDir, join(stageDir, 'spa'), { recursive: true })
   cpSync(coreAssetsDir, join(stageDir, 'assets'), { recursive: true })
+  cpSync(skillsDir, join(stageDir, 'skills'), { recursive: true })
   cpSync(iconPath, join(stageDir, 'icon.png'))
   cpSync(readmePath, join(stageDir, 'README.md'))
   cpSync(licensePath, join(stageDir, 'LICENSE'))
@@ -221,11 +233,12 @@ function main() {
     main: './dist/index.js',
     bin: {
       'duckmap-mcp': './dist/cli.js',
+      duckmap: './dist/duckmap-cli.js',
     },
     exports: {
       '.': './dist/index.js',
     },
-    files: ['dist', 'spa', 'assets', 'icon.png', 'README.md', 'LICENSE'],
+    files: ['dist', 'spa', 'assets', 'skills', 'icon.png', 'README.md', 'LICENSE'],
     engines: rootPkg.engines,
     dependencies: runtimeDeps,
   }

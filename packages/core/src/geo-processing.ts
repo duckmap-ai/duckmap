@@ -32,6 +32,7 @@
  * - dissolve does not use @turf/dissolve (polygons only, slow, throws on missing fields); it is hand-written with groupBy + union.
  */
 import type { BBox, Feature, FeatureCollection, Geometry, MultiPolygon, Point, Polygon } from 'geojson'
+import type { LayerProvenance } from '@duckmap/shared/dmap-project'
 import { DECK_EFFECT_MODES, pickRenderer } from '@duckmap/shared/render-policy'
 import { getRenderConfig } from './render-config.js'
 import type { ThematicSpec } from './thematic.js'
@@ -243,6 +244,8 @@ export interface GisLayer extends GeoInput {
   tile?: TileLayerSpec
   /** 多图层文件来源分组（同一 GPKG/GPX/TopoJSON 等加载出的多层共享）。 / Source group for multi-layer files (shared by layers loaded from one GPKG/GPX/TopoJSON etc.). */
   sourceGroup?: { id: string; fileName: string; format: FormatId }
+  /** 图层血缘溯源元信息（可选，供结果倒推审计使用）。 */
+  provenance?: LayerProvenance
 }
 
 /** 数据库源图层的重载来源：按 sourceId 在本机数据库源配置里找到连接方式。 / Reload source of a database-source layer: resolves the connection via sourceId in the local database-source config. */
@@ -299,6 +302,7 @@ export interface LayerSummary {
   /** 本地离线瓦片图层（mode === 'tile'；sublayers.fields 在摘要中截断 ≤20）。 / Offline tile layer (mode === 'tile'; sublayers.fields truncated to <= 20 in the summary). */
   tile?: TileLayerSpec
   sourceGroup?: { id: string; fileName: string; format: FormatId }
+  provenance?: LayerProvenance
 }
 
 const EMPTY_FC: FeatureCollection = fc([])

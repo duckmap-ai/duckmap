@@ -1221,6 +1221,7 @@ async function renderDmapDocument(
       ...(layer.thematic ? { thematic: layer.thematic as unknown as Record<string, unknown> } : {}),
       ...(layer.visualStyle ? { visualStyle: layer.visualStyle } : {}),
       ...(layer.chartSymbol ? { chartSymbol: layer.chartSymbol } : {}),
+      ...(layer.provenance ? { provenance: layer.provenance } : {}),
       styleLayerIds,
     })
   }
@@ -2567,6 +2568,7 @@ export async function applyDmapProjectToState(
       const normalized = normalizeLayerWhere(m.where)
       if (normalized) layer.where = normalized
     }
+    if (m.provenance) layer.provenance = m.provenance
     if (m.thematic) layer.thematic = m.thematic as unknown as ThematicSpec
     if (m.visualStyle) {
       const vs = sanitizeVisualStyle(m.visualStyle)

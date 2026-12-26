@@ -40,6 +40,8 @@ export type ClientUiExtensionSlot =
   | 'settings-section'
   /** Full map-docked panel rendered by MapView when opened from a panel/menu slot. */
   | 'map-panel'
+  /** Activation view rendered inside Plugin Center when an extension requires activation. */
+  | 'plugin-activation'
   /** Entry rendered in the layer panel's global menu. */
   | 'layer-panel-menu'
   /** Entry rendered in each vector layer's context menu. */
@@ -48,6 +50,8 @@ export type ClientUiExtensionSlot =
 export interface ClientUiExtensionComponentProps {
   sessionId: string
   t: WebgisT
+  /** Optional owning plugin id when loaded by Plugin Center. */
+  pluginId?: string
   /** Optional layers snapshot for map-aware slots. */
   layers?: LayerSummary[]
   /** Optional MapLibre map ref for map-aware slots. */
@@ -62,6 +66,8 @@ export interface ClientUiExtensionComponentProps {
   setDeckOverlayLayers?: (sourceId: string, layers: readonly unknown[] | null) => void
   /** Request host to refresh state from the server. */
   onRefreshState?: () => void
+  /** Request host to refresh plugin statuses (e.g. immediately after activation succeeds). */
+  onRefreshPlugins?: () => Promise<void> | void
   /** Request host to open SQL Console with optional prefilled SQL. */
   onOpenInSqlStudio?: (sql?: string) => void
   /** Request host to fly the map to a WGS-84 coordinate. */

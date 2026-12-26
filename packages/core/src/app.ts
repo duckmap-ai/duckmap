@@ -14,7 +14,7 @@
  * - `adapter-mcp`：注入 `LocalHostRuntime`，把 `app.tools` 注册到 MCP Server，把 `app.handleHttpRequest` 挂到本地浏览器工作台；
  * - `apps/studio`：Electron 主进程直接托管 `createDuckMapApp` + `@duckmap/web-ui/dist-spa`。
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -173,10 +173,12 @@ import {
   type CoreToolSpec,
 } from './runtime/core-tool.js'
 import { ExtensionRegistry, type DuckMapCoreInitContext, type DuckMapExtension } from './runtime/extension.js'
+import { PluginManager, PluginManagerError, PLUGIN_MAX_TGZ_BYTES } from './runtime/plugin-manager.js'
 import { createStandaloneRuntime, type HostRuntime } from './runtime/host-runtime.js'
 import { createInitialSeqs, type CoreRouteApi } from './runtime/route-types.js'
 import { SessionCommitQueue } from './session-commit.js'
-import { SessionRegistry, SessionRegistryError, type ManagedSessionRecord, type ManagedSessionRole } from './session-registry.js'
+import { InProcessExecutor, type SessionExecutor } from './session-executor.js'
+import { SessionRegistry, SessionRegistryError, type ManagedSessionRecord, type ManagedSessionRole, type SessionComputeMode } from './session-registry.js'
 import {
   DEFAULT_SNAPSHOT_MAX_AGE_MS,
   DEFAULT_SNAPSHOT_MAX_BYTES,
@@ -267,6 +269,8 @@ export interface DuckMapHealthSnapshot {
   ok: true
   pid: number
   instanceId: string
+  /** 当前计算执行面标识（单进程默认等于 instanceId；多实例模式映射具体子 Worker ID）。 */
+  workerId: string
   sessionId: string | null
   uptimeMs: number
   duckdbRunning: boolean
@@ -296,6 +300,8 @@ export interface DuckMapApp {
   readonly procTempRoot: string
   readonly strictSessionId?: string
   readonly sessionRegistry: SessionRegistry
+  /** 会话计算执行面调度器（单进程默认 InProcessExecutor；多实例模式可替换为子进程分发器）。 */
+  readonly executor: SessionExecutor
   readonly runtime: HostRuntime
   readonly config: DuckMapConfig
   readonly routeApi: RouteApi
@@ -303,6 +309,8 @@ export interface DuckMapApp {
   readonly tools: CoreToolRegistrar
   readonly systemPrompts: ReadonlyMap<string, string>
   readonly extensions: ExtensionRegistry
+  /** 中性本地插件管理器（~/.duckmap/plugins/ 安装、状态机与热生效）。 */
+  readonly plugins: PluginManager
   readonly telemetry: TelemetryEngine
   /** 只读进程与会话健康快照（供 `/webgis/health` 与运维看门狗使用，不触发懒建桶）。 */
   getHealth(): DuckMapHealthSnapshot
@@ -336,6 +344,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     ...(strictSessionId ? { primarySessionId: strictSessionId } : {}),
     ...(opts.sessionWhitelist === true ? { enforceWhitelist: true } : {}),
     maxSessions: opts.maxSessions ?? 8,
+    defaultWorkerId: instanceId,
   })
   const sessionDehydrateMs = opts.sessionDehydrateMs ?? 30 * 60_000
   const autoSaveDebounceMs = opts.autoSaveDebounceMs ?? 1200
@@ -815,8 +824,58 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
           const outcome = classifyToolOutcome(info.name, info.result, info.error, info.durationMs, Date.now(), toolLocale)
           messages.recordCommand(sessionId, outcome.command)
           if (outcome.entry) messages.record(sessionId, outcome.entry)
-          // 工具执行导致图层/分组/底图等结构变化时，自动推进 layersRev 并广播 SSE（无需依赖每个工具手动调用）
+          // 工具执行导致图层/分组/底图等结构变化时，自动补写轻量血缘溯源并推进 layersRev / 广播 SSE
           if (!info.error && sessionId && store.has(sessionId)) {
+            const st = store.get(sessionId)
+            if (info.result && typeof info.result === 'object') {
+              const resObj = info.result as Record<string, unknown>
+              const createdIds = new Set<string>()
+              for (const k of ['layerId', 'outputLayerId', 'id']) {
+                const v = resObj[k]
+                if (typeof v === 'string' && v.trim()) createdIds.add(v.trim())
+              }
+              if (resObj.layer && typeof resObj.layer === 'object') {
+                const lid = (resObj.layer as Record<string, unknown>).id
+                if (typeof lid === 'string' && lid.trim()) createdIds.add(lid.trim())
+              }
+              if (Array.isArray(resObj.layerIds)) {
+                for (const lid of resObj.layerIds) {
+                  if (typeof lid === 'string' && lid.trim()) createdIds.add(lid.trim())
+                }
+              }
+              if (createdIds.size > 0) {
+                const parentIds = new Set<string>()
+                const layerLookup = new Set(st.layers.map((l) => l.id))
+                for (const key of ['layer', 'layerId', 'layerA', 'layerB', 'targetLayer', 'sourceLayer', 'joinLayer', 'clipLayer', 'maskLayer']) {
+                  const val = info.args[key]
+                  if (typeof val === 'string' && val.trim() && layerLookup.has(val.trim()) && !createdIds.has(val.trim())) {
+                    parentIds.add(val.trim())
+                  }
+                }
+                if (Array.isArray(info.args.layers)) {
+                  for (const val of info.args.layers) {
+                    if (typeof val === 'string' && val.trim() && layerLookup.has(val.trim()) && !createdIds.has(val.trim())) {
+                      parentIds.add(val.trim())
+                    }
+                  }
+                }
+                const rawSql = typeof info.args.sql === 'string' ? info.args.sql.trim() : ''
+                const sqlHash = rawSql
+                  ? createHash('sha256').update(rawSql).digest('hex').slice(0, 16)
+                  : undefined
+                const stampedAt = Date.now()
+                for (const layer of st.layers) {
+                  if (!createdIds.has(layer.id) || layer.provenance) continue
+                  layer.provenance = {
+                    createdBy: rawSql ? 'sql' : 'tool',
+                    toolName: info.name,
+                    ...(parentIds.size > 0 ? { parentLayerIds: [...parentIds] } : {}),
+                    ...(sqlHash ? { sqlHash } : {}),
+                    createdAt: stampedAt,
+                  }
+                }
+              }
+            }
             notifyStateChanged(sessionId)
           }
           // 通过 AI 工具导出地图时同步消息日志：
@@ -1320,31 +1379,33 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     ...sqlStudioRouteDefs(),
   ]
 
-  // ---- 注册外部扩展（单向注入路由与跨宿主工具） ----
+  // ---- 注册外部扩展与中性插件管理器（单向注入路由与跨宿主工具） ----
   const extensions = new ExtensionRegistry()
+  const registerSingleTool = (t: import('./runtime/tool-def.js').DuckToolDef | CoreToolSpec): string | null => {
+    if ('inputSchema' in t) {
+      const duckDef = t as import('./runtime/tool-def.js').DuckToolDef
+      tools.register({
+        name: duckDef.name,
+        description: duckDef.description,
+        execute: (args, exec) =>
+          duckDef.execute(args, {
+            sessionId: exec.agent?.id ?? 'anon',
+            signal: exec.signal,
+          }),
+      })
+      return duckDef.name
+    }
+    const spec = t as CoreToolSpec
+    tools.register(spec)
+    return spec.name
+  }
   const extInitCtx: DuckMapCoreInitContext = {
     runtime,
     registerRoutes: (extra) => {
       for (const r of extra) routeDefs.push(r as unknown as RouteDef)
     },
     registerTools: (extra) => {
-      for (const t of extra) {
-        if ('inputSchema' in t) {
-          // 兼容 DuckToolDef（Zod inputSchema + execute 形式）
-          const duckDef = t as import('./runtime/tool-def.js').DuckToolDef
-          tools.register({
-            name: duckDef.name,
-            description: duckDef.description,
-            execute: (args, exec) =>
-              duckDef.execute(args, {
-                sessionId: exec.agent?.id ?? 'anon',
-                signal: exec.signal,
-              }),
-          })
-        } else {
-          tools.register(t as CoreToolSpec)
-        }
-      }
+      for (const t of extra) registerSingleTool(t)
     },
     services: {
       stateFor,
@@ -1357,19 +1418,44 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       messages,
     },
   }
-  for (const ext of opts.extensions ?? []) {
-    extensions.register(ext)
-    const extRoutes = ext.registerRoutes?.(routeApi as unknown as CoreRouteApi) ?? []
-    if (extRoutes.length > 0) extInitCtx.registerRoutes(extRoutes)
-    const extTools = ext.registerTools?.(extInitCtx) ?? []
-    if (extTools.length > 0) extInitCtx.registerTools(extTools)
-  }
 
   const isAirGappedNow = (): boolean => {
     if (opts.isAirGapped?.() === true) return true
     const envAg = process.env.DUCKMAP_AIR_GAPPED?.trim().toLowerCase()
     if (envAg === '1' || envAg === 'true' || envAg === 'yes' || envAg === 'on') return true
     return false
+  }
+
+  const plugins = new PluginManager({
+    dataDir,
+    runtime,
+    extensions,
+    routeApi: routeApi as unknown as CoreRouteApi,
+    initContext: extInitCtx,
+    registerTool: registerSingleTool,
+    unregisterTool: (name) => {
+      tools.unregister?.(name)
+    },
+    isAirGapped: isAirGappedNow,
+  })
+  plugins.onChange(() => {
+    const payload = `event: plugins\ndata: ${JSON.stringify({
+      instanceId,
+      fingerprint: plugins.fingerprint(),
+      ts: Date.now(),
+    })}\n\n`
+    for (const clients of sseClients.values()) {
+      for (const res of clients) {
+        try {
+          if (!res.writableEnded) res.write(payload)
+        } catch {
+          clients.delete(res)
+        }
+      }
+    }
+  })
+  for (const ext of opts.extensions ?? []) {
+    plugins.registerInlineExtension(ext, 'inline')
   }
 
   async function dehydrateSession(sessionId: string): Promise<SaveSessionSnapshotResult> {
@@ -1453,7 +1539,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
 
   async function resumeSession(
     sessionId: string,
-    resumeOpts: { activate?: boolean; label?: string } = {},
+    resumeOpts: { activate?: boolean; label?: string; computeMode?: SessionComputeMode } = {},
   ): Promise<SessionResumeResult> {
     const key = sessionId.trim()
     if (!key) return { ok: false, sessionId: '', restored: false, layerCount: 0, error: '请提供要恢复的会话 ID' }
@@ -1463,6 +1549,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         role: resumeOpts.activate ? 'agent' : 'manual',
         label: resumeOpts.label,
         activate: resumeOpts.activate === true,
+        ...(resumeOpts.computeMode ? { computeMode: resumeOpts.computeMode } : {}),
       })
     }
     return rehydrateSession(key)
@@ -1474,6 +1561,8 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       : store.keys().map((id) => ({
           id,
           role: 'agent' as ManagedSessionRole,
+          computeMode: 'shared' as SessionComputeMode,
+          workerId: instanceId,
           createdAt: startedAt,
           lastActivityAt: (store.has(id) ? store.get(id).lastClientPollAt : null) ?? startedAt,
           dehydrated: false,
@@ -1547,15 +1636,19 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     const label = typeof body.label === 'string' ? body.label.trim() : undefined
     const activate = body.activate === true
     const role: ManagedSessionRole | undefined = body.role === 'agent' || body.role === 'manual' ? body.role : undefined
+    const computeMode: SessionComputeMode | undefined =
+      body.computeMode === 'dedicated' || body.computeMode === 'shared' ? body.computeMode : undefined
 
     try {
       if (action === 'create') {
         const rec = sessionRegistry.enabled
-          ? sessionRegistry.create({ id: targetId, role, label, activate })
+          ? sessionRegistry.create({ id: targetId, role, label, activate, ...(computeMode ? { computeMode } : {}) })
           : {
               id: targetId || `map-${randomBytes(6).toString('hex')}`,
               role: activate ? ('agent' as const) : ('manual' as const),
               ...(label ? { label } : {}),
+              computeMode: computeMode ?? ('shared' as const),
+              workerId: instanceId,
               createdAt: Date.now(),
               lastActivityAt: Date.now(),
               dehydrated: false,
@@ -1581,7 +1674,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       }
       if (action === 'resume') {
         if (!targetId) return void fail(req, res, 400, 'SESSION_ID_REQUIRED', '请提供要恢复的 sessionId', 'Please provide the sessionId to resume')
-        const resumed = await resumeSession(targetId, { activate, label })
+        const resumed = await resumeSession(targetId, { activate, label, ...(computeMode ? { computeMode } : {}) })
         if (!resumed.ok && resumed.error) resumed.error = localizedErrorText(resumed.error, requestLocale(req))
         const snapshots = await listSessionSnapshots(dataDir)
         json(res, {
@@ -1626,6 +1719,103 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     }
   }
 
+  async function readBinaryBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+    return new Promise<Buffer>((resolveBuf, rejectBuf) => {
+      const chunks: Buffer[] = []
+      let total = 0
+      req.on('data', (chunk: Buffer | string) => {
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        total += b.byteLength
+        if (total > maxBytes) {
+          req.destroy()
+          rejectBuf(new PluginManagerError('ARCHIVE_TOO_LARGE', '插件包大小超过上限', 413))
+          return
+        }
+        chunks.push(b)
+      })
+      req.on('end', () => resolveBuf(Buffer.concat(chunks, total)))
+      req.on('error', rejectBuf)
+    })
+  }
+
+  async function handlePluginsRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+    method: string,
+  ): Promise<void> {
+    await plugins.initAll()
+    try {
+      if (pathname === '/webgis/plugins' && method === 'GET') {
+        json(res, {
+          ok: true,
+          instanceId,
+          airGapped: isAirGappedNow(),
+          fingerprint: plugins.fingerprint(),
+          plugins: plugins.list(),
+        })
+        return
+      }
+      if (pathname === '/webgis/plugins/install' && method === 'POST') {
+        const ct = (headerString(req, 'content-type') ?? '').toLowerCase()
+        let installed
+        if (ct.includes('application/json')) {
+          const raw = await readBody(req, Math.ceil(PLUGIN_MAX_TGZ_BYTES * 1.4))
+          const body = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {}
+          if (typeof body.filePath === 'string' && body.filePath.trim()) {
+            installed = await plugins.installFromFilePath(body.filePath)
+          } else if (typeof body.tgzBase64 === 'string' && body.tgzBase64.trim()) {
+            installed = await plugins.installFromTgzBuffer(Buffer.from(body.tgzBase64, 'base64'))
+          } else {
+            throw new PluginManagerError('BAD_REQUEST', '请提供 filePath 或 tgzBase64', 400)
+          }
+        } else {
+          const buf = await readBinaryBody(req, PLUGIN_MAX_TGZ_BYTES)
+          installed = await plugins.installFromTgzBuffer(buf)
+        }
+        json(res, {
+          ok: true,
+          plugin: installed,
+          fingerprint: plugins.fingerprint(),
+          plugins: plugins.list(),
+        })
+        return
+      }
+      const actionMatch = /^\/webgis\/plugins\/([^/]+)\/(enable|disable|refresh|uninstall)$/.exec(pathname)
+      if (actionMatch && method === 'POST') {
+        const pluginId = decodeURIComponent(actionMatch[1]!)
+        const action = actionMatch[2]!
+        if (action === 'enable') {
+          const plugin = await plugins.enable(pluginId)
+          json(res, { ok: true, plugin, fingerprint: plugins.fingerprint(), plugins: plugins.list() })
+          return
+        }
+        if (action === 'disable') {
+          const plugin = await plugins.disable(pluginId)
+          json(res, { ok: true, plugin, fingerprint: plugins.fingerprint(), plugins: plugins.list() })
+          return
+        }
+        if (action === 'refresh') {
+          const plugin = await plugins.refresh(pluginId)
+          json(res, { ok: true, plugin, fingerprint: plugins.fingerprint(), plugins: plugins.list() })
+          return
+        }
+        if (action === 'uninstall') {
+          const result = await plugins.uninstall(pluginId)
+          json(res, { ...result, fingerprint: plugins.fingerprint(), plugins: plugins.list() })
+          return
+        }
+      }
+      jsonError(res, 404, 'Unknown plugin endpoint')
+    } catch (err) {
+      if (err instanceof PluginManagerError) {
+        jsonError(res, err.status, err.message, err.code)
+        return
+      }
+      jsonError(res, 500, err instanceof Error ? err.message : String(err))
+    }
+  }
+
   async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost')
     const pathname = url.pathname.replace(/\/+$/, '')
@@ -1633,6 +1823,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     const isTokenStaticRead =
       (pathname.startsWith('/webgis/html-pane/') && pathname !== '/webgis/html-pane/open' && pathname !== '/webgis/html-pane/close')
       || pathname.startsWith('/webgis/tiles3d/')
+      || pathname.startsWith('/webgis/ext-ui/')
       || isTileTokenStaticRead(reqMethod, pathname)
 
     if (isTokenStaticRead) {
@@ -1645,6 +1836,24 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
 
     if (reqMethod === 'GET' && pathname === '/webgis/health') {
       json(res, getHealth())
+      return
+    }
+
+    if (pathname === '/webgis/plugins' || pathname.startsWith('/webgis/plugins/')) {
+      await handlePluginsRoute(req, res, pathname, reqMethod)
+      return
+    }
+
+    if (pathname.startsWith('/webgis/ext-ui/') && reqMethod === 'GET') {
+      await plugins.initAll()
+      const rest = pathname.slice('/webgis/ext-ui/'.length)
+      const slashIdx = rest.indexOf('/')
+      if (slashIdx <= 0) {
+        return void jsonError(res, 404, 'invalid plugin asset path')
+      }
+      const pluginId = decodeURIComponent(rest.slice(0, slashIdx))
+      const relPath = decodeURIComponent(rest.slice(slashIdx + 1))
+      await plugins.serveAsset(pluginId, relPath, req, res)
       return
     }
 
@@ -1719,6 +1928,36 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         return
       }
     }
+    const pluginMatch = plugins.matchRoute(pathname, reqMethod)
+    if (pluginMatch) {
+      if (!pluginMatch.allowed || !pluginMatch.route) {
+        const code = pluginMatch.blockedStatus === 'activation_required'
+          ? 'PLUGIN_ACTIVATION_REQUIRED'
+          : pluginMatch.blockedStatus === 'disabled'
+            ? 'PLUGIN_DISABLED'
+            : 'PLUGIN_UNAVAILABLE'
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(
+          JSON.stringify({
+            ok: false,
+            code,
+            pluginId: pluginMatch.pluginId,
+            status: pluginMatch.blockedStatus ?? 'disabled',
+            message: pluginMatch.blockedMessage ?? null,
+            error: pluginMatch.blockedMessage?.title ?? `Plugin "${pluginMatch.pluginId}" is not active`,
+          }),
+        )
+        return
+      }
+      const state = stateFor(sessionId)
+      const startedReqAt = performance.now()
+      const locale = requestLocale(req, url)
+      sessionLocales.set(sessionId?.trim() || 'anon', locale)
+      observeRouteResponse(res, reqMethod, pathname, sessionId, startedReqAt, locale)
+      telemetry.observeRoute(pathname, reqMethod, sessionId, res)
+      await pluginMatch.route.h(req, res, url, pathname, sessionId, state as unknown as Record<string, unknown>, routeApi as unknown as CoreRouteApi)
+      return
+    }
     notFound(res, say(req, '未知 WebGIS 路由', 'Unknown WebGIS route'))
   }
 
@@ -1789,6 +2028,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       ok: true,
       pid: process.pid,
       instanceId,
+      workerId: instanceId,
       sessionId: primarySid,
       uptimeMs: Math.max(0, Date.now() - startedAt),
       duckdbRunning: engine.isRunning(),
@@ -1895,7 +2135,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     sseStateHash.clear()
     commitQueue.disposeAll()
     disposeAllPlans()
-    await extensions.disposeAll()
+    await plugins.disposeAll()
     await geoRunner.dispose()
     await sqlStudio.disposeAll().catch(() => {})
     await telemetry.dispose().catch(() => {})
@@ -1904,11 +2144,19 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     await rm(procTempRoot, { recursive: true, force: true }).catch(() => {})
   }
 
+  const executor = new InProcessExecutor({
+    instanceId,
+    sessionRegistry,
+    tools,
+    handleHttpRequest,
+  })
+
   return {
     instanceId,
     procTempRoot,
     ...(strictSessionId ? { strictSessionId } : {}),
     sessionRegistry,
+    executor,
     runtime,
     config,
     routeApi,
@@ -1916,6 +2164,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     tools,
     systemPrompts,
     extensions,
+    plugins,
     telemetry,
     getHealth,
     handleHttpRequest,

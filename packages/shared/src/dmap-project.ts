@@ -341,6 +341,15 @@ export type DuckMapDatasetRef =
       ionAssetId?: number
     }
 
+/** 图层血缘溯源元信息（F-04 审计模块最小前置契约，向后兼容可选字段）。 */
+export interface LayerProvenance {
+  createdBy?: 'tool' | 'sql' | 'import' | 'ui' | 'extension'
+  toolName?: string
+  parentLayerIds?: string[]
+  sqlHash?: string
+  createdAt?: number
+}
+
 /** DuckMap 图层完整扩展元数据（按底→顶渲染顺序存储，与 `WebgisState.layers` 一致）。 */
 export interface DuckMapLayerMeta {
   id: string
@@ -369,6 +378,8 @@ export interface DuckMapLayerMeta {
   thematic?: Record<string, unknown>
   visualStyle?: LayerVisualStyle
   chartSymbol?: ChartSymbolSpec
+  /** 图层血缘溯源元信息（可选，供结果倒推审计使用）。 */
+  provenance?: LayerProvenance
   /** MapLibre 样式层 ID 列表（供第三方/运行时建立 `GisLayer ↔ MapLibre layer` 映射）。 */
   styleLayerIds: string[]
 }

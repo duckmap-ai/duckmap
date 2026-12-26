@@ -43,6 +43,11 @@ import type {
 import type { DisplayMode, LayerGroup, LayerSummary, LayerVisualStyle } from './gis-types.js'
 import { useOptionalHostBridge } from './bridge/context.js'
 import { listUiExtensions } from './bridge/types.js'
+import {
+  resolvePluginText,
+  type RuntimePluginMenuEntry,
+  type RuntimePluginSummary,
+} from './plugins/runtime-loader.js'
 import { saveExportBlob } from './save-adapter.js'
 import type { WebgisKey, WebgisT } from './webgis-i18n.js'
 import { useWorkbenchTopbarSlot } from './workbench/topbar-slot.js'
@@ -306,6 +311,12 @@ export function LayerPanel(props: {
   onOpenSqlStudio?: (layerId?: string) => void
   /** 打开外部扩展面板（由通用 UI 扩展槽声明；核心不感知具体实现）。 */
   onOpenExtensionPanel?: (extensionId: string, opts?: { layerId?: string }) => void
+  /** 运行时已安装插件清单（驱动主菜单栏「插件 ▾」下拉）。 */
+  runtimePlugins?: readonly RuntimePluginSummary[]
+  /** 点击「插件 ▾」下拉中的插件业务入口（已就绪直达面板，未激活引导至激活页）。 */
+  onOpenPluginEntry?: (plugin: RuntimePluginSummary, entry: RuntimePluginMenuEntry) => void
+  /** 打开中性「插件中心」弹窗（可指定聚焦待激活的 pluginId）。 */
+  onOpenPluginCenter?: (focusPluginId?: string) => void
   /** 内嵌或窄屏下当右侧抽屉打开时递增，触发左侧图层面板自动折叠防压盖。 */
   collapseRequestSeq?: number
   /** 内嵌/窄屏形态建议默认折叠图层面板，保留画布空间。 */
@@ -438,6 +449,7 @@ export function LayerPanel(props: {
       setDrawingOpen(false)
       setExportMenuPos(null)
       setSaveMenuPos(null)
+      setPluginMenuPos(null)
       setMenu(null)
       setPos(null)
       closePanelSmooth()
@@ -509,6 +521,7 @@ export function LayerPanel(props: {
       setSwitcherPos(null)
       setExportMenuPos(null)
       setSaveMenuPos(null)
+      setPluginMenuPos(null)
       setMenu(null)
       closePanelSmooth()
     }
@@ -558,6 +571,8 @@ export function LayerPanel(props: {
   const [exportMenuPos, setExportMenuPos] = useState<{ x: number; y: number } | null>(null)
   /** 「导出 ▾」头部下拉菜单定位（null = 关闭）。 */
   const [saveMenuPos, setSaveMenuPos] = useState<{ x: number; y: number } | null>(null)
+  /** 「插件 ▾」头部下拉菜单定位（null = 关闭）。 */
+  const [pluginMenuPos, setPluginMenuPos] = useState<{ x: number; y: number } | null>(null)
   /** 本地路径统一弹窗状态（自动识别空间数据与 .dmap / .dmapkg / .rgispkg 地图工程）。 */
   const [localPathOpen, setLocalPathOpen] = useState(false)
   const [localPathValue, setLocalPathValue] = useState('')
@@ -1760,6 +1775,7 @@ export function LayerPanel(props: {
             setSwitcherPos(null)
             setAddMenuPos(null)
             setExportMenuPos(null)
+            setPluginMenuPos(null)
             setSaveMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
           })
         }}
@@ -1768,6 +1784,26 @@ export function LayerPanel(props: {
         onPointerDown={(e) => e.stopPropagation()}
       >
         <span>{props.t('project.saveBtn')}</span>
+        <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
+      </button>
+      <button
+        type="button"
+        className={styles.mapMenuTrigger}
+        data-map-menu-action="plugins"
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          clickIfNotDragged(() => {
+            setSwitcherPos(null)
+            setAddMenuPos(null)
+            setExportMenuPos(null)
+            setSaveMenuPos(null)
+            setPluginMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+          })
+        }}
+        title={props.t('plugins.menuTitle')}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <span>{props.t('plugins.menuBtn')}</span>
         <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
       </button>
     </div>
@@ -2460,6 +2496,92 @@ export function LayerPanel(props: {
           </div>
         </div>
       )}
+      {pluginMenuPos && (() => {
+        const isZh = props.t('meta.lang') !== 'en'
+        const visibleItems: Array<{ plugin: RuntimePluginSummary; entry: RuntimePluginMenuEntry }> = []
+        for (const plugin of props.runtimePlugins ?? []) {
+          if (!plugin.enabled) continue
+          for (const entry of plugin.menuEntries) {
+            visibleItems.push({ plugin, entry })
+          }
+        }
+        visibleItems.sort((a, b) => (a.entry.order ?? 0) - (b.entry.order ?? 0) || a.entry.id.localeCompare(b.entry.id))
+        return (
+          <div
+            className={styles.layerMenuOverlay}
+            onPointerDown={() => setPluginMenuPos(null)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setPluginMenuPos(null)
+            }}
+          >
+            <div
+              className={styles.layerMenu}
+              style={{ left: pluginMenuPos.x, top: pluginMenuPos.y, minWidth: 188 }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {visibleItems.length > 0 ? (
+                visibleItems.map(({ plugin, entry }) => {
+                  const locked = plugin.status === 'activation_required'
+                  const label = resolvePluginText(entry.label, isZh, entry.id)
+                  return (
+                    <button
+                      key={`${plugin.id}:${entry.id}`}
+                      type="button"
+                      className={styles.layerMenuItem}
+                      title={plugin.message?.title ?? label}
+                      onClick={() => {
+                        setPluginMenuPos(null)
+                        props.onOpenPluginEntry?.(plugin, entry)
+                      }}
+                    >
+                      <span>{label}</span>
+                      {locked && (
+                        <span
+                          style={{
+                            marginLeft: 8,
+                            padding: '0 5px',
+                            borderRadius: 4,
+                            fontSize: 10,
+                            fontWeight: 600,
+                            background: 'rgba(255, 200, 61, 0.16)',
+                            color: '#e7a21a',
+                            border: '1px solid rgba(231, 162, 26, 0.42)',
+                          }}
+                        >
+                          {props.t('plugins.lockedBadge')}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })
+              ) : (
+                <div
+                  style={{
+                    padding: '6px 12px',
+                    fontSize: 11.5,
+                    opacity: 0.62,
+                    userSelect: 'none',
+                  }}
+                >
+                  {props.t('plugins.emptyMenu')}
+                </div>
+              )}
+              <div className={styles.layerMenuDivider} />
+              <button
+                type="button"
+                className={styles.layerMenuItem}
+                onClick={() => {
+                  setPluginMenuPos(null)
+                  props.onOpenPluginCenter?.()
+                }}
+              >
+                {props.t('plugins.centerItem')}
+              </button>
+            </div>
+          </div>
+        )
+      })()}
       {menu && (() => {
         // 取图层列表里的最新数据（菜单打开期间修改标注设置后，菜单里的控件要跟着更新） / Read the latest data from the layer list (after label settings change while the menu is open, the menu controls must update too)
         const l = props.layers.find((x) => x.id === menu.layer.id) ?? menu.layer

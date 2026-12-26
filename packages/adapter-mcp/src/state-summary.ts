@@ -11,7 +11,7 @@
  */
 import type { DuckMapApp } from '@duckmap/core'
 import type { McpWorkspaceInfo } from './local-workbench.js'
-import { workspaceHintFor } from './workspace-utils.js'
+import { sessionHintFor, workspaceHintFor } from './workspace-utils.js'
 
 export interface StateSummaryInput {
   app: DuckMapApp
@@ -45,6 +45,7 @@ export interface StateSummary {
   desktopWorkbenchUrl: string
   workspace: McpWorkspaceInfo
   workspaceHint?: string
+  sessionHint?: string
   clientConnected: boolean
   viewport: unknown
   selectionTotal: number
@@ -65,7 +66,12 @@ export function buildStateSummary(input: StateSummaryInput): StateSummary {
     ? Math.max(st.viewport.selectionCount, serverSelected)
     : serverSelected
   const clientConnected = st.lastClientPollAt !== null && (Date.now() - st.lastClientPollAt) < 15_000
-  const workspaceHint = workspaceHintFor(workspace)
+  const layerCount = st.layers.length
+  const workspaceHint = workspaceHintFor(workspace, {
+    includeUnboundGuidance: true,
+    layerCount,
+  })
+  const sessionHint = sessionHintFor(workspace, layerCount)
   return {
     ok: true,
     sessionId,
@@ -74,12 +80,13 @@ export function buildStateSummary(input: StateSummaryInput): StateSummary {
     desktopWorkbenchUrl: input.desktopWorkbenchUrl,
     workspace,
     ...(workspaceHint ? { workspaceHint } : {}),
+    ...(sessionHint ? { sessionHint } : {}),
     clientConnected,
     viewport: st.viewport ?? null,
     selectionTotal,
     mapName: st.mapName ?? null,
     basemap: st.basemap ?? null,
-    layerCount: st.layers.length,
+    layerCount,
     layers: st.layers.map((l) => ({
       id: l.id,
       name: l.name,
