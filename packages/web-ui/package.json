@@ -74,6 +74,55 @@
     "./plugins/runtime-loader": {
       "types": "./dist/plugins/runtime-loader.d.ts",
       "default": "./dist/plugins/runtime-loader.js"
+    },
+    "./file-entry": {
+      "types": "./dist/file-entry.d.ts",
+      "default": "./dist/file-entry.js"
+    },
+    "./WebgisConfigCard": {
+      "types": "./dist/WebgisConfigCard.d.ts",
+      "default": "./dist/WebgisConfigCard.js"
+    },
+    "./MultiLayerSelectDialog": {
+      "types": "./dist/MultiLayerSelectDialog.d.ts",
+      "default": "./dist/MultiLayerSelectDialog.js"
+    },
+    "./html-panes-store": {
+      "types": "./dist/html-panes-store.d.ts",
+      "default": "./dist/html-panes-store.js"
+    },
+    "./gis-layout-store": {
+      "types": "./dist/gis-layout-store.d.ts",
+      "default": "./dist/gis-layout-store.js"
+    },
+    "./telemetry/TelemetryFirstRunNotice": {
+      "types": "./dist/telemetry/TelemetryFirstRunNotice.d.ts",
+      "default": "./dist/telemetry/TelemetryFirstRunNotice.js"
+    },
+    "./webgis.module.css": "./src/webgis.module.css",
+    "./chunks/deck": {
+      "types": "./dist/chunks/deck.d.ts",
+      "default": "./dist/chunks/deck.js"
+    },
+    "./chunks/tile3d": {
+      "types": "./dist/chunks/tile3d.d.ts",
+      "default": "./dist/chunks/tile3d.js"
+    },
+    "./chunks/draw": {
+      "types": "./dist/chunks/draw.d.ts",
+      "default": "./dist/chunks/draw.js"
+    },
+    "./chunks/export": {
+      "types": "./dist/chunks/export.d.ts",
+      "default": "./dist/chunks/export.js"
+    },
+    "./chunks/sqlstudio": {
+      "types": "./dist/chunks/sqlstudio.d.ts",
+      "default": "./dist/chunks/sqlstudio.js"
+    },
+    "./chunks/dash": {
+      "types": "./dist/chunks/dash.d.ts",
+      "default": "./dist/chunks/dash.js"
     }
   },
   "dependencies": {

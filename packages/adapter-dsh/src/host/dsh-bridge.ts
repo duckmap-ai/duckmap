@@ -22,6 +22,7 @@ import {
   type DuckMapConfig,
   type HostRuntime,
   type TelemetryContextResolverLike,
+  type VisionProvider,
 } from '@duckmap/core'
 import { createDshToolWrapper, type DshDefineToolFn } from './dsh-tool-adapter.js'
 import {
@@ -92,6 +93,12 @@ export interface DshBridgeOptions {
   dataDir?: string
   /** 可选默认界面语言（工具结果/消息本地化；未传时 zh）。 */
   locale?: 'zh' | 'en'
+  /** 可选多目录静态资产搜索链（按序优先于 `packages/core/assets/`）。 */
+  assetDirs?: readonly string[]
+  /** 是否注册像素换算工具（默认 false）。 */
+  enablePixelTools?: boolean
+  /** 可选视觉模型能力提供者（默认关闭直出图像；DSH 插件入口注入 `ctx.llm` 适配实现）。 */
+  vision?: VisionProvider
 }
 
 /** 将 DSH Context 适配为标准 @duckmap/core `HostRuntime`。 */
@@ -168,7 +175,7 @@ export function createDshHostRuntime(
         return stored ? Buffer.from(stored.data) : null
       },
     },
-    vision: {
+    vision: opts.vision ?? {
       hostSupportsToolImages: () => false,
     },
   }
@@ -187,19 +194,39 @@ export function mountDuckMapOnDsh(
     runtime,
     config,
     telemetryContextResolver,
+    enablePixelTools: opts.enablePixelTools === true,
+    ...(opts.assetDirs && opts.assetDirs.length > 0 ? { assetDirs: opts.assetDirs } : {}),
     ...(opts.locale ? { defaultLocale: opts.locale } : {}),
   })
   const wrapTool =
     opts.wrapTool ?? createDshToolWrapper(opts.defineTool, { defaultLocale: opts.locale })
+  const bridgeDisposers: Array<() => void> = []
+  let bridgeDisposed = false
+  const disposeBridge = (): void => {
+    if (bridgeDisposed) return
+    bridgeDisposed = true
+    for (const fn of bridgeDisposers.splice(0)) {
+      try {
+        fn()
+      } catch {
+        // 忽略释放异常，确保幂等
+      }
+    }
+  }
 
-  // 1. 挂载全部跨宿主工具
+  // 1. 挂载全部跨宿主工具与插件启停护栏
   if (ctx.tools) {
     for (const tool of app.tools.list()) {
       const disposeTool = ctx.tools.register(wrapTool(tool))
-      ctx.effect?.(() => disposeTool, `webgis:tool:${tool.name}`)
+      if (typeof disposeTool === 'function') {
+        bridgeDisposers.push(disposeTool)
+      }
     }
     if (opts.isPluginEnabled) {
-      installDshToolGuard(ctx, opts.isPluginEnabled, { locale: opts.locale })
+      const disposeGuard = installDshToolGuard(ctx, opts.isPluginEnabled, { locale: opts.locale })
+      if (typeof disposeGuard === 'function') {
+        bridgeDisposers.push(disposeGuard)
+      }
     }
   }
 
@@ -210,19 +237,34 @@ export function mountDuckMapOnDsh(
       path: '/webgis',
       handler: (req, res) => app.handleHttpRequest(req, res),
     })
-    ctx.effect?.(() => unregister, 'webgis:routes')
+    if (typeof unregister === 'function') {
+      bridgeDisposers.push(unregister)
+    }
   }
 
   // 3. Cordis 旁路遥测观测器（严格 opt-in：未显式开启时零事件）
   if (typeof ctx.on === 'function') {
     const disposeTelemetry = installDshTelemetryObservers(ctx, app.telemetry)
-    ctx.effect?.(() => disposeTelemetry, 'webgis:telemetry-observers')
+    if (typeof disposeTelemetry === 'function') {
+      bridgeDisposers.push(disposeTelemetry)
+    }
   }
 
   // 4. 会话销毁联动清理
-  ctx.on?.('session/disposed', (session: { id?: string }) => {
+  const offSessionDisposed = ctx.on?.('session/disposed', (session: { id?: string }) => {
     if (session?.id) app.disposeSession(session.id)
   })
+  if (typeof offSessionDisposed === 'function') {
+    bridgeDisposers.push(offSessionDisposed)
+  }
+
+  // 5. 统一幂等释放：无论由 Cordis `ctx.effect` 还是显式 `app.dispose()` 触发均完整卸载
+  ctx.effect?.(() => disposeBridge, 'webgis:dsh-bridge')
+  const origDispose = app.dispose.bind(app)
+  app.dispose = async (): Promise<void> => {
+    disposeBridge()
+    await origDispose()
+  }
 
   return app
 }

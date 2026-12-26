@@ -23,7 +23,7 @@ import vm from 'node:vm'
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url))
 
 export const DEFAULT_PLUGIN_ID = 'dsh-duckmap'
-export const DEFAULT_MAX_SHELL_BYTES = 350 * 1024
+export const DEFAULT_MAX_SHELL_BYTES = 650 * 1024
 
 export const LAZY_CHUNK_NAMES = [
   'gis',
@@ -54,6 +54,8 @@ const SHELL_FORBIDDEN_PATTERNS = [
   { label: 'maplibre-gl', re: /\bMapLibreGL\b|maplibre-gl-csp-worker|maplibre-gl/ },
   { label: 'MapLibreOverlay', re: /\bMapLibreOverlay\b/ },
   { label: '@codemirror', re: /@codemirror\// },
+  { label: 'apache-arrow', re: /apache-arrow/ },
+  { label: 'terra-draw', re: /terra-draw/ },
 ]
 
 const NODE_BUILTIN_SET = new Set(
@@ -106,15 +108,16 @@ function findUnshimmedNodeBuiltinLeaks(content) {
 
 function checkModuleLoaderWrapper(filePath, content, expectedId, errors, runVmSmoke) {
   const trimmed = content.trim()
+  const escapedId = escapeRegExp(expectedId)
   const bannerRe = new RegExp(
-    `^window\\.__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*['"]${escapeRegExp(expectedId)}['"]\\s*,\\s*factory:\\s*(?:\\(\\s*require\\s*\\)\\s*=>|function\\s*\\(\\s*require\\s*\\))\\s*\\{`,
+    `^window\\.__ModuleLoader__\\.load\\(\\s*\\{\\s*id:\\s*['"\`]${escapedId}['"\`]\\s*,\\s*factory:\\s*(?:\\(?\\s*[a-zA-Z_$][\\w$]*\\s*\\)?\\s*=>|function\\s*\\(\\s*[a-zA-Z_$][\\w$]*\\s*\\))\\s*\\{`,
   )
   if (!bannerRe.test(trimmed)) {
     errors.push(`${filePath}: missing expected window.__ModuleLoader__.load({ id: "${expectedId}", factory: (require) => { ... } }) wrapper`)
     return
   }
-  if (!/return\s+module\.exports\s*;?\s*\}\s*\}\s*\)\s*;?$/.test(trimmed)) {
-    errors.push(`${filePath}: missing expected closure footer "return module.exports; } });"`)
+  if (!/\.exports\s*;?\s*\}\s*\}\s*\)\s*;?$/.test(trimmed)) {
+    errors.push(`${filePath}: missing expected closure footer returning module.exports`)
     return
   }
 

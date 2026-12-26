@@ -150,6 +150,11 @@ const PLAINTEXT_HTTP_IP_ALLOWLIST = new Map([
 ])
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-spa', '.turbo', 'coverage', '.git'])
+const SKIP_REL_DIRS = new Set([
+  // DSH 8-chunk 构建输出目录（含 rolldown 压缩第三方产物，等价于 dist/dist-spa；源码/脚本/测试/skills 全量扫描）
+  'packages/adapter-dsh/lib',
+  'packages/adapter-dsh/assets',
+])
 const BINARY_EXTS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.tif', '.tiff',
   '.woff', '.woff2', '.ttf', '.eot', '.otf',
@@ -163,6 +168,8 @@ function collectTextFiles(target) {
   const st = statSync(target)
   if (st.isDirectory()) {
     if (SKIP_DIRS.has(basename(target))) return
+    const relDir = relative(ROOT, target).replace(/\\/g, '/')
+    if (SKIP_REL_DIRS.has(relDir)) return
     for (const name of readdirSync(target)) collectTextFiles(join(target, name))
     return
   }

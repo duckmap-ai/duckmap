@@ -73,3 +73,11 @@ export {
   registerMapInteractionTools,
   type MapInteractionToolDeps,
 } from './map-interaction-tools.js'
+export { isPluginEnabled, setPluginEnabled } from './enabled.js'
+export {
+  GIS_ASSISTANT_DESCRIPTION,
+  GIS_ASSISTANT_DISPLAY_NAME,
+  GIS_ASSISTANT_NAME,
+  GIS_ASSISTANT_SKILL_CONTENT,
+  GIS_ASSISTANT_WHEN_TO_USE,
+} from './gis-assistant.js'

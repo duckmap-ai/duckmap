@@ -1,8 +1,20 @@
 {
   "name": "@duckmap/adapter-dsh",
-  "version": "0.4.0-rc.2",
-  "description": "Thin DeepSeek Harness (DSH 0.3+) adapter over @duckmap/core and @duckmap/web-ui.",
+  "version": "0.4.1",
+  "description": "DuckMap native DeepSeek Harness (DSH 0.3+) Cordis plugin: multi-agent DuckDB spatial analytics and interactive WebGIS workbench.",
+  "icon": "./icon.png",
+  "keywords": [
+    "dsh",
+    "duckmap",
+    "duckdb",
+    "webgis",
+    "gis",
+    "agent",
+    "mapping",
+    "spatial-analytics"
+  ],
   "license": "MIT",
+  "author": "DuckMap Contributors",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -10,6 +22,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./plugin": {
+      "types": "./dist/plugin.d.ts",
+      "default": "./dist/plugin.js"
     },
     "./host": {
       "types": "./dist/host/dsh-bridge.d.ts",
@@ -32,6 +48,10 @@
       "default": "./dist/host/dsh-plugin-guard.js"
     },
     "./client": {
+      "types": "./dist/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./client/bridge": {
       "types": "./dist/client/dsh-client-bridge.d.ts",
       "default": "./dist/client/dsh-client-bridge.js"
     },
@@ -46,6 +66,30 @@
     "./client/telemetry": {
       "types": "./dist/client/dsh-client-telemetry.d.ts",
       "default": "./dist/client/dsh-client-telemetry.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.png",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "lib",
+    "assets",
+    "skills",
+    "icon.png",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-locale"
+      ],
+      "platform": "web"
     }
   },
   "dependencies": {
@@ -53,11 +97,23 @@
     "@duckmap/shared": "workspace:*",
     "@duckmap/web-ui": "workspace:*"
   },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
   "devDependencies": {
-    "@types/node": "^24.0.0"
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "lightningcss": "^1.25.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsdown": "^0.22.14"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && tsdown --config tsdown.config.ts && pnpm run copy:assets && pnpm run verify:bundle",
+    "build:tsc": "tsc -p tsconfig.json",
+    "build:chunks": "tsdown --config tsdown.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test \"tests/*.test.mjs\"",
     "copy:assets": "node scripts/copy-assets.mjs",
