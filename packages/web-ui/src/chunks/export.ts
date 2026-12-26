@@ -22,6 +22,15 @@ import {
   runCopyPng,
   runQuickExportPng,
 } from '../quick-export.js'
+import {
+  composeCompareMapRaster,
+  exportCompareImage,
+  renderCompareViewportPngSync,
+  runCompareCopyPng,
+  runCompareExportAction,
+  runCompareLayoutExportPng,
+  runCompareQuickExportPng,
+} from '../compare-export.js'
 
 const exportApi = {
   ExportMapDialog,
@@ -31,6 +40,13 @@ const exportApi = {
   renderViewportPng,
   copyCanvasToClipboard,
   downloadCanvasBlob,
+  composeCompareMapRaster,
+  exportCompareImage,
+  renderCompareViewportPngSync,
+  runCompareQuickExportPng,
+  runCompareCopyPng,
+  runCompareLayoutExportPng,
+  runCompareExportAction,
 }
 registerChunk('export', exportApi)
 export {
@@ -41,5 +57,12 @@ export {
   renderViewportPng,
   copyCanvasToClipboard,
   downloadCanvasBlob,
+  composeCompareMapRaster,
+  exportCompareImage,
+  renderCompareViewportPngSync,
+  runCompareQuickExportPng,
+  runCompareCopyPng,
+  runCompareLayoutExportPng,
+  runCompareExportAction,
 }
 export default exportApi
