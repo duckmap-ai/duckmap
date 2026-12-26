@@ -13,20 +13,32 @@
  *   现有 26 个调用点无需逐个改写 fetch 逻辑。
  */
 
-let apiBaseUrl = ''
+interface ApiBaseUrlSingleton {
+  value: string
+}
+
+function getApiBaseUrlSingleton(): ApiBaseUrlSingleton {
+  const g = globalThis as typeof globalThis & {
+    __duckmapApiBaseUrl?: ApiBaseUrlSingleton
+  }
+  if (!g.__duckmapApiBaseUrl) {
+    g.__duckmapApiBaseUrl = { value: '' }
+  }
+  return g.__duckmapApiBaseUrl
+}
 
 export function setApiBaseUrl(base: string): void {
-  apiBaseUrl = base.replace(/\/+$/, '')
+  getApiBaseUrlSingleton().value = base.replace(/\/+$/, '')
 }
 
 export function getApiBaseUrl(): string {
-  return apiBaseUrl
+  return getApiBaseUrlSingleton().value
 }
 
 export function apiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path
   const normalized = path.startsWith('/') ? path : `/${path}`
-  return `${apiBaseUrl}${normalized}`
+  return `${getApiBaseUrlSingleton().value}${normalized}`
 }
 
 export function sessionUrl(sessionId: string | undefined, path: string): string {

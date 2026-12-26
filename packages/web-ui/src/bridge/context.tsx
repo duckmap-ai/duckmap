@@ -9,7 +9,7 @@
  *
  * HostBridge React Context 与独立端默认桥接工厂。
  */
-import { createContext, useContext, useEffect, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, type Context, type ReactNode } from 'react'
 import { registerComposerPrefillHandler } from '../composer-prefill.js'
 import { createTranslator } from '../i18n/dictionary.js'
 import type { WebgisLocale } from '../i18n/keys.js'
@@ -19,7 +19,21 @@ import { applyDuckmapTheme, getDuckmapTheme, type DuckmapTheme } from '../theme.
 import type { ClientHostBridge, ClientHostKind, ClientUiExtension } from './types.js'
 import { detectSurfaceProfile, type ConnectionState, type SurfaceProfile } from './surface-profile.js'
 
-const HostBridgeContext = createContext<ClientHostBridge | null>(null)
+/**
+ * 跨 8-chunk 安全单例 React Context：
+ * 独立 CJS bundles 重复求值本模块时返回同一个 Context 实例，避免 Provider 与 Consumer 断链。
+ */
+export function getHostBridgeContext(): Context<ClientHostBridge | null> {
+  const g = globalThis as typeof globalThis & {
+    __duckmapHostBridgeContext?: Context<ClientHostBridge | null>
+  }
+  if (!g.__duckmapHostBridgeContext) {
+    g.__duckmapHostBridgeContext = createContext<ClientHostBridge | null>(null)
+  }
+  return g.__duckmapHostBridgeContext
+}
+
+const HostBridgeContext = getHostBridgeContext()
 
 export interface HostBridgeProviderProps {
   bridge: ClientHostBridge

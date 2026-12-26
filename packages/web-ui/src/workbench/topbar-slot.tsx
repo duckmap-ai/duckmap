@@ -14,7 +14,7 @@
  * Add / Analysis / Export) and portals it into the DuckMapWorkbench header so the map-level menu is
  * decoupled from the layer module.
  */
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, type Context, type ReactNode } from 'react'
 
 export interface WorkbenchTopbarSlotValue {
   /** Portal target element in the workbench header; null when no header is rendered (fallback mode). */
@@ -25,7 +25,21 @@ export interface WorkbenchTopbarSlotValue {
   readonly setTutorSlot: (node: HTMLElement | null) => void
 }
 
-const WorkbenchTopbarSlotContext = createContext<WorkbenchTopbarSlotValue | null>(null)
+/**
+ * 跨 8-chunk 安全单例 React Context：
+ * 确保顶栏插槽 Provider（Shell / DshGisWorkbench）与 LayerPanel（gis.js）引用同一个 Context 对象。
+ */
+export function getWorkbenchTopbarSlotContext(): Context<WorkbenchTopbarSlotValue | null> {
+  const g = globalThis as typeof globalThis & {
+    __duckmapTopbarSlotContext?: Context<WorkbenchTopbarSlotValue | null>
+  }
+  if (!g.__duckmapTopbarSlotContext) {
+    g.__duckmapTopbarSlotContext = createContext<WorkbenchTopbarSlotValue | null>(null)
+  }
+  return g.__duckmapTopbarSlotContext
+}
+
+const WorkbenchTopbarSlotContext = getWorkbenchTopbarSlotContext()
 
 export function WorkbenchTopbarSlotProvider({ children }: { children: ReactNode }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null)

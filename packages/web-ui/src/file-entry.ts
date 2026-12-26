@@ -25,7 +25,6 @@ import {
   isDmapZipBytes,
   isLegacyDuckmapFileName,
   isLegacyDuckmapZipBytes,
-  isUnsupportedRgisFileName,
   rgisOpenUnsupportedMessage,
 } from '@duckmap/shared/dmap-project'
 import { MAX_BROWSER_UPLOAD_BYTES, formatMb, gdbUploadGuide, uploadLimitGuide } from '@duckmap/shared/upload-limits'
@@ -35,10 +34,10 @@ import { reportClientMessage } from './messages/messages-api.js'
 export const DuckMap_DRAG_MIME = 'application/x-dsh-duckmap-file'
 const DSH_FILE_DRAG_MIME = 'application/x-dsh-file'
 
-/** 支持通过右键「用 GIS 窗口打开」及拖拽直接上图的文件扩展名（v0.4 打开暂不兼容纯 .rgis / .rgisx）。 / File extensions that can be opened in the GIS window via context menu or drag-and-drop. */
-export const GIS_FILE_EXT_RE = /\.(xlsx|xls|csv|geojson|json|geojsonl|geojsonseq|ndjson|shp|zip|kml|kmz|gpx|gpkg|gdb|tab|mif|topojson|fgb|parquet|geoparquet|mbtiles|pmtiles|dmap|dmapkg|rgispkg)$/i
-/** 空间工程文件扩展名（支持 .dmap / .dmapkg / .rgispkg；导入前弹框由用户选择追加或清空重开）。 / Spatial project file extensions (.dmap / .dmapkg / .rgispkg). */
-export const RGIS_FILE_EXT_RE = /\.(dmap|dmapkg|rgispkg)$/i
+/** 支持通过右键「用 GIS 窗口打开」及拖拽直接上图的文件扩展名（支持 .rgis / .rgisx 只读迁移兼容）。 / File extensions that can be opened in the GIS window via context menu or drag-and-drop (.rgis/.rgisx supported read-only). */
+export const GIS_FILE_EXT_RE = /\.(xlsx|xls|csv|geojson|json|geojsonl|geojsonseq|ndjson|shp|zip|kml|kmz|gpx|gpkg|gdb|tab|mif|topojson|fgb|parquet|geoparquet|mbtiles|pmtiles|dmap|dmapkg|rgispkg|rgis|rgisx)$/i
+/** 空间工程文件扩展名（支持 .dmap / .dmapkg / .rgispkg 及只读迁移兼容的 .rgis / .rgisx；导入前弹框由用户选择追加或清空重开）。 / Spatial project file extensions (.dmap / .dmapkg / .rgispkg / read-only .rgis / .rgisx). */
+export const RGIS_FILE_EXT_RE = /\.(dmap|dmapkg|rgispkg|rgis|rgisx)$/i
 /** HTML / 多媒体（图片、MP4）文件扩展名（支持拖入/右键在地图分屏面板中打开）。 / HTML / media (image, MP4) file extensions (support drag/right-click opening in the map split-view panel). */
 export const HTML_FILE_EXT_RE = /\.(html?|png|jpe?g|gif|webp|svg|mp4)$/i
 /** 工作区看板文件扩展名（仅允许本地工作区来源，经 /webgis/html-pane/open 打开）。 */
@@ -570,9 +569,6 @@ async function runBrowserImport(
   const cleanName = name.replace(/[\\/]+$/, '')
   if (isLegacyDuckmapFileName(cleanName)) {
     return { kind: 'fail', fileName: name, text: legacyDuckmapUnsupportedText(name) }
-  }
-  if (isUnsupportedRgisFileName(cleanName)) {
-    return { kind: 'fail', fileName: name, text: unsupportedRgisText(name) }
   }
   if (/\.gdb$/i.test(cleanName)) {
     return { kind: 'fail', fileName: name, text: gdbUploadGuide(name, getApiLocale()) }

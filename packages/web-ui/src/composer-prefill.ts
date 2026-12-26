@@ -14,13 +14,26 @@
 
 export type ComposerPrefillHandler = (sessionId: string | undefined, text: string) => boolean
 
-let activeHandler: ComposerPrefillHandler | null = null
+interface ComposerPrefillSingleton {
+  activeHandler: ComposerPrefillHandler | null
+}
+
+function getComposerPrefillSingleton(): ComposerPrefillSingleton {
+  const g = globalThis as typeof globalThis & {
+    __duckmapComposerPrefill?: ComposerPrefillSingleton
+  }
+  if (!g.__duckmapComposerPrefill) {
+    g.__duckmapComposerPrefill = { activeHandler: null }
+  }
+  return g.__duckmapComposerPrefill
+}
 
 export function registerComposerPrefillHandler(handler: ComposerPrefillHandler | null): void {
-  activeHandler = handler
+  getComposerPrefillSingleton().activeHandler = handler
 }
 
 export function prefillComposerDraft(sessionId: string | undefined, text: string): boolean {
-  if (!activeHandler || text.trim() === '') return false
-  return activeHandler(sessionId, text)
+  const handler = getComposerPrefillSingleton().activeHandler
+  if (!handler || text.trim() === '') return false
+  return handler(sessionId, text)
 }

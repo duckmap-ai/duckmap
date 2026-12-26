@@ -50,6 +50,30 @@
     "./workbench": {
       "types": "./dist/workbench/DuckMapWorkbench.d.ts",
       "default": "./dist/workbench/DuckMapWorkbench.js"
+    },
+    "./dsh-workbench": {
+      "types": "./dist/workbench/DshGisWorkbench.d.ts",
+      "default": "./dist/workbench/DshGisWorkbench.js"
+    },
+    "./topbar-slot": {
+      "types": "./dist/workbench/topbar-slot.d.ts",
+      "default": "./dist/workbench/topbar-slot.js"
+    },
+    "./api-client": {
+      "types": "./dist/api-client.d.ts",
+      "default": "./dist/api-client.js"
+    },
+    "./webgisMode": {
+      "types": "./dist/webgisMode.d.ts",
+      "default": "./dist/webgisMode.js"
+    },
+    "./messages": {
+      "types": "./dist/messages/index.d.ts",
+      "default": "./dist/messages/index.js"
+    },
+    "./plugins/runtime-loader": {
+      "types": "./dist/plugins/runtime-loader.d.ts",
+      "default": "./dist/plugins/runtime-loader.js"
     }
   },
   "dependencies": {

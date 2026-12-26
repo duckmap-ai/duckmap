@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createTranslator } from '../dist/i18n/dictionary.js'
-import { isLegacyDuckmapFileName, isUnsupportedRgisFileName } from '../../shared/dist/dmap-project.js'
+import { isLegacyDuckmapFileName, isPlainRgisFileName, isUnsupportedRgisFileName } from '../../shared/dist/dmap-project.js'
 
 const SRC = resolve(import.meta.dirname, '../src')
 const layerPanel = readFileSync(resolve(SRC, 'LayerPanel.tsx'), 'utf8')
@@ -68,24 +68,24 @@ test('Workspace auto-save switcher, status pill, Cmd/Ctrl+S flush, and package e
   assert.match(mapView, /st\.autoSave/)
 })
 
-test('legacy .duckmap and non-pkg .rgis UI handling are rejection-only and accept lists match .dmap/.dmapkg/.rgispkg', () => {
+test('legacy .duckmap remains rejected while .rgis/.rgisx are accepted for read-only migration compatibility', () => {
   assert.match(fileEntry, /legacyDuckmapUnsupportedText/)
-  assert.match(fileEntry, /unsupportedRgisText/)
   assert.match(fileEntry, /isLegacyDuckmapFileName\(cleanName\)/)
   assert.match(fileEntry, /isLegacyDuckmapZipBytes\(bytes\)/)
-  assert.match(fileEntry, /isUnsupportedRgisFileName\(cleanName\)/)
-  assert.match(fileEntry, /export const GIS_FILE_EXT_RE = .*dmap\|dmapkg\|rgispkg/)
-  assert.match(fileEntry, /export const RGIS_FILE_EXT_RE = \/\\\.\(dmap\|dmapkg\|rgispkg\)\$\/i/)
-  assert.doesNotMatch(fileEntry.match(/export const GIS_FILE_EXT_RE = [^\n]*/)?.[0] ?? '', /duckmap|\|rgis\|/)
-  assert.doesNotMatch(fileEntry.match(/export const RGIS_FILE_EXT_RE = [^\n]*/)?.[0] ?? '', /duckmap|\|rgis\|/)
+  assert.doesNotMatch(fileEntry, /if \(isUnsupportedRgisFileName\(cleanName\)\)/)
+  assert.match(fileEntry, /export const GIS_FILE_EXT_RE = .*dmap\|dmapkg\|rgispkg\|rgis\|rgisx/)
+  assert.match(fileEntry, /export const RGIS_FILE_EXT_RE = \/\\\.\(dmap\|dmapkg\|rgispkg\|rgis\|rgisx\)\$\/i/)
+  assert.doesNotMatch(fileEntry.match(/export const GIS_FILE_EXT_RE = [^\n]*/)?.[0] ?? '', /duckmap/)
+  assert.doesNotMatch(fileEntry.match(/export const RGIS_FILE_EXT_RE = [^\n]*/)?.[0] ?? '', /duckmap/)
   assert.equal(isLegacyDuckmapFileName('a.duckmap'), true)
   assert.equal(isLegacyDuckmapFileName('a.duckmap.zip'), true)
-  assert.equal(isUnsupportedRgisFileName('a.rgis'), true)
-  assert.equal(isUnsupportedRgisFileName('a.rgisx'), true)
-  assert.equal(isUnsupportedRgisFileName('a.rgispkg'), false)
+  assert.equal(isPlainRgisFileName('a.rgis'), true)
+  assert.equal(isPlainRgisFileName('a.rgisx'), true)
+  assert.equal(isPlainRgisFileName('a.rgispkg'), false)
+  assert.equal(isUnsupportedRgisFileName('a.rgis'), false)
   assert.equal(isLegacyDuckmapFileName('a.dmap'), false)
   assert.equal(isLegacyDuckmapFileName('a.dmapkg'), false)
-  assert.match(dictionary, /旧 \.duckmap 与纯 \.rgis 暂不支持/)
+  assert.match(dictionary, /旧 \.duckmap 不支持/)
 })
 
 test('zh/en i18n covers auto-save switcher, 2 pkg format cards, packaging options, and hidden logs note', () => {

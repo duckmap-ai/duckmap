@@ -21,28 +21,53 @@ import {
 
 const CWD_HEADER = 'x-webgis-cwd'
 
-let activeLocale: DuckMapLocale | null = null
-let activeSessionCwd: string | null = null
+interface ApiClientSingletonState {
+  activeLocale: DuckMapLocale | null
+  activeSessionCwd: string | null
+}
+
+function getApiClientState(): ApiClientSingletonState {
+  const g = globalThis as typeof globalThis & {
+    __duckmapApiClientState?: ApiClientSingletonState
+  }
+  if (!g.__duckmapApiClientState) {
+    g.__duckmapApiClientState = {
+      activeLocale: null,
+      activeSessionCwd: null,
+    }
+  }
+  return g.__duckmapApiClientState
+}
 
 export function setApiLocale(locale: DuckMapLocale): void {
-  activeLocale = locale
+  getApiClientState().activeLocale = locale
 }
 
 /** 同步当前会话工作区目录，供所有 /webgis/* 请求附带 x-webgis-cwd。 / Sync current session workspace dir for x-webgis-cwd on every /webgis/* request. */
 export function setApiSessionCwd(cwd?: string | null): void {
   const trimmed = cwd?.trim()
-  activeSessionCwd = trimmed || null
+  getApiClientState().activeSessionCwd = trimmed || null
+}
+
+/** 读取当前同步的会话工作区目录（跨 8-chunk 单例共享）。 */
+export function getApiSessionCwd(): string | null {
+  return getApiClientState().activeSessionCwd
 }
 
 export function getApiLocale(): DuckMapLocale {
+  const activeLocale = getApiClientState().activeLocale
   if (activeLocale) return activeLocale
   try {
-    const fromHtml = normalizeDuckMapLocale(document.documentElement.lang)
-    if (fromHtml) return fromHtml
+    if (typeof document !== 'undefined') {
+      const fromHtml = normalizeDuckMapLocale(document.documentElement.lang)
+      if (fromHtml) return fromHtml
+    }
   } catch { /* ignore */ }
   try {
-    const fromNav = normalizeDuckMapLocale(navigator.language)
-    if (fromNav) return fromNav
+    if (typeof navigator !== 'undefined') {
+      const fromNav = normalizeDuckMapLocale(navigator.language)
+      if (fromNav) return fromNav
+    }
   } catch { /* ignore */ }
   return 'zh'
 }
@@ -68,6 +93,7 @@ export function apiFetch(input: Parameters<typeof fetch>[0], init?: Parameters<t
   const url = inputUrl(input)
   if (!isWebgisUrl(url)) return fetch(input, init)
   const locale = getApiLocale()
+  const activeSessionCwd = getApiClientState().activeSessionCwd
   const headers = new Headers(
     init?.headers
       ?? (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined),

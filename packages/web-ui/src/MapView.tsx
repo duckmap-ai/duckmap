@@ -357,7 +357,7 @@ export function MapView({
   const [extensionPanel, setExtensionPanel] = useState<{ id: string; pluginId?: string; layerId?: string } | null>(null)
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const [pluginCenterFocusId, setPluginCenterFocusId] = useState<string | null>(null)
-  const runtimePluginsState = useRuntimePlugins(hostBridge?.apiBaseUrl ?? '')
+  const runtimePluginsState = useRuntimePlugins(hostBridge?.apiBaseUrl ?? '', hostBridge?.hostKind)
   const mergedUiExtensions = useMemo(() => {
     const out = [...(hostBridge?.uiExtensions ?? [])]
     const seen = new Set(out.map((e) => e.id))
@@ -3638,6 +3638,7 @@ export function MapView({
         plugins={runtimePluginsState.plugins}
         uiExtensions={mergedUiExtensions}
         airGapped={runtimePluginsState.airGapped}
+        uiRuntimeDegraded={runtimePluginsState.uiRuntimeDegraded}
         initialActivatePluginId={pluginCenterFocusId}
         onClose={() => {
           setPluginCenterOpen(false)

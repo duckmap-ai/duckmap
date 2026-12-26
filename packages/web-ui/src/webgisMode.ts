@@ -23,39 +23,58 @@ interface ModeState {
   pending: WebgisMode | null
 }
 
-let state: ModeState = { modes: {}, pending: null }
-const listeners = new Set<() => void>()
+interface ModeSingletonState {
+  state: ModeState
+  listeners: Set<() => void>
+}
+
+function getModeSingleton(): ModeSingletonState {
+  const g = globalThis as typeof globalThis & {
+    __duckmapModeStore?: ModeSingletonState
+  }
+  if (!g.__duckmapModeStore) {
+    g.__duckmapModeStore = {
+      state: { modes: {}, pending: null },
+      listeners: new Set<() => void>(),
+    }
+  }
+  return g.__duckmapModeStore
+}
 
 function emit(): void {
-  for (const fn of listeners) fn()
+  for (const fn of getModeSingleton().listeners) fn()
 }
 
 export const webgisModeStore = {
   getSnapshot(): ModeState {
-    return state
+    return getModeSingleton().state
   },
   subscribe(fn: () => void): () => void {
+    const { listeners } = getModeSingleton()
     listeners.add(fn)
     return () => {
       listeners.delete(fn)
     }
   },
   getMode(sessionId: string | undefined): WebgisMode | null {
+    const { state } = getModeSingleton()
     if (sessionId && state.modes[sessionId]) return state.modes[sessionId]
     return state.pending
   },
   setMode(sessionId: string | undefined, mode: WebgisMode): void {
-    state = sessionId
-      ? { ...state, modes: { ...state.modes, [sessionId]: mode } }
-      : { ...state, pending: mode }
+    const singleton = getModeSingleton()
+    singleton.state = sessionId
+      ? { ...singleton.state, modes: { ...singleton.state.modes, [sessionId]: mode } }
+      : { ...singleton.state, pending: mode }
     emit()
   },
   /** 清除某会话的模式（离开空白会话时调用，使其下次重新选择）。 / Clear a session's mode (called when leaving a blank session so it asks again next time). */
   clearMode(sessionId: string): void {
-    if (!state.modes[sessionId]) return
-    const modes = { ...state.modes }
+    const singleton = getModeSingleton()
+    if (!singleton.state.modes[sessionId]) return
+    const modes = { ...singleton.state.modes }
     delete modes[sessionId]
-    state = { ...state, modes }
+    singleton.state = { ...singleton.state, modes }
     emit()
   },
 }

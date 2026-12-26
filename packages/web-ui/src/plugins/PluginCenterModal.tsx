@@ -33,6 +33,8 @@ export interface PluginCenterModalProps {
   plugins: RuntimePluginSummary[]
   uiExtensions: readonly ClientUiExtension[]
   airGapped: boolean
+  /** DSH 宿主 CSP/CJS 降级态：禁止浏览器运行时动态挂载 `.tgz` UI 扩展并提示用户。 */
+  uiRuntimeDegraded?: boolean
   initialActivatePluginId?: string | null
   onClose: () => void
   onRefreshPlugins: () => Promise<void>
@@ -48,6 +50,7 @@ export function PluginCenterModal({
   plugins,
   uiExtensions,
   airGapped,
+  uiRuntimeDegraded = false,
   initialActivatePluginId,
   onClose,
   onRefreshPlugins,
@@ -313,6 +316,23 @@ export function PluginCenterModal({
               }}
             >
               {t('plugins.airGappedNotice')}
+            </div>
+          )}
+
+          {uiRuntimeDegraded && (
+            <div
+              data-plugins-dsh-degraded-notice=""
+              style={{
+                padding: '8px 12px',
+                borderRadius: 6,
+                border: `1px solid ${palette.cyanBorder}`,
+                background: palette.cyanBg,
+                color: palette.text,
+                fontSize: 12,
+                lineHeight: 1.5,
+              }}
+            >
+              {t('plugins.dshUiDegradedNotice')}
             </div>
           )}
 
