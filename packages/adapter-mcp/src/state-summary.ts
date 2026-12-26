@@ -65,7 +65,10 @@ export function buildStateSummary(input: StateSummaryInput): StateSummary {
     ? Math.max(st.viewport.selectionCount, serverSelected)
     : serverSelected
   const clientConnected = st.lastClientPollAt !== null && (Date.now() - st.lastClientPollAt) < 15_000
-  const workspaceHint = workspaceHintFor(workspace)
+  const workspaceHint = workspaceHintFor(workspace, {
+    includeUnboundGuidance: true,
+    layerCount: st.layers.length,
+  })
   return {
     ok: true,
     sessionId,

@@ -64,6 +64,9 @@ export class DuckDbEngine {
   private db: DuckDBInstance | null = null
   private conn: DuckDBConnection | null = null
   private initPromise: Promise<void> | null = null
+  private closing = false
+  private readonly inflight = new Set<Promise<unknown>>()
+  private readonly activeTimers = new Set<ReturnType<typeof setTimeout>>()
   private readonly tables = new Map<string, TableRef>()
   /** SQL Console 等长生命周期引用方对内存表的 pin（防止 LRU 驱逐）。 / Pins from long-lived holders (e.g. SQL Console) preventing LRU eviction. */
   private readonly pins = new Map<string, Set<string>>()
@@ -398,29 +401,52 @@ export class DuckDbEngine {
     return this.runTimed(sql, this.opts.timeoutMs, params)
   }
 
-  /** 带自定义超时（ms）的 SQL 查询（大数据聚合 / 扫描用）。 / Execute a SQL query with an explicit timeout (ms). */
-  async runTimed(sql: string, timeoutMs: number, params?: unknown[]): Promise<DuckDbRow[]> {
-    await this.init()
-    const conn = this.conn as DuckDBConnection
-    return new Promise<DuckDbRow[]>((resolve, reject) => {
+  /** 在引擎关闭前登记并发查询与超时计时器，防止 closeSync() 撞上在途 C++ 任务或残留定时器阻止进程退出。 */
+  private trackTimed<T>(timeoutMs: number, timeoutMessage: string, task: () => Promise<T>): Promise<T> {
+    const wrapped = new Promise<T>((resolve, reject) => {
       let done = false
       const timer = setTimeout(() => {
         if (done) return
         done = true
-        reject(new Error(`DuckDB 查询超时（>${timeoutMs}ms）：${sql.slice(0, 120)}`))
+        this.activeTimers.delete(timer)
+        reject(new Error(timeoutMessage))
       }, timeoutMs)
-      void conn.runAndReadAll(sql, params as never).then((reader) => {
+      timer.unref?.()
+      this.activeTimers.add(timer)
+      void task().then((value) => {
         if (done) return
         done = true
         clearTimeout(timer)
-        resolve(reader.getRowObjectsJS() as DuckDbRow[])
+        this.activeTimers.delete(timer)
+        resolve(value)
       }, (err: unknown) => {
         if (done) return
         done = true
         clearTimeout(timer)
+        this.activeTimers.delete(timer)
         reject(err)
       })
     })
+    const settled = wrapped.then(() => undefined, () => undefined)
+    this.inflight.add(settled)
+    void settled.finally(() => {
+      this.inflight.delete(settled)
+    })
+    return wrapped
+  }
+
+  /** 带自定义超时（ms）的 SQL 查询（大数据聚合 / 扫描用）。 / Execute a SQL query with an explicit timeout (ms). */
+  async runTimed(sql: string, timeoutMs: number, params?: unknown[]): Promise<DuckDbRow[]> {
+    await this.init()
+    const conn = this.conn as DuckDBConnection
+    return this.trackTimed(
+      timeoutMs,
+      `DuckDB 查询超时（>${timeoutMs}ms）：${sql.slice(0, 120)}`,
+      async () => {
+        const reader = await conn.runAndReadAll(sql, params as never)
+        return reader.getRowObjectsJS() as DuckDbRow[]
+      },
+    )
   }
 
   /**
@@ -437,14 +463,10 @@ export class DuckDbEngine {
   async readPointCoordinates(sql: string): Promise<Float64Array> {
     await this.init()
     const conn = this.conn as DuckDBConnection
-    return new Promise<Float64Array>((resolve, reject) => {
-      let done = false
-      const timer = setTimeout(() => {
-        if (done) return
-        done = true
-        reject(new Error(`DuckDB 坐标读取超时（>${this.opts.timeoutMs}ms）：${sql.slice(0, 120)}`))
-      }, this.opts.timeoutMs)
-      void (async () => {
+    return this.trackTimed(
+      this.opts.timeoutMs,
+      `DuckDB 坐标读取超时（>${this.opts.timeoutMs}ms）：${sql.slice(0, 120)}`,
+      async () => {
         let positions = new Float64Array(8192)
         let size = 0
         const push = (lon: number, lat: number): void => {
@@ -472,18 +494,8 @@ export class DuckDbEngine {
           }
         }
         return positions.subarray(0, size)
-      })().then((positions) => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        resolve(positions)
-      }, (err: unknown) => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        reject(err)
-      })
-    })
+      },
+    )
   }
 
   /** 执行无结果语句（CREATE/DROP/SET），用默认超时兜底。 / Execute a result-less statement (CREATE/DROP/SET) with the default timeout guard. */
@@ -505,25 +517,13 @@ export class DuckDbEngine {
   private async execTimed(sql: string, timeoutMs: number): Promise<void> {
     await this.init()
     const conn = this.conn as DuckDBConnection
-    return new Promise<void>((resolve, reject) => {
-      let done = false
-      const timer = setTimeout(() => {
-        if (done) return
-        done = true
-        reject(new Error(`DuckDB 语句超时（>${timeoutMs}ms）：${sql.slice(0, 120)}`))
-      }, timeoutMs)
-      void conn.run(sql).then(() => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        resolve()
-      }, (err: unknown) => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        reject(err)
-      })
-    })
+    await this.trackTimed(
+      timeoutMs,
+      `DuckDB 语句超时（>${timeoutMs}ms）：${sql.slice(0, 120)}`,
+      async () => {
+        await conn.run(sql)
+      },
+    )
   }
 
   /**
@@ -633,25 +633,13 @@ export class DuckDbEngine {
           values.push(v === undefined ? null : v)
         }
       }
-      await new Promise<void>((resolve, reject) => {
-        let done = false
-        const timer = setTimeout(() => {
-          if (done) return
-          done = true
-          reject(new Error(`DuckDB 批量插入超时（>${INGEST_TIMEOUT_MS}ms）：${table}`))
-        }, INGEST_TIMEOUT_MS)
-        void conn.run(sql, values as never).then(() => {
-          if (done) return
-          done = true
-          clearTimeout(timer)
-          resolve()
-        }, (err: unknown) => {
-          if (done) return
-          done = true
-          clearTimeout(timer)
-          reject(err)
-        })
-      })
+      await this.trackTimed(
+        INGEST_TIMEOUT_MS,
+        `DuckDB 批量插入超时（>${INGEST_TIMEOUT_MS}ms）：${table}`,
+        async () => {
+          await conn.run(sql, values as never)
+        },
+      )
     }
     const ref = this.tables.get(table)
     if (ref) {
@@ -892,16 +880,17 @@ export class DuckDbEngine {
     return this.run(`SELECT * FROM ${table} ${suffix}`, params)
   }
 
-  /** 删除表或零拷贝视图并释放内存。表/视图不存在时静默。 / Drop table or zero-copy view and free memory; no-op if absent. */
+  /** 删除表或零拷贝视图并释放内存。表/视图不存在或引擎关闭中时静默。 / Drop table or zero-copy view and free memory; no-op if absent or closing. */
   async dropTable(table: string): Promise<void> {
     this.tables.delete(table)
     this.pins.delete(table)
-    if (!this.conn) return
+    if (this.closing || !this.conn) return
     try {
       await this.exec(`DROP VIEW IF EXISTS ${table}`)
     } catch {
       // 目标可能是表而非视图，忽略 / target may be a table rather than a view
     }
+    if (this.closing || !this.conn) return
     try {
       await this.exec(`DROP TABLE IF EXISTS ${table}`)
     } catch {
@@ -909,17 +898,45 @@ export class DuckDbEngine {
     }
   }
 
-  /** 关闭引擎（插件卸载/进程退出）。 / Close engine (on plugin unload or process exit). */
+  /** 关闭引擎（插件卸载/进程退出）：先等在途查询落定再同步释放 C++ 句柄，杜绝并发 closeSync 崩溃与定时器残留。 / Close engine cleanly by draining in-flight queries before synchronous native close. */
   async close(): Promise<void> {
-    this.tables.clear()
-    this.pins.clear()
-    const conn = this.conn
-    const db = this.db
-    this.conn = null
-    this.db = null
-    this.initPromise = null
-    try { conn?.closeSync() } catch { /* 已关闭时忽略 / Ignore if already closed */ }
-    try { db?.closeSync() } catch { /* 已关闭时忽略 / Ignore if already closed */ }
+    this.closing = true
+    try {
+      if (this.inflight.size > 0) {
+        let drainTimer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          Promise.allSettled([...this.inflight]),
+          new Promise<void>((resolve) => {
+            drainTimer = setTimeout(resolve, 1500)
+            drainTimer.unref?.()
+          }),
+        ])
+        if (drainTimer) clearTimeout(drainTimer)
+      }
+      for (const t of this.activeTimers) clearTimeout(t)
+      this.activeTimers.clear()
+      this.tables.clear()
+      this.pins.clear()
+      const conn = this.conn
+      const db = this.db
+      this.conn = null
+      this.db = null
+      this.initPromise = null
+      this.spatialLoaded = false
+      this.spatialFailedAt = 0
+      this.sqliteLoaded = false
+      this.sqliteFailedAt = 0
+      this.h3Loaded = false
+      this.h3FailedAt = 0
+      this.httpfsLoaded = false
+      this.httpfsFailedAt = 0
+      this.arrowLoaded = false
+      this.arrowTried = false
+      try { conn?.closeSync() } catch { /* 已关闭时忽略 / Ignore if already closed */ }
+      try { db?.closeSync() } catch { /* 已关闭时忽略 / Ignore if already closed */ }
+    } finally {
+      this.closing = false
+    }
   }
 
   /** LRU：总行数超上限时按最久未用优先 DROP，直到达标。 / LRU eviction: drop least-recently-used tables first when total row count exceeds `maxTotalRows`. */

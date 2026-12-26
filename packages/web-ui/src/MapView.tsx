@@ -82,6 +82,14 @@ import { DEFAULT_COMPARE_CONFIG, pruneCompareIds, type CompareMode } from './com
 import { SelectByAttrModal, type SelectByAttrResult } from './SelectByAttrModal.js'
 import { useOptionalHostBridge } from './bridge/context.js'
 import { listUiExtensions } from './bridge/types.js'
+import { PluginErrorBoundary } from './plugins/host-sdk.js'
+import { PluginCenterModal } from './plugins/PluginCenterModal.js'
+import {
+  dispatchPluginsChangedEvent,
+  useRuntimePlugins,
+  type RuntimePluginMenuEntry,
+  type RuntimePluginSummary,
+} from './plugins/runtime-loader.js'
 import { SelectionBottomDrawer } from './SelectionBottomDrawer.js'
 import { extractBasemapFeatures } from './basemap-extract.js'
 import type { BasemapExportParams } from '@duckmap/shared/wire-types'
@@ -345,9 +353,22 @@ export function MapView({
   const [sqlStudioHeight, setSqlStudioHeight] = useState(360)
   const [sqlStudioInitialQuery, setSqlStudioInitialQuery] = useState<string | undefined>(undefined)
   const [sqlStudioFocus, setSqlStudioFocus] = useState<string | undefined>(undefined)
-  /** 当前打开的通用扩展面板（由 hostBridge.uiExtensions 的 map-panel 槽位提供）。 */
-  const [extensionPanel, setExtensionPanel] = useState<{ id: string; layerId?: string } | null>(null)
-  const mapPanelExtensions = listUiExtensions(hostBridge, 'map-panel')
+  /** 当前打开的通用扩展面板（由 hostBridge.uiExtensions 与插件中心动态加载的 map-panel 槽位共同提供）。 */
+  const [extensionPanel, setExtensionPanel] = useState<{ id: string; pluginId?: string; layerId?: string } | null>(null)
+  const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
+  const [pluginCenterFocusId, setPluginCenterFocusId] = useState<string | null>(null)
+  const runtimePluginsState = useRuntimePlugins(hostBridge?.apiBaseUrl ?? '')
+  const mergedUiExtensions = useMemo(() => {
+    const out = [...(hostBridge?.uiExtensions ?? [])]
+    const seen = new Set(out.map((e) => e.id))
+    for (const ext of runtimePluginsState.dynamicUiExtensions) {
+      if (seen.has(ext.id)) continue
+      seen.add(ext.id)
+      out.push(ext)
+    }
+    return out
+  }, [hostBridge?.uiExtensions, runtimePluginsState.dynamicUiExtensions])
+  const mapPanelExtensions = listUiExtensions({ uiExtensions: mergedUiExtensions }, 'map-panel')
   const activeExtensionPanel = extensionPanel
     ? (mapPanelExtensions.find((ext) => ext.id === extensionPanel.id) ?? null)
     : null
@@ -3052,6 +3073,9 @@ export function MapView({
         }
         eventSource.addEventListener('state', onStateEvent)
         eventSource.addEventListener('message', onStateEvent)
+        eventSource.addEventListener('plugins', () => {
+          dispatchPluginsChangedEvent()
+        })
         eventSource.addEventListener('ready', (ev) => {
           try {
             const payload = JSON.parse((ev as MessageEvent).data as string) as { instanceId?: string | null; layersRev?: unknown }
@@ -3523,42 +3547,87 @@ export function MapView({
           if (surface?.exclusiveDrawers) setLayerCollapseSeq((n) => n + 1)
           setExtensionPanel({ id: extensionId, layerId: opts?.layerId })
         }}
+        runtimePlugins={runtimePluginsState.plugins}
+        onOpenPluginEntry={(plugin: RuntimePluginSummary, entry: RuntimePluginMenuEntry) => {
+          if (plugin.status === 'activation_required' || plugin.status === 'error' || plugin.status === 'disabled') {
+            setPluginCenterFocusId(plugin.id)
+            setPluginCenterOpen(true)
+            return
+          }
+          setRightDrawer(null)
+          setMessagesOpen(false)
+          if (surface?.exclusiveDrawers) setLayerCollapseSeq((n) => n + 1)
+          setExtensionPanel({ id: entry.slotId, pluginId: plugin.id })
+        }}
+        onOpenPluginCenter={(focusPluginId) => {
+          setPluginCenterFocusId(focusPluginId ?? null)
+          setPluginCenterOpen(true)
+        }}
         collapseRequestSeq={layerCollapseSeq}
         preferCollapsed={surface?.preferCollapsedLayerPanel}
         onOpenChange={setLayerPanelOpen}
         compareActive={compareState !== null}
       />
       {ActiveExtensionComponent && extensionPanel && sessionId && (
-        <ActiveExtensionComponent
-          sessionId={sessionId}
-          t={t}
-          layers={layers}
-          mapRef={mapRef}
-          theme={hostBridge?.theme}
-          defaultDrawerDock={surface?.defaultDrawerDock}
-          initialLayerId={extensionPanel.layerId}
-          setDeckOverlayLayers={handleSetExtensionOverlayLayers}
-          onClose={() => setExtensionPanel(null)}
-          onRefreshState={() => {
-            pollFpRef.current = ''
-            void pollNowRef.current?.()
-          }}
-          onOpenInSqlStudio={(sql) => openSqlStudio(sql ? { sql } : undefined)}
-          onFlyTo={(lng, lat, zoom) => {
-            const m = mapRef.current
-            if (!m) return
-            const [dlng, dlat] = isGcj02Ref.current ? wgs84ToGcj02(lng, lat) : [lng, lat]
-            m.flyTo({ center: [dlng, dlat], ...(zoom ? { zoom } : {}), duration: 650 })
-          }}
-          onFitBbox={(bbox) => {
-            const m = mapRef.current
-            if (!m) return
-            const [w, s] = isGcj02Ref.current ? wgs84ToGcj02(bbox[0], bbox[1]) : [bbox[0], bbox[1]]
-            const [e, n] = isGcj02Ref.current ? wgs84ToGcj02(bbox[2], bbox[3]) : [bbox[2], bbox[3]]
-            try { m.fitBounds([[w, s], [e, n]], { padding: 48, duration: 650 }) } catch { /* ignore */ }
-          }}
-        />
+        <PluginErrorBoundary
+          pluginId={extensionPanel.pluginId ?? extensionPanel.id}
+          fallbackText={(reason) => t('plugins.renderError', { reason })}
+        >
+          <ActiveExtensionComponent
+            sessionId={sessionId}
+            t={t}
+            pluginId={extensionPanel.pluginId}
+            layers={layers}
+            mapRef={mapRef}
+            theme={hostBridge?.theme}
+            defaultDrawerDock={surface?.defaultDrawerDock}
+            initialLayerId={extensionPanel.layerId}
+            setDeckOverlayLayers={handleSetExtensionOverlayLayers}
+            onClose={() => setExtensionPanel(null)}
+            onRefreshPlugins={runtimePluginsState.refresh}
+            onRefreshState={() => {
+              pollFpRef.current = ''
+              void pollNowRef.current?.()
+            }}
+            onOpenInSqlStudio={(sql) => openSqlStudio(sql ? { sql } : undefined)}
+            onFlyTo={(lng, lat, zoom) => {
+              const m = mapRef.current
+              if (!m) return
+              const [dlng, dlat] = isGcj02Ref.current ? wgs84ToGcj02(lng, lat) : [lng, lat]
+              m.flyTo({ center: [dlng, dlat], ...(zoom ? { zoom } : {}), duration: 650 })
+            }}
+            onFitBbox={(bbox) => {
+              const m = mapRef.current
+              if (!m) return
+              const [w, s] = isGcj02Ref.current ? wgs84ToGcj02(bbox[0], bbox[1]) : [bbox[0], bbox[1]]
+              const [e, n] = isGcj02Ref.current ? wgs84ToGcj02(bbox[2], bbox[3]) : [bbox[2], bbox[3]]
+              try { m.fitBounds([[w, s], [e, n]], { padding: 48, duration: 650 }) } catch { /* ignore */ }
+            }}
+          />
+        </PluginErrorBoundary>
       )}
+      <PluginCenterModal
+        open={pluginCenterOpen}
+        sessionId={sessionId ?? ''}
+        apiBaseUrl={hostBridge?.apiBaseUrl ?? ''}
+        theme={hostBridge?.theme ?? 'dark'}
+        t={t}
+        plugins={runtimePluginsState.plugins}
+        uiExtensions={mergedUiExtensions}
+        airGapped={runtimePluginsState.airGapped}
+        initialActivatePluginId={pluginCenterFocusId}
+        onClose={() => {
+          setPluginCenterOpen(false)
+          setPluginCenterFocusId(null)
+        }}
+        onRefreshPlugins={runtimePluginsState.refresh}
+        onOpenPluginPanel={(plugin, entry) => {
+          setRightDrawer(null)
+          setMessagesOpen(false)
+          if (surface?.exclusiveDrawers) setLayerCollapseSeq((n) => n + 1)
+          setExtensionPanel({ id: entry.slotId, pluginId: plugin.id })
+        }}
+      />
       {tripsSnap && (
         <TripsPlaybackBar
           snapshot={tripsSnap}

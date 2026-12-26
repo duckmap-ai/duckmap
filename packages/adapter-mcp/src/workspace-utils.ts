@@ -99,8 +99,56 @@ export interface WorkspaceHintView {
   candidateDir: string | null
 }
 
-/** 构建 Option A 未绑定工作区提示（仅当会话未绑定且已推断出候选目录时返回）。 */
-export function workspaceHintFor(workspace: WorkspaceHintView): string | undefined {
-  if (workspace.dir !== null || !workspace.candidateDir) return undefined
-  return `No workspace bound for this session. Ask the user to confirm saving maps and intermediate data to ${workspace.candidateDir}/maps/, then call webgis_session(action="set_workdir", workdir="${workspace.candidateDir}").`
+export interface WorkspaceHintOptions {
+  /** 是否在无 candidateDir 时也返回未绑定引导提示（供 webgis_get_state 使用，核心工具默认 false 以免刷屏）。 */
+  includeUnboundGuidance?: boolean
+  /** 当前会话已有图层数（用于在共享长驻宿主存在残留图层时顺带提示新建隔离画布）。 */
+  layerCount?: number
+}
+
+/**
+ * 构建未绑定工作区提示：
+ * - 已推断出 `candidateDir`（Option A）：提示向用户确认 `<candidateDir>/maps/` 后调 `set_workdir`；
+ * - 未推断出 `candidateDir` 且 `includeUnboundGuidance=true`（`webgis_get_state`）：引导已知项目目录的 Agent 主动绑定，
+ *   若当前画布已有图层则同时提示新项目用 `create(activate=true, workdir=...)` 隔离画布。
+ */
+export function workspaceHintFor(
+  workspace: WorkspaceHintView,
+  opts?: WorkspaceHintOptions,
+): string | undefined {
+  if (workspace.dir !== null) return undefined
+  if (workspace.candidateDir) {
+    return `No workspace bound for this session. Ask the user to confirm saving maps and intermediate data to ${workspace.candidateDir}/maps/, then call webgis_session(action="set_workdir", workdir="${workspace.candidateDir}").`
+  }
+  if (!opts?.includeUnboundGuidance) return undefined
+  const layerCount = typeof opts.layerCount === 'number' && opts.layerCount > 0 ? opts.layerCount : 0
+  if (layerCount > 0) {
+    return `No workspace bound for this session (host did not provide cwd or MCP roots), and this canvas already has ${layerCount} layer(s). If you are starting a new project/task and know its folder from host context, call webgis_session(action="create", activate=true, workdir="<abs_dir>") for an isolated canvas; to keep this canvas and bind its workspace, call webgis_session(action="set_workdir", workdir="<abs_dir>").`
+  }
+  return 'No workspace bound for this session (host did not provide cwd or MCP roots). If you already know the user\'s active project directory from host context, call webgis_session(action="set_workdir", workdir="<abs_dir>") to bind it (maps save to <dir>/maps/). Otherwise, stay unbound until a local file is loaded or the user specifies a folder.'
+}
+
+export interface WorkdirRebindWarning {
+  previousWorkdir: string
+  existingLayerCount: number
+  warning: string
+}
+
+/**
+ * 检查 `set_workdir` 是否把一个「已有图层且原本绑定在另一目录」的会话改绑到了新目录。
+ * 典型场景：全局长驻桌面 MCP 宿主（如 Antigravity Desktop / Claude Desktop）从项目 A 切到项目 B 时复用了共享粘性会话。
+ * 仅输出结构化预警，不阻断操作。
+ */
+export function buildWorkdirRebindWarning(
+  previousDir: string | null | undefined,
+  nextDir: string,
+  existingLayerCount: number,
+): WorkdirRebindWarning | undefined {
+  const prev = typeof previousDir === 'string' ? previousDir.trim() : ''
+  if (!prev || prev === nextDir || existingLayerCount <= 0) return undefined
+  return {
+    previousWorkdir: prev,
+    existingLayerCount,
+    warning: `Session was previously bound to a different workspace (${prev}) and already has ${existingLayerCount} layer(s). If you switched projects or started a new task, call webgis_session(action="create", activate=true, workdir="${nextDir}") for a clean isolated canvas.`,
+  }
 }

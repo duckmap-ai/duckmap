@@ -227,14 +227,21 @@ test('Option A: unbound session infers candidateDir, never creates maps/, reject
       instance = connected.instance
       client = connected.client
 
-      // Fully unbound initially: no dir, no candidate, no hint.
+      // Fully unbound initially: no dir, no candidate, state returns unbound guidance hint.
       let state = JSON.parse(
         (await client.callTool({ name: 'webgis_get_state', arguments: {} })).content[0].text,
       )
       assert.equal(state.workspace.dir, null)
       assert.equal(state.workspace.source, null)
       assert.equal(state.workspace.candidateDir, null)
-      assert.equal(state.workspaceHint, undefined)
+      assert.match(state.workspaceHint ?? '', /set_workdir/)
+      assert.doesNotMatch(state.workspaceHint ?? '', /already has \d+ layer/)
+
+      // Core tools without local file paths stay quiet (no generic unbound workspaceHint spam).
+      const listLayersEmpty = JSON.parse(
+        (await client.callTool({ name: 'webgis_list_layers', arguments: {} })).content[0].text,
+      )
+      assert.equal(listLayersEmpty.workspaceHint, undefined)
 
       // Loading/inspecting a local file surfaces candidateDir + workspaceHint only.
       const inspected = await client.callTool({
@@ -327,7 +334,7 @@ test('Option A: unbound session infers candidateDir, never creates maps/, reject
       assert.equal(freshState.sessionId, freshId)
       assert.equal(freshState.workspace.dir, null)
       assert.equal(freshState.workspace.source, null)
-      assert.equal(freshState.workspaceHint, undefined)
+      assert.match(freshState.workspaceHint ?? '', /set_workdir/)
       assert.equal(instance.workbench.getWorkspaceInfo('mcp-option-a').dir, projectDir)
 
       // Session list exposes compact workspace info per session.
@@ -352,7 +359,86 @@ test('Option A: unbound session infers candidateDir, never creates maps/, reject
       assert.equal(boundFresh.sessionId, freshId)
       assert.equal(boundFresh.workspace.dir, otherDir)
       assert.equal(boundFresh.workspace.source, 'session-explicit')
+      assert.equal(boundFresh.warning, undefined, 'first bind on empty session must not warn')
       assert.equal(instance.workbench.getWorkspaceInfo('mcp-option-a').dir, projectDir)
+
+      // Rebinding an empty session to another directory must not warn.
+      const reboundEmpty = JSON.parse(
+        (await client.callTool({
+          name: 'webgis_session',
+          arguments: { action: 'set_workdir', workdir: projectDir },
+        })).content[0].text,
+      )
+      assert.equal(reboundEmpty.ok, true)
+      assert.equal(reboundEmpty.warning, undefined)
+      assert.equal(reboundEmpty.previousWorkdir, undefined)
+
+      // Once layers exist, same-dir set_workdir stays quiet, while cross-dir rebind warns without blocking.
+      const createdPt = await client.callTool({
+        name: 'webgis_create_point',
+        arguments: { name: 'Project A Point', coordinates: [121.47, 31.23] },
+      })
+      assert.notEqual(createdPt.isError, true)
+
+      const sameDirAgain = JSON.parse(
+        (await client.callTool({
+          name: 'webgis_session',
+          arguments: { action: 'set_workdir', workdir: projectDir },
+        })).content[0].text,
+      )
+      assert.equal(sameDirAgain.ok, true)
+      assert.equal(sameDirAgain.warning, undefined)
+
+      const crossDirRebind = JSON.parse(
+        (await client.callTool({
+          name: 'webgis_session',
+          arguments: { action: 'set_workdir', workdir: otherDir },
+        })).content[0].text,
+      )
+      assert.equal(crossDirRebind.ok, true)
+      assert.equal(crossDirRebind.workspace.dir, otherDir)
+      assert.equal(crossDirRebind.previousWorkdir, projectDir)
+      assert.equal(crossDirRebind.existingLayerCount, 1)
+      assert.match(crossDirRebind.warning ?? '', /action="create"/)
+      assert.match(crossDirRebind.warning ?? '', new RegExp(projectDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    } finally {
+      await client?.close().catch(() => {})
+      await instance?.close().catch(() => {})
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+test('unbound canvas with existing layers surfaces isolation hint in webgis_get_state', async () => {
+  await withTelemetryDisabled(async () => {
+    const root = mkdtempSync(join(tmpdir(), 'duckmap-unbound-layers-'))
+    let instance
+    let client
+    try {
+      const connected = await connectInstance({
+        workdir: null,
+        dataDir: join(root, 'data'),
+        sessionId: 'mcp-unbound-layers',
+      })
+      instance = connected.instance
+      client = connected.client
+
+      const createdPt = await client.callTool({
+        name: 'webgis_create_point',
+        arguments: { name: 'Result 1', coordinates: [121.47, 31.23] },
+      })
+      assert.notEqual(createdPt.isError, true)
+      const ptPayload = JSON.parse(createdPt.content[0].text)
+      assert.equal(ptPayload.workspaceHint, undefined, 'core tool must not spam generic unbound hint')
+
+      const state = JSON.parse(
+        (await client.callTool({ name: 'webgis_get_state', arguments: {} })).content[0].text,
+      )
+      assert.equal(state.workspace.dir, null)
+      assert.equal(state.layerCount, 1)
+      assert.match(state.workspaceHint ?? '', /already has 1 layer/)
+      assert.match(state.workspaceHint ?? '', /action="create"/)
+      assert.match(state.workspaceHint ?? '', /action="set_workdir"/)
     } finally {
       await client?.close().catch(() => {})
       await instance?.close().catch(() => {})

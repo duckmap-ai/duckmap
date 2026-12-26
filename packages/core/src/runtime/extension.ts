@@ -22,6 +22,71 @@ export interface CapabilityResult {
   reason?: string
 }
 
+/** 插件运行状态机（开源核心只认中性状态，不耦合任何具体授权/计费逻辑）。 */
+export type ExtensionStatusCode =
+  | 'ready'
+  | 'activation_required'
+  | 'degraded'
+  | 'disabled'
+  | 'error'
+
+/** 插件清单声明的访问模式（仅作 UI 徽标提示，实际放行由 init() 返回状态决定）。 */
+export type ExtensionAccessMode = 'free' | 'licensed'
+
+export type ExtensionLocalizedText = string | { zh: string; en: string }
+
+/** 插件透传给用户的状态消息（直接展示在插件中心卡片、未激活菜单点击与消息中心）。 */
+export interface ExtensionStatusMessage {
+  level: 'info' | 'warning' | 'error'
+  title: string
+  detail?: string
+  actionLabel?: string
+  actionKind?: 'activate' | 'open-url' | 'retry'
+  actionUrl?: string
+}
+
+/** 插件声明的功能菜单入口（显示在主菜单栏「插件 ▾」下拉中）。 */
+export interface ExtensionMenuEntrySpec {
+  id: string
+  slotId: string
+  label: ExtensionLocalizedText
+  order?: number
+}
+
+/** 统一插件包清单（duckmap-plugin.json，v1）。 */
+export interface DuckMapPluginManifest {
+  manifestVersion: 1
+  id: string
+  version: string
+  name: ExtensionLocalizedText
+  description?: ExtensionLocalizedText
+  author?: string
+  homepage?: string
+  accessMode?: ExtensionAccessMode
+  compatibility?: {
+    coreVersion?: string
+    apiVersion?: number
+  }
+  entries?: {
+    backend?: string
+    frontend?: string
+  }
+  permissions?: string[]
+  ui?: {
+    menuEntries?: ExtensionMenuEntrySpec[]
+    activationSlotId?: string
+  }
+}
+
+/** 插件 init() 初始化返回结果。 */
+export interface ExtensionInitResult {
+  status: ExtensionStatusCode
+  message?: ExtensionStatusMessage
+  menuEntries?: ExtensionMenuEntrySpec[]
+  activationSlotId?: string
+  badgeText?: string
+}
+
 /** 通用前端 UI 槽位声明，供宿主前端渲染扩展入口或面板。 */
 export interface ExtensionUiSlot {
   /** 槽位内唯一标识。 */
@@ -40,14 +105,29 @@ export interface DuckMapCoreInitContext {
   readonly services?: Record<string, unknown>
 }
 
+export interface ExtensionLifecycleContext extends DuckMapCoreInitContext {
+  /** 插件自有数据持久化目录（`<dataDir>/plugins-data/<id>/`），供插件自存配置或激活凭证。 */
+  readonly pluginDataDir: string
+  /** 通知插件中心重新执行 init() 并热更新路由/工具/前端菜单状态。 */
+  readonly refreshStatus: () => Promise<ExtensionInitResult>
+  /** 查询当前宿主是否处于 Air-Gapped 离线硬锁状态。 */
+  readonly isAirGapped: () => boolean
+}
+
 export interface DuckMapExtension {
   readonly id: string
   readonly version: string
+  /** 可选内联清单元数据（当插件通过环境变量或代码注入而非 .tgz 安装时用于展示）。 */
+  readonly manifest?: Partial<DuckMapPluginManifest>
+  /** 生命周期初始化与状态自检（未实现时默认视为 ready）。 */
+  init?(ctx: ExtensionLifecycleContext): Promise<ExtensionInitResult> | ExtensionInitResult
   /** 可选能力查询钩子：外部插件可声明其提供的能力是否可用。 */
   checkCapability?(capability: string): CapabilityResult
-  /** 注入额外 HTTP 路由。 */
+  /** 公共路由（不受 activation_required 拦截，供插件自备激活流程与状态查询使用）。 */
+  registerPublicRoutes?(api: CoreRouteApi): RouteDef[]
+  /** 注入额外业务 HTTP 路由（仅在 status 为 ready/degraded 且已启用时放行）。 */
   registerRoutes?(api: CoreRouteApi): RouteDef[]
-  /** 注入额外跨宿主 Agent 工具（支持 CoreToolSpec 与 DuckToolDef）。 */
+  /** 注入额外跨宿主 Agent 工具（仅在 status 为 ready/degraded 且已启用时暴露）。 */
   registerTools?(ctx: DuckMapCoreInitContext): Array<DuckToolDef | CoreToolSpec>
   /** 声明前端 UI 槽位（可选）。 */
   registerUiSlots?(): ExtensionUiSlot[]
@@ -63,6 +143,10 @@ export class ExtensionRegistry {
       throw new Error(`Duplicate DuckMap extension: ${ext.id}`)
     }
     this.extensions.set(ext.id, ext)
+  }
+
+  unregister(id: string): boolean {
+    return this.extensions.delete(id)
   }
 
   list(): DuckMapExtension[] {

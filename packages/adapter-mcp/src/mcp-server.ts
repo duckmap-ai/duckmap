@@ -73,6 +73,7 @@ import {
   toolDisabledInProfileResult,
 } from './profiles.js'
 import {
+  buildWorkdirRebindWarning,
   CANDIDATE_PATH_ARG_KEYS,
   normalizeSafeWorkdir,
   validateRequestedWorkdir,
@@ -128,7 +129,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_get_state',
     description:
-      'Inspect the current DuckMap session state: active basemap, all layers (id, name, geometryTypes, featureCount, visible, color, mode, bbox), layer groups, and workbench URLs.',
+      'Inspect the current DuckMap session state: active basemap, bound workspace (dir, source, mapsDir, roots), all layers (id, name, geometryTypes, featureCount, visible, color, mode, bbox), layer groups, and workbench URLs.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -163,7 +164,7 @@ const MCP_ORCHESTRATION_TOOLS: Tool[] = [
   {
     name: 'webgis_session',
     description:
-      'Manage isolated map canvases within this DuckMap MCP server (hybrid multi-session model; the server caps concurrent sessions and evicts idle ones by LRU snapshot). Use action="list" to inspect active sessions and resumable snapshots; "create" to open a fresh blank comparison canvas (activate=false by default) or isolate a new conversation in persistent MCP hosts (activate=true); "switch" to move Agent focus to another registered session; "resume" to restore a saved ~/.duckmap/sessions/<id>.dmap snapshot after restart/idle; "close" to dispose an unused canvas; "set_workdir" to bind this session\'s workspace directory (maps/*.dmap and intermediate data are stored under <workdir>/maps/). Workspace priority: set_workdir > host context > MCP roots/list > optional --workdir fallback.',
+      'Manage isolated map canvases within this DuckMap MCP server (hybrid multi-session model; the server caps concurrent sessions and evicts idle ones by LRU snapshot). Use action="list" to inspect active sessions and resumable snapshots; "create" to open a fresh blank comparison canvas (activate=false by default) or isolate a new conversation/project in persistent MCP hosts (activate=true, optional workdir); "switch" to move Agent focus to another registered session; "resume" to restore a saved ~/.duckmap/sessions/<id>.dmap snapshot after restart/idle; "close" to dispose an unused canvas; "set_workdir" to bind this session\'s workspace directory (maps/*.dmap and intermediate data are stored under <workdir>/maps/). Workspace priority: set_workdir > host context > MCP roots/list > optional --workdir fallback.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -350,12 +351,16 @@ export async function createDuckMapMcpServer(
     },
     {
       capabilities: {
-        tools: {},
+        tools: { listChanged: true },
         resources: {},
         prompts: {},
       },
     },
   )
+
+  const unsubscribePlugins = app.plugins.onChange(() => {
+    void mcpServer.sendToolListChanged().catch(() => {})
+  })
 
   // 将 MCP initialize.clientInfo（Agent/客户端自报名称与版本）注入遥测上下文；
   // 宿主桥接提供 hostVersion 时优先作为 host_version。Fail-open，绝不阻塞 MCP 请求。
@@ -694,9 +699,13 @@ export async function createDuckMapMcpServer(
           const checked = validateRequestedWorkdir(args.workdir)
           if (!checked.ok) return invalidWorkdirResult(checked.message)
           const targetSid = targetId || workbench.sessionId
+          await ensureSessionHydrated(targetSid)
+          const previousDir = workbench.getWorkspaceInfo(targetSid).dir
           if (!workbench.setExplicitWorkdir(checked.dir, targetSid)) {
             return invalidWorkdirResult(`Unable to bind workdir "${checked.dir}".`)
           }
+          const existingLayerCount = app.routeApi.stateFor(targetSid).layers.length
+          const rebindWarning = buildWorkdirRebindWarning(previousDir, checked.dir, existingLayerCount)
           return {
             content: [
               {
@@ -707,6 +716,7 @@ export async function createDuckMapMcpServer(
                   sessionId: targetSid,
                   workspace: workbench.getWorkspaceInfo(targetSid),
                   workbenchUrl: workbench.getWorkbenchUrl({ sessionId: targetSid }),
+                  ...(rebindWarning ?? {}),
                 }),
               },
             ],
@@ -1041,6 +1051,7 @@ export async function createDuckMapMcpServer(
       return { inFlightTools, lastActivityAt }
     },
     async close() {
+      unsubscribePlugins()
       idempotency.clear()
       await mcpServer.close().catch(() => {})
       await workbench.close()
@@ -1347,7 +1358,7 @@ export async function createDuckMapDaemonMcpBridge(
     },
     {
       capabilities: {
-        tools: {},
+        tools: { listChanged: true },
         resources: {},
         prompts: {},
       },
@@ -1652,6 +1663,9 @@ export async function createDuckMapDaemonMcpBridge(
             sessionId: targetSid,
             workspace: body.workspace,
             workbenchUrl: getWorkbenchUrl({ sessionId: targetSid }),
+            ...(typeof body.previousWorkdir === 'string' ? { previousWorkdir: body.previousWorkdir } : {}),
+            ...(typeof body.existingLayerCount === 'number' ? { existingLayerCount: body.existingLayerCount } : {}),
+            ...(typeof body.warning === 'string' ? { warning: body.warning } : {}),
           })
         }
         return errorTextResult({ ok: false, message: `Unknown session action: ${action}` })

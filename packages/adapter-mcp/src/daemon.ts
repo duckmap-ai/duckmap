@@ -32,6 +32,7 @@ import {
   type DuckMapApp,
   type DuckMapExtension,
   type ResolvedWorkDir,
+  type SessionComputeMode,
   type SessionResumeResult,
   type StandaloneDuckMapServer,
   type TelemetryEnv,
@@ -74,11 +75,13 @@ import {
   type McpToolProfile,
 } from './profiles.js'
 import {
+  buildWorkdirRebindWarning,
   CANDIDATE_PATH_ARG_KEYS,
   deriveCandidateWorkdir,
   normalizeSafeWorkdir,
   validateRequestedWorkdir,
   workspaceHintFor,
+  type WorkdirRebindWarning,
 } from './workspace-utils.js'
 import { DUCKMAP_MCP_VERSION } from './version.js'
 
@@ -557,11 +560,18 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
   const ensureSessionAvailable = async (
     sessionId: string,
     label?: string,
+    computeMode?: SessionComputeMode,
   ): Promise<{ existed: boolean; resumed: boolean; resumeResult?: SessionResumeResult }> => {
     const existed = app.sessionRegistry.has(sessionId)
     if (!existed) {
       await ensureCapacityForNew(sessionId)
-      app.sessionRegistry.create({ id: sessionId, role: 'agent', activate: false, ...(label ? { label } : {}) })
+      app.sessionRegistry.create({
+        id: sessionId,
+        role: 'agent',
+        activate: false,
+        ...(label ? { label } : {}),
+        ...(computeMode ? { computeMode } : {}),
+      })
       const resumeResult = await app.rehydrateSession(sessionId).catch((err): SessionResumeResult => ({
         ok: false,
         sessionId,
@@ -583,8 +593,13 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         error: err instanceof Error ? err.message : String(err),
       }))
       resumed = Boolean(resumeResult.restored)
-    } else if (label) {
-      app.sessionRegistry.create({ id: sessionId, label, activate: false })
+    } else if (label || computeMode) {
+      app.sessionRegistry.create({
+        id: sessionId,
+        ...(label ? { label } : {}),
+        ...(computeMode ? { computeMode } : {}),
+        activate: false,
+      })
     }
     app.sessionRegistry.touch(sessionId)
     return { existed: true, resumed, resumeResult }
@@ -596,6 +611,8 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       ok: true,
       version,
       instanceId,
+      workerId: health.workerId,
+      pluginFingerprint: app.plugins.fingerprint(),
       pid: process.pid,
       port,
       startedAt,
@@ -623,6 +640,8 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     const rawCwd = typeof body.cwd === 'string' && body.cwd.trim() ? body.cwd : undefined
     const cwd = normalizeSafeWorkdir(rawCwd)
     const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 200) : undefined
+    const computeMode: SessionComputeMode | undefined =
+      body.computeMode === 'dedicated' || body.computeMode === 'shared' ? body.computeMode : undefined
     const leaseId = cleanLeaseId(body.leaseId) ?? `lease-${randomBytes(8).toString('hex')}`
     const bridgePid = cleanBridgePid(body.bridgePid)
 
@@ -664,7 +683,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       }
     }
 
-    const reg = await ensureSessionAvailable(sessionId, label)
+    const reg = await ensureSessionAvailable(sessionId, label, computeMode)
     if (cwd) {
       sessionDefaultWorkdirs.set(sessionId, cwd)
       sessionCandidateDirs.delete(sessionId)
@@ -765,6 +784,8 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       id = norm
     }
     const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 200) : undefined
+    const computeMode: SessionComputeMode | undefined =
+      body.computeMode === 'dedicated' || body.computeMode === 'shared' ? body.computeMode : undefined
     const activate = body.activate === true
     const role: 'agent' | 'manual' = activate ? 'agent' : (body.role === 'agent' ? 'agent' : 'manual')
 
@@ -773,7 +794,13 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     } else {
       await ensureCapacityForNew()
     }
-    const rec = app.sessionRegistry.create({ id, role, label, activate })
+    const rec = app.sessionRegistry.create({
+      id,
+      role,
+      label,
+      activate,
+      ...(computeMode ? { computeMode } : {}),
+    })
     if (requestedWorkdir) {
       sessionExplicitWorkdirs.set(rec.id, requestedWorkdir)
       sessionCandidateDirs.delete(rec.id)
@@ -865,7 +892,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     }
   }
 
-  const handleWorkdir = (body: Record<string, unknown>): DaemonResult => {
+  const handleWorkdir = async (body: Record<string, unknown>): Promise<DaemonResult> => {
     const sessionId = normalizeExplicitSessionId(body.sessionId)
     if (!sessionId) {
       return { status: 400, payload: { ok: false, code: 'SESSION_ID_REQUIRED', message: 'sessionId is required.' } }
@@ -874,6 +901,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       return { status: 404, payload: sessionMismatchPayload(sessionId) }
     }
     const action = typeof body.action === 'string' ? body.action.trim() : ''
+    let rebindWarning: WorkdirRebindWarning | undefined
     if (action === 'set_explicit') {
       if (body.dir === null || body.dir === undefined) {
         sessionExplicitWorkdirs.delete(sessionId)
@@ -882,8 +910,15 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         if (!checked.ok) {
           return { status: 400, payload: { ok: false, code: 'INVALID_WORKDIR', message: checked.message } }
         }
+        const rec = app.sessionRegistry.get(sessionId)
+        if (rec?.dehydrated) {
+          await app.rehydrateSession(sessionId).catch(() => {})
+        }
+        const previousDir = resolveWorkdirForSession(sessionId)?.dir ?? null
         sessionExplicitWorkdirs.set(sessionId, checked.dir)
         sessionCandidateDirs.delete(sessionId)
+        const existingLayerCount = app.routeApi.stateFor(sessionId).layers.length
+        rebindWarning = buildWorkdirRebindWarning(previousDir, checked.dir, existingLayerCount)
       }
     } else if (action === 'bind_host') {
       const clean = normalizeSafeWorkdir(typeof body.dir === 'string' ? body.dir : null)
@@ -908,7 +943,14 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     const leaseId = cleanLeaseId(body.leaseId)
     app.sessionRegistry.touch(sessionId)
     touchLeases(sessionId, leaseId)
-    return { status: 200, payload: { ok: true, workspace: workspaceInfo(sessionId) } }
+    return {
+      status: 200,
+      payload: {
+        ok: true,
+        workspace: workspaceInfo(sessionId),
+        ...(rebindWarning ?? {}),
+      },
+    }
   }
 
   const requireRegisteredSession = (rawSessionId: unknown): { sessionId: string } | DaemonResult => {
@@ -1206,7 +1248,8 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
           let thrownErr: unknown
           let failedFromThrow = false
           try {
-            const result = await coreTool.execute(args, { agent: { id: sessionId }, locale })
+            const execRes = await app.executor.executeTool(sessionId, toolName, args, { locale })
+            const result = execRes.result
             const afterInfo = workspaceInfo(sessionId)
             const hint = afterInfo.dir === null && afterInfo.candidateDir
               ? workspaceHintFor(afterInfo)
