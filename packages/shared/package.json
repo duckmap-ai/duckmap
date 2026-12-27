@@ -23,6 +23,10 @@
       "types": "./dist/basemap-schemes.d.ts",
       "default": "./dist/basemap-schemes.js"
     },
+    "./citation": {
+      "types": "./dist/citation.d.ts",
+      "default": "./dist/citation.js"
+    },
     "./coincident-cluster": {
       "types": "./dist/coincident-cluster.d.ts",
       "default": "./dist/coincident-cluster.js"

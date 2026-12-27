@@ -26,6 +26,7 @@ import {
   SESSION_MESSAGE_SIDECAR_SCHEMA,
   isMessageCategory,
   normalizeAnalysisActionInfo,
+  normalizeResultCitation,
   type MessagesSidecarSaveResult,
   type PersistedSessionMessages,
   type SessionMessageCommand,
@@ -73,6 +74,7 @@ function normalizePersistedEntry(raw: unknown): RecordMessageInput | null {
   const durationMs = asFiniteNumber(o.durationMs)
   const redactions = asFiniteNumber(o.redactions)
   const analysis = normalizeAnalysisActionInfo(o.analysis)
+  const citation = normalizeResultCitation(o.citation)
   const locale = o.locale === 'en' ? 'en' : o.locale === 'zh' ? 'zh' : undefined
   return {
     category: o.category,
@@ -90,6 +92,7 @@ function normalizePersistedEntry(raw: unknown): RecordMessageInput | null {
     ...(redactions !== undefined ? { redactions: Math.max(0, Math.floor(redactions)) } : {}),
     ...(o.acknowledged === true ? { acknowledged: true } : {}),
     ...(analysis ? { analysis } : {}),
+    ...(citation ? { citation } : {}),
     ...(locale ? { locale } : {}),
     dedupe: false,
   }

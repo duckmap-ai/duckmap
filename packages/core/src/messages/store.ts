@@ -17,9 +17,11 @@ import {
   SESSION_MESSAGE_DEDUPE_WINDOW_MS,
   SESSION_MESSAGE_MAX_COMMANDS,
   cloneAnalysisActionInfo,
+  cloneResultCitation,
   emptyMessageAnalysisCounts,
   emptyMessageCounts,
   isMessageCategory,
+  normalizeResultCitation,
   summarizePendingProblems,
   type AnalysisActionInfo,
   type AnalysisActionKey,
@@ -28,6 +30,7 @@ import {
   type AnalysisActionSummary,
   type MessageCategory,
   type MessageSourceKind,
+  type ResultCitation,
   type SessionMessageAnalysisCounts,
   type SessionMessageCommand,
   type SessionMessageCounts,
@@ -59,6 +62,8 @@ export interface RecordMessageInput {
   dedupe?: boolean
   /** 结构化分析动作信息；存在时绕过 2 秒合并并进入 action 索引。 */
   analysis?: AnalysisActionInfo
+  /** Optional structured citation metadata for factual footnotes. */
+  citation?: ResultCitation
   /** 条目写入时的界面语言。 */
   locale?: DuckMapLocale
 }
@@ -127,6 +132,7 @@ function copyEntry(entry: SessionMessageEntry): SessionMessageEntry {
   return {
     ...entry,
     ...(entry.analysis ? { analysis: cloneAnalysisActionInfo(entry.analysis) } : {}),
+    ...(entry.citation ? { citation: cloneResultCitation(entry.citation) } : {}),
   }
 }
 
@@ -277,6 +283,7 @@ export class SessionMessageStore {
     }
 
     b.seq = Math.max(b.seq + 1, finitePositiveInt(input.seq) ?? 0)
+    const normalizedCitation = input.citation ? normalizeResultCitation(input.citation) : undefined
     const entry: SessionMessageEntry = {
       seq: b.seq,
       id: `m${b.seq}`,
@@ -295,6 +302,7 @@ export class SessionMessageStore {
       ...(input.acknowledged ? { acknowledged: true } : {}),
       ...(input.locale ? { locale: input.locale } : {}),
       ...(analysis ? { analysis } : {}),
+      ...(normalizedCitation ? { citation: normalizedCitation } : {}),
     }
     b.entries.push(entry)
     this.enforceCap(b, entry.seq)

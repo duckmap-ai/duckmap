@@ -129,6 +129,7 @@ export const LAYER_RESULT_SCHEMA = {
     featureCount: { type: 'integer' },
     bbox: { type: 'json' },
     message: { type: 'string' },
+    citation: { type: 'json' },
   },
 } as const
 

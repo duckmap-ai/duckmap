@@ -40,6 +40,7 @@ import { effectiveCluster, resolveClusterMode, validateSql, type ClusterParam } 
 import { detectCoordColumns, detectGeomColumn, detectGeomFormat } from '../geometry.js'
 import type { DuckGeomSource } from '../types.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
+import { buildResultCitation } from '@duckmap/shared/citation'
 import { pickLocalized } from '@duckmap/shared/locale'
 import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 
@@ -78,6 +79,7 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
           columns: { type: 'json' },
           rows: { type: 'json' },
           message: { type: 'string' },
+          citation: { type: 'json' },
         },
       },
       render: (_a, v) => text(JSON.stringify(v)),
@@ -139,6 +141,16 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
           const crsNote = sourceCrs && sourceCrs !== 'EPSG:4326'
             ? tr(`（几何列 ${geomName} 已从 ${sourceCrs} 转 4326）`, ` (geometry column ${geomName} transformed from ${sourceCrs} to 4326)`)
             : ''
+          const citation = buildResultCitation({
+            source: layer.sourcePath ?? layer.name,
+            tool: 'webgis_sql_layer',
+            query: clean,
+            rowCount: geomRows.length,
+            totalCount: count,
+            sampled: layer.materialized === false,
+            truncated: count > geomRows.length,
+            crs: sourceCrs ?? 'EPSG:4326',
+          })
           return {
             ...push,
             status: 'ok',
@@ -146,6 +158,7 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
             rowCount: geomRows.length,
             columns: columns as unknown as JsonValue,
             rows: [] as unknown as JsonValue,
+            citation: citation as unknown as JsonValue,
             message: tr(
               `${push.message}（SQL ${geomRows.length} 行；含几何列 ${geomName}${crsNote}；结果已物化，不再可链式筛选）`,
               `Created layer ${push.layerId} (${push.featureCount} features). SQL returned ${geomRows.length} rows; geometry column ${geomName}${crsNote}; result is materialized and cannot be chained further.`,
@@ -156,9 +169,19 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
         const { lon, lat } = detectCoordColumns(columns)
         const preview = sanitizeRows(rows.slice(0, 10))
         if (!lon || !lat) {
+          const citation = buildResultCitation({
+            source: layer.sourcePath ?? layer.name,
+            tool: 'webgis_sql_layer',
+            query: clean,
+            rowCount: rows.length,
+            totalCount: count,
+            sampled: layer.materialized === false,
+            truncated: count > rows.length,
+          })
           return {
             ok: true, status: 'no_geometry', count, rowCount: rows.length,
             columns: columns as unknown as JsonValue, rows: preview as unknown as JsonValue,
+            citation: citation as unknown as JsonValue,
             message: tr(
               `查询 ${rows.length} 行，结果无经纬度列，未建图层。返回前 ${Math.min(rows.length, 10)} 行预览。`,
               `Query returned ${rows.length} rows; no longitude/latitude columns, so no layer was created. Returning preview of first ${Math.min(rows.length, 10)} row(s).`,
@@ -167,6 +190,16 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
         }
         const fc = rowsToGeoJSON(rows, lon, lat)
         const push = await pushResult(`SQL - ${layer.name}`, fc, { cluster: false })
+        const citation = buildResultCitation({
+          source: layer.sourcePath ?? layer.name,
+          tool: 'webgis_sql_layer',
+          query: clean,
+          rowCount: rows.length,
+          totalCount: count,
+          sampled: layer.materialized === false,
+          truncated: count > rows.length,
+          crs: 'EPSG:4326',
+        })
         return {
           ...push,
           status: 'ok',
@@ -174,6 +207,7 @@ export function registerSqlTools(ctx: Context, deps: DuckToolDeps): void {
           rowCount: rows.length,
           columns: columns as unknown as JsonValue,
           rows: preview as unknown as JsonValue,
+          citation: citation as unknown as JsonValue,
           message: tr(
             `${push.message}（SQL ${rows.length} 行；结果已物化，不再可链式筛选）；返回前 ${Math.min(rows.length, 10)} 行预览。`,
             `Created layer ${push.layerId} (${push.featureCount} features). SQL returned ${rows.length} rows; result is materialized and cannot be chained further. Returning preview of first ${Math.min(rows.length, 10)} row(s).`,

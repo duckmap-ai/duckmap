@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom'
 import {
   DUCKMAP_REPO_SLUG,
   DUCKMAP_REPO_URL,
+  formatCitationMarkdown,
   type AnalysisActionStatus,
   type MessageCategory,
   type SessionMessageEntry,
@@ -191,15 +192,17 @@ function EntryCard({
   acknowledging,
   onToggle,
   onCopy,
+  onCopyCitation,
   onAcknowledge,
   t,
 }: {
   entry: SessionMessageEntry
   expanded: boolean
-  copied: 'ok' | 'fail' | null
+  copied: 'ok' | 'fail' | 'cite' | null
   acknowledging: boolean
   onToggle: () => void
   onCopy: (includeSql?: boolean) => void
+  onCopyCitation: () => void
   onAcknowledge: () => void
   t: WebgisT
 }): ReactNode {
@@ -408,6 +411,12 @@ function EntryCard({
                         : t('messages.copyEntry')}
                   </span>
                 </button>
+                {entry.citation && (
+                  <button type="button" className={css.copyBtn} onClick={onCopyCitation} data-messages-copy-citation="">
+                    <MessageIcon name="copy" size={11} />
+                    <span>{copied === 'cite' ? t('messages.citationCopied') : t('messages.copyCitation')}</span>
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -640,7 +649,7 @@ function MessagesPanelBody({
   const [includeSqlDiag, setIncludeSqlDiag] = useState(false)
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
   const [diagCopy, setDiagCopy] = useState<'ok' | 'fail' | null>(null)
-  const [copiedEntry, setCopiedEntry] = useState<{ seq: number; ok: boolean } | null>(null)
+  const [copiedEntry, setCopiedEntry] = useState<{ seq: number; ok: boolean; kind?: 'cite' } | null>(null)
   const [acknowledgingSeq, setAcknowledgingSeq] = useState<number | null>(null)
   const [clearing, setClearing] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
@@ -688,6 +697,14 @@ function MessagesPanelBody({
   const handleCopyEntry = async (entry: SessionMessageEntry, includeSql = false): Promise<void> => {
     const ok = await copyTextToClipboard(buildSingleEntryText(entry, t, { includeSql }))
     setCopiedEntry({ seq: entry.seq, ok })
+    if (entryTimer.current) clearTimeout(entryTimer.current)
+    entryTimer.current = setTimeout(() => setCopiedEntry(null), 1800)
+  }
+
+  const handleCopyCitation = async (entry: SessionMessageEntry): Promise<void> => {
+    if (!entry.citation) return
+    const ok = await copyTextToClipboard(formatCitationMarkdown(entry.citation))
+    setCopiedEntry({ seq: entry.seq, ok, kind: 'cite' })
     if (entryTimer.current) clearTimeout(entryTimer.current)
     entryTimer.current = setTimeout(() => setCopiedEntry(null), 1800)
   }
@@ -837,10 +854,15 @@ function MessagesPanelBody({
             key={entry.seq}
             entry={entry}
             expanded={expanded.has(entry.seq)}
-            copied={copiedEntry && copiedEntry.seq === entry.seq ? (copiedEntry.ok ? 'ok' : 'fail') : null}
+            copied={
+              copiedEntry && copiedEntry.seq === entry.seq
+                ? (!copiedEntry.ok ? 'fail' : copiedEntry.kind === 'cite' ? 'cite' : 'ok')
+                : null
+            }
             acknowledging={acknowledgingSeq === entry.seq}
             onToggle={() => toggleEntry(entry.seq)}
             onCopy={(includeSql) => { void handleCopyEntry(entry, includeSql) }}
+            onCopyCitation={() => { void handleCopyCitation(entry) }}
             onAcknowledge={() => { void handleAcknowledge(entry) }}
             t={t}
           />

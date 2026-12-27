@@ -10,7 +10,7 @@
  * 工具执行结果与 HTTP 失败响应的消息分类器（错误 / 警告 / 信息 / 网络故障 / 数据损失）。
  * Classifies tool outcomes and failed HTTP responses into message categories.
  */
-import type { MessageCategory, SessionMessageCommand } from '@duckmap/shared/messages'
+import { normalizeResultCitation, type MessageCategory, type SessionMessageCommand } from '@duckmap/shared/messages'
 import type { DuckMapLocale } from '@duckmap/shared/locale'
 import { sanitizeSingleLine } from './sanitize.js'
 import { localizeRuntimeText, localizedErrorText } from '../runtime-error-i18n.js'
@@ -259,6 +259,7 @@ export function classifyToolOutcome(
         title = warnings[0]!
       }
       const detailParts = [message, ...warnings]
+      const citation = normalizeResultCitation(rec.citation)
       const entry: RecordMessageInput = {
         category: 'warning',
         title: sanitizeSingleLine(title, 160).text,
@@ -267,6 +268,7 @@ export function classifyToolOutcome(
         sourceKind: 'tool',
         code: truncated ? 'RESULT_TRUNCATED' : (pickString(rec.code) ?? 'TOOL_WARNING'),
         durationMs: rounded,
+        ...(citation ? { citation } : {}),
         ts,
       }
       return { command: { ts, tool: name, ok: true, durationMs: rounded, category: 'warning' }, entry: instrumented ? null : entry }
@@ -276,6 +278,7 @@ export function classifyToolOutcome(
       const rawMessage = pickString(rec.message)
       const message = rawMessage ? localizeRuntimeText(rawMessage, locale) : rawMessage
       if (message || Object.keys(rec).some((k) => k !== 'ok')) {
+        const citation = normalizeResultCitation(rec.citation)
         const entry: RecordMessageInput = {
           category: 'info',
           title: sanitizeSingleLine(message ?? (en ? `${name} completed` : `${name} 完成`), 160).text,
@@ -284,6 +287,7 @@ export function classifyToolOutcome(
           sourceKind: 'tool',
           code: pickString(rec.code),
           durationMs: rounded,
+          ...(citation ? { citation } : {}),
           ts,
         }
         return { command: { ts, tool: name, ok: true, durationMs: rounded, category: 'info' }, entry: instrumented ? null : entry }

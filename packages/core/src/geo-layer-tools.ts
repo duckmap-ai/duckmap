@@ -30,7 +30,23 @@ import { moveLayerBy } from './layer-order.js'
 import type { GeoToolRuntime } from './geo-tools-runtime.js'
 import { MODE_LABEL_EN, REMINDER_EN, modeLabelOf } from './geo-tools-runtime.js'
 import { pickLocalized } from '@duckmap/shared/locale'
+import { buildResultCitation } from '@duckmap/shared/citation'
 import { localizeRuntimeText } from './runtime-error-i18n.js'
+
+/** Dedicated output schema for webgis_set_layer_thematic (keeps additionalProperties: false strict). */
+const THEMATIC_RESULT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    ok: { type: 'boolean', required: true },
+    layerId: { type: 'string' },
+    thematic: { type: 'json' },
+    legend: { type: 'json' },
+    applied: { type: 'json' },
+    citation: { type: 'json' },
+    message: { type: 'string' },
+  },
+} as const
 
 export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
   const {
@@ -250,7 +266,7 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
       colors: { type: 'json', description: '直接指定颜色数组（覆盖 ramp），长度需 ≥ 级数；manual 建议与 breaks 逐级对应' },
       allCategories: { type: 'boolean', description: '分类字段有 >50 个不同取值时，用户确认全部上色后置 true' },
     },
-    output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
+    output: { schema: THEMATIC_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     timeoutMs: 30000,
     isConcurrencySafe: () => false,
     execute(args, exec) {
@@ -304,11 +320,21 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
             `\n⚠ ${res.spec.missing} feature(s) have no value for this field and are shown in neutral gray (not included in any class).`,
           )
         : ''
+      const citation = buildResultCitation({
+        source: layer.sourcePath ?? layer.name,
+        tool: 'webgis_set_layer_thematic',
+        query: `field=${args.field} method=${res.spec.method} ramp=${res.spec.ramp}`,
+        rowCount: layer.featureCount,
+        totalCount: layer.totalCount ?? layer.featureCount,
+        sampled: layer.materialized === false || Boolean(res.spec.sampledFrom),
+        crs: 'EPSG:4326',
+      })
       return Promise.resolve({
         ok: true,
         layerId: layer.id,
         thematic: res.spec as unknown as JsonValue,
         legend: res.labels,
+        citation: citation as unknown as JsonValue,
         message: `${formatLegend(res.spec, res.labels, locale)}${sampled}${noData}`
           + pickLocalized(
               locale,
@@ -393,7 +419,7 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
       filterOperator: { type: 'string', enum: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'starts_with', 'ends_with', 'in', 'is_null', 'not_null'], description: '筛选算子，缺省 eq' },
       filterValue: { type: 'string', description: '筛选值；is_null/not_null 不需要' },
     },
-    output: { schema: LAYER_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
+    output: { schema: THEMATIC_RESULT_SCHEMA, render: (_a, v) => text(JSON.stringify(v)) },
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const { resolve } = sess(exec)

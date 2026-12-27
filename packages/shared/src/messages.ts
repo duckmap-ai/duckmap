@@ -18,9 +18,11 @@
  * - 分析动作（SQL Console / 空间大数据）以可选结构化 `analysis` 字段记录，生命周期按 actionId 原位更新。
  */
 import type { AnalysisActionInfo, SessionMessageAnalysisCounts } from './analysis-actions.js'
+import type { ResultCitation } from './citation.js'
 import type { DuckMapLocale } from './locale.js'
 
 export * from './analysis-actions.js'
+export * from './citation.js'
 export const MESSAGE_CATEGORIES = ['error', 'warning', 'info', 'network', 'data_loss'] as const
 export type MessageCategory = (typeof MESSAGE_CATEGORIES)[number]
 
@@ -76,6 +78,8 @@ export interface SessionMessageEntry {
   acknowledged?: boolean
   /** 结构化分析动作信息（SQL Console / 空间大数据动作条目）。 / Structured analysis action payload. */
   analysis?: AnalysisActionInfo
+  /** Structured factual citation attached to data/analysis results (for copyable report footnotes). */
+  citation?: ResultCitation
   /** 条目写入时的界面语言；旧日志缺省视为中文原文。 / UI locale when recorded; legacy logs default to Chinese text. */
   locale?: DuckMapLocale
 }

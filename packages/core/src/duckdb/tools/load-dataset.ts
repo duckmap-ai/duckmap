@@ -10,6 +10,7 @@
 
 import { normalizeFC, type GisLayer, type LayerSummary } from '../../geo-processing.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
+import { buildResultCitation } from '@duckmap/shared/citation'
 import { pickLocalized } from '@duckmap/shared/locale'
 import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 /** 单一文件加载入口，所有 CSV（包括安全下载的远程文件）共用摄取逻辑。 / Single file-loading entry point; all CSVs (including safely downloaded remote files) share this ingestion logic. */
@@ -70,6 +71,7 @@ export function registerLoadDatasetTool(ctx: Context, deps: DuckToolDeps): void 
           layerCount: { type: 'integer' }, effectiveSpatialLayers: { type: 'integer' },
           exceedsThreshold: { type: 'boolean' }, threshold: { type: 'integer' },
           layers: { type: 'json' }, skipped: { type: 'json' }, failed: { type: 'json' }, warnings: { type: 'json' }, tile: { type: 'json' },
+          citation: { type: 'json' },
         },
       },
       render: (_a, v) => text(JSON.stringify(v)),
@@ -315,11 +317,21 @@ export function registerLoadDatasetTool(ctx: Context, deps: DuckToolDeps): void 
           )
           : ''
         const keepNote = tr('已有图层保留，可叠加', 'Existing layers are preserved and can be overlaid')
+        const citation = buildResultCitation({
+          source,
+          tool: 'webgis_load_dataset',
+          rowCount: fc.features.length,
+          totalCount: total,
+          sampled: !small && fc.features.length < total,
+          truncated: !small && fc.features.length < total,
+          crs: typeof args.sourceCrs === 'string' && args.sourceCrs.trim() ? args.sourceCrs.trim() : 'EPSG:4326',
+        })
         return {
           ...push,
           status: small ? 'small' : 'loaded',
           totalCount: total,
           table: extra.duckTable ?? '',
+          citation: citation as unknown as JsonValue,
           message: tr(
             `${push.message}；${loc(note) || keepNote}${arrowNote}`,
             `Created layer ${push.layerId} (${push.featureCount} features); ${loc(note) || keepNote}${arrowNote}`,

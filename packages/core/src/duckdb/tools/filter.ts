@@ -45,6 +45,7 @@ import { toCsv, toGeoJSON } from '../../geo-export.js'
 import { effectiveCluster, resolveClusterMode, validateSql, type ClusterParam } from '../../postgis.js'
 import { DECK_FROM } from '@duckmap/shared/render-policy'
 import { pickLocalized } from '@duckmap/shared/locale'
+import { buildResultCitation } from '@duckmap/shared/citation'
 import { localizeRuntimeText } from '../../runtime-error-i18n.js'
 import { parseWhereExpr, evaluateWhereExpr, compileWhereToDuckSql } from '../../where-expr.js'
 import {
@@ -387,6 +388,7 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
           format: { type: 'string' },
           featureCount: { type: 'integer' },
           message: { type: 'string' },
+          citation: { type: 'json' },
         },
       },
       render: (_a, v) => text(JSON.stringify(v)),
@@ -443,11 +445,21 @@ export function registerLayerFilterTools(ctx: Context, deps: DuckToolDeps): void
       }
       try {
         await writeFile(outPath, content, 'utf8')
+        const citation = buildResultCitation({
+          source: layer.sourcePath ?? layer.name,
+          tool: 'webgis_export_layer',
+          query: layer.where?.trim() ? `format=${fmt} WHERE ${layer.where.trim()}` : `format=${fmt}`,
+          rowCount: exportCount,
+          totalCount: layer.totalCount ?? layer.featureCount,
+          sampled: layer.materialized === false && !hasDuckQueryableTable(layer),
+          crs: 'EPSG:4326',
+        })
         return {
           ok: true,
           path: outPath,
           format: fmt,
           featureCount: exportCount,
+          citation: citation as unknown as JsonValue,
           message: tr(`已导出 ${exportCount} 行 → ${outPath}`, `Exported ${exportCount} rows → ${outPath}`),
         }
       } catch (err) {
