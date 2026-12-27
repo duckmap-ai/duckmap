@@ -81,8 +81,70 @@ export const NO_DATA_COLOR = '#9ca3af'
 
 export const DEFAULT_RAMP = 'blues'
 export const CATEGORY_RAMP = 'set2'
+export const DEFAULT_AUTO_SEQUENTIAL_RAMP = 'gnbu'
+export const DEFAULT_AUTO_DIVERGING_RAMP = 'bluered'
 export const DEFAULT_CLASSES = 5
 export const MAX_CLASSES = 12
+
+export type ThematicPreset = 'sequential' | 'diverging' | 'categorical'
+
+export const PRESET_RAMP_MAP: Readonly<Record<ThematicPreset, string>> = {
+  sequential: DEFAULT_AUTO_SEQUENTIAL_RAMP,
+  diverging: DEFAULT_AUTO_DIVERGING_RAMP,
+  categorical: CATEGORY_RAMP,
+}
+
+const DIVERGING_FIELD_RE = /(diff|delta|change|growth|rate_chg|yoy|mom|净增|同比|环比|增减)/i
+
+export interface InferredThematicPreset {
+  method: 'jenks' | 'category'
+  ramp: string
+  preset: ThematicPreset
+}
+
+/**
+ * Deterministic preset inference for `webgis_set_layer_thematic` when `method="auto"`.
+ * Never misclassifies small integer counts/ratings/years as categorical.
+ */
+export function inferThematicPreset(fc: FeatureCollection, field: string): InferredThematicPreset {
+  let numCount = 0
+  let strCount = 0
+  let hasPos = false
+  let hasNeg = false
+  const features = fc.features ?? []
+  for (let i = 0; i < features.length; i++) {
+    const raw = (features[i]?.properties as Record<string, unknown> | null | undefined)?.[field]
+    if (raw === null || raw === undefined || raw === '') continue
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      numCount += 1
+      if (raw > 0) hasPos = true
+      if (raw < 0) hasNeg = true
+      continue
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim()
+      if (!trimmed) continue
+      const parsed = Number(trimmed)
+      if (Number.isFinite(parsed)) {
+        numCount += 1
+        if (parsed > 0) hasPos = true
+        if (parsed < 0) hasNeg = true
+      } else {
+        strCount += 1
+      }
+      continue
+    }
+    strCount += 1
+  }
+
+  if (strCount > 0 && strCount >= numCount) {
+    return { method: 'category', ramp: CATEGORY_RAMP, preset: 'categorical' }
+  }
+  if (numCount > 0 && ((hasPos && hasNeg) || DIVERGING_FIELD_RE.test(field))) {
+    return { method: 'jenks', ramp: DEFAULT_AUTO_DIVERGING_RAMP, preset: 'diverging' }
+  }
+  return { method: 'jenks', ramp: DEFAULT_AUTO_SEQUENTIAL_RAMP, preset: 'sequential' }
+}
 /**
  * Jenks 是 O(n²k)，超过这个规模改用抽样子集求断点（并在结果里如实标注 sampledFrom）。
  * 2000 时约 10M 次运算（几十毫秒）；再大就会让一次工具调用卡住秒级。

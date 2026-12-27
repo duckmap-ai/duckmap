@@ -25,7 +25,7 @@ import {
   requirePointsOnly,
   summarize,
 } from './geo-processing.js'
-import { RAMPS, buildThematic, formatLegend } from './thematic.js'
+import { PRESET_RAMP_MAP, RAMPS, buildThematic, formatLegend, inferThematicPreset, type ThematicPreset } from './thematic.js'
 import { moveLayerBy } from './layer-order.js'
 import type { GeoToolRuntime } from './geo-tools-runtime.js'
 import { MODE_LABEL_EN, REMINDER_EN, modeLabelOf } from './geo-tools-runtime.js'
@@ -243,26 +243,26 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
 
   ctx.tools.register(defineTool({
     name: 'webgis_set_layer_thematic',
-    description: COMMON + '【专题配色·按字段上色】按某个属性字段给图层分箱上色（choropleth），让同一图层不同要素显示不同颜色。'
-      + '数值字段用 method=jenks（自然断点，默认，断点落在属性突变处）/ quantile（分位数，每类要素数相等）/ equal（等间距）；'
-      + '用户指定了具体数值区间时用 method=manual，并在 breaks 传升序区间边界、colors 传每级颜色（例如 breaks:[0,100,500,1000] + colors:[…4 个…] 表示 ≤0 / 0~100 / 100~500 / 500~1000 / >1000）。'
-      + '文字或离散字段用 method=category（每个取值一个颜色）。'
-      + 'ramp 选色带：数值常用 blues/greens/oranges/reds/purples/viridis（顺序型）、spectral（分歧型，有中心意义时用）；'
-      + '分类用 set2（定性型）。classes 默认 5 级（2~12）。'
-      + '⚠ 分类字段超过 50 个不同取值时会拒绝并请用户确认（性能/图例开销），用户确认后传 allCategories:true 才全部上色。'
-      + '⚠ 缺值**不会**被当成 0 混进某一级 —— 它们单独用中性灰显示，并在结果里报出个数。'
-      + '⚠ 这是纯展示变更：不改数据、不影响统计结果。想改回单色用 webgis_set_layer_style 的 color 参数。',
+    description: COMMON + '【专题配色·按字段上色】按属性字段自动分箱或分类着色（choropleth）。默认只需传 layer 和 field：'
+      + 'method=auto 会自动判定（文本→category/set2；含正负或同比/增减字段→jenks/bluered；常规数值→jenks/gnbu）。'
+      + '如需覆盖可显式传 method（jenks/quantile/equal/category/manual）、preset（sequential/diverging/categorical）、ramp 或 classes（2~12）。'
+      + '⚠ 分类字段超过 50 个不同取值时拒绝并请用户确认（确认后传 allCategories:true）；缺值单独显示中性灰；纯展示变更不改数据。',
     parameters: {
       layer: LAYER_PARAM,
-      field: { type: 'string', required: true, description: '用于上色的属性字段（数值列做分箱，文字列按类别）' },
+      field: { type: 'string', required: true, description: '用于上色的属性字段（自动区分数值分箱与文本分类）' },
       method: {
         type: 'string',
-        enum: ['jenks', 'quantile', 'equal', 'category', 'manual'],
-        description: '分箱方法：jenks=自然断点（默认，数值）/ quantile=分位数（数值）/ equal=等间距（数值）/ manual=用户自定义数值区间（配 breaks+colors）/ category=按类别取值（文字列）',
+        enum: ['auto', 'jenks', 'quantile', 'equal', 'category', 'manual'],
+        description: '分箱方法（默认 auto）：auto 自动推断 / jenks 自然断点 / quantile 分位数 / equal 等间距 / manual 自定义区间（配 breaks+colors）/ category 类别着色',
+      },
+      preset: {
+        type: 'string',
+        enum: ['sequential', 'diverging', 'categorical'],
+        description: '可选语义色带预设（未显式传 ramp 时生效）：sequential=gnbu / diverging=bluered / categorical=set2',
       },
       classes: { type: 'integer', description: '分几级，默认 5（2~12）。仅 jenks/quantile/equal 有效' },
       breaks: { type: 'json', description: 'method=manual 时的升序区间边界数组，如 [0, 100, 500, 1000]（4 个断点 = 5 级；最多 11 个）' },
-      ramp: { type: 'string', description: `色带名（默认数值用 blues、分类用 set2）：${Object.keys(RAMPS).join(' / ')}` },
+      ramp: { type: 'string', description: `显式色带名（覆盖 preset）：${Object.keys(RAMPS).join(' / ')}` },
       colors: { type: 'json', description: '直接指定颜色数组（覆盖 ramp），长度需 ≥ 级数；manual 建议与 breaks 逐级对应' },
       allCategories: { type: 'boolean', description: '分类字段有 >50 个不同取值时，用户确认全部上色后置 true' },
     },
@@ -274,10 +274,24 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
       const layer = resolve(args.layer)
       if (typeof layer === 'string') return Promise.resolve({ ok: false, message: layer })
       const locale = exec.locale ?? 'zh'
-      const method = args.method === 'jenks' || args.method === 'quantile' || args.method === 'equal'
-        || args.method === 'category' || args.method === 'manual'
-        ? args.method
-        : 'jenks'
+      const rawMethod = typeof args.method === 'string' ? args.method : 'auto'
+      const explicitMethod =
+        rawMethod === 'jenks' || rawMethod === 'quantile' || rawMethod === 'equal'
+        || rawMethod === 'category' || rawMethod === 'manual'
+          ? rawMethod
+          : undefined
+      const presetArg: ThematicPreset | undefined =
+        args.preset === 'sequential' || args.preset === 'diverging' || args.preset === 'categorical'
+          ? args.preset
+          : undefined
+      const inferredPreset = explicitMethod ? undefined : inferThematicPreset(layer.geojson, args.field)
+      const method = explicitMethod ?? inferredPreset!.method
+      const effectiveRamp =
+        typeof args.ramp === 'string' && args.ramp
+          ? args.ramp
+          : presetArg
+            ? PRESET_RAMP_MAP[presetArg]
+            : inferredPreset?.ramp
       const colors = Array.isArray(args.colors)
         ? args.colors.filter((c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c))
         : undefined
@@ -288,7 +302,7 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
         field: args.field,
         method,
         ...(typeof args.classes === 'number' ? { classes: args.classes } : {}),
-        ...(typeof args.ramp === 'string' && args.ramp ? { ramp: args.ramp } : {}),
+        ...(effectiveRamp ? { ramp: effectiveRamp } : {}),
         ...(colors && colors.length ? { colors } : {}),
         ...(breaks && breaks.length ? { breaks } : {}),
         ...(args.allCategories === true ? { allCategories: true } : {}),
@@ -329,11 +343,21 @@ export function registerLayerTools(ctx: Context, rt: GeoToolRuntime): void {
         sampled: layer.materialized === false || Boolean(res.spec.sampledFrom),
         crs: 'EPSG:4326',
       })
+      const applied = {
+        method: res.spec.method,
+        inferred: !explicitMethod,
+        ramp: res.spec.ramp,
+        classes: res.spec.colors.length,
+        missing: res.spec.missing,
+        ...(presetArg ?? inferredPreset?.preset ? { preset: presetArg ?? inferredPreset?.preset } : {}),
+        ...(res.spec.sampledFrom ? { sampledFrom: res.spec.sampledFrom } : {}),
+      }
       return Promise.resolve({
         ok: true,
         layerId: layer.id,
         thematic: res.spec as unknown as JsonValue,
         legend: res.labels,
+        applied: applied as unknown as JsonValue,
         citation: citation as unknown as JsonValue,
         message: `${formatLegend(res.spec, res.labels, locale)}${sampled}${noData}`
           + pickLocalized(
