@@ -153,6 +153,10 @@ import {
   handleSelectSpatial,
 } from './routes-selection.js'
 import { sqlStudioRouteDefs } from './routes-sqlstudio.js'
+import { createHistoryHandlers } from './routes-history.js'
+import { SessionHistoryStore, snapshotLayersRef } from './session-history.js'
+import type { GisLayer } from './geo-processing.js'
+import { normalizeResultCitation } from '@duckmap/shared/citation'
 import {
   handleArrow,
   handleArrowAttr,
@@ -691,6 +695,21 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   const commitQueue = new SessionCommitQueue()
   const messages = new SessionMessageStore()
   const analysisActions = new AnalysisActionRecorder(messages)
+  const history = new SessionHistoryStore({
+    hasTable: (tableName) => getDuckDb().tableNames().includes(tableName),
+    dropTable: (tableName) => getDuckDb().dropTable(tableName),
+  })
+  const safeDropLayerResources = (layer: GisLayer): void => {
+    if (layer?.duckTable) {
+      for (const sid of store.keys()) {
+        if (history.deferDropTable(sid, layer.duckTable)) {
+          dropLayerResources({ ...layer, duckTable: undefined })
+          return
+        }
+      }
+    }
+    dropLayerResources(layer)
+  }
   const stateFor = (sessionId?: string): WebgisState => store.get(sessionId)
   /** 最近一次请求使用的界面语言，供无请求上下文的后台消息记录复用。 */
   const sessionLocales = new Map<string, DuckMapLocale>()
@@ -986,7 +1005,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     tiandituFile,
     cartoCfg: { get: () => cartoVal, set: (v) => { cartoVal = v } },
     cartoFile,
-    dropLayerResources,
+    dropLayerResources: safeDropLayerResources,
     visionCfg: { get: () => visionVal, set: (v) => { visionVal = v } },
     postgisCfg: { get: () => postgisVal, set: (v) => { postgisVal = v } },
     visionFile,
@@ -1010,17 +1029,60 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     bindProjectToWorkspace,
   }
 
+  const NON_UNDOABLE_TOOLS = new Set([
+    'webgis_export_layer',
+    'webgis_export_project',
+  ])
+
   // ---- 注册 50+ 跨宿主工具 ----
   const tools = new InMemoryCoreToolRegistrar({
     defaultLocale: opts.defaultLocale,
     observer: {
+      beforeExecute(info) {
+        const sessionId = info.exec.agent?.id
+        if (!sessionId || !store.has(sessionId)) return null
+        return {
+          sessionId,
+          before: snapshotLayersRef(store.get(sessionId).layers),
+        }
+      },
       async afterExecute(info) {
         try {
           const sessionId = info.exec.agent?.id
           const toolLocale = sessionLocales.get(sessionId?.trim() || 'anon') ?? info.exec.locale ?? opts.defaultLocale ?? 'zh'
           const outcome = classifyToolOutcome(info.name, info.result, info.error, info.durationMs, Date.now(), toolLocale)
           messages.recordCommand(sessionId, outcome.command)
-          if (outcome.entry) messages.record(sessionId, outcome.entry)
+          const recordedEntry = outcome.entry ? messages.record(sessionId, outcome.entry) : null
+          const resObj = info.result && typeof info.result === 'object' ? (info.result as Record<string, unknown>) : null
+          const citation = resObj ? normalizeResultCitation(resObj.citation) : undefined
+          if (!info.error && resObj?.ok !== false) {
+            const beforeTok = info.beforeToken as { sessionId?: string; before?: GisLayer[] } | null | undefined
+            if (NON_UNDOABLE_TOOLS.has(info.name)) {
+              history.recordNonUndoable(sessionId, {
+                source: 'ai',
+                label: outcome.entry?.title ?? info.name,
+                toolName: info.name,
+                ...(recordedEntry ? { messageSeq: recordedEntry.seq } : {}),
+                ...(citation ? { citation } : {}),
+              })
+            } else if (beforeTok?.before && sessionId && store.has(sessionId)) {
+              const after = snapshotLayersRef(store.get(sessionId).layers)
+              const label =
+                outcome.entry?.title
+                ?? (typeof resObj?.message === 'string' && resObj.message.trim()
+                  ? resObj.message.trim().slice(0, 60)
+                  : info.name)
+              history.record(sessionId, {
+                source: 'ai',
+                label,
+                toolName: info.name,
+                before: beforeTok.before,
+                after,
+                ...(recordedEntry ? { messageSeq: recordedEntry.seq } : {}),
+                ...(citation ? { citation } : {}),
+              })
+            }
+          }
           // 工具执行导致图层/分组/底图等结构变化时，自动补写轻量血缘溯源并推进 layersRev / 广播 SSE
           if (!info.error && sessionId && store.has(sessionId)) {
             const st = store.get(sessionId)
@@ -1149,7 +1211,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   registerRgisProjectTools(toolHost, {
     stateFor,
     seqs,
-    dropLayerResources,
+    dropLayerResources: safeDropLayerResources,
     servicesFile,
     getAmapKey: () => effectiveAmap().key,
     referenceOnImport: () => config.referenceOnImport !== false,
@@ -1200,6 +1262,8 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     bumpActivateGis,
   })
   registerGisAssistantSkill(toolHost)
+
+  const { handleHistoryGet, handleHistoryUndo, handleHistoryRedo, handleHistoryJump } = createHistoryHandlers(history, notifyStateChanged)
 
   // ---- 表驱动 HTTP 路由 ----
   const routeDefs: RouteDef[] = [
@@ -1485,7 +1549,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
             const workspaceLocale = requestLocale(req)
             const applied = await applyDmapProjectToState(parsed, state, sid, 'replace', {
               seqs,
-              dropLayerResources,
+              dropLayerResources: safeDropLayerResources,
               servicesFile,
               bumpActivateGis,
               ingestBig: ingestBigGeojson,
@@ -1583,6 +1647,10 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     route('POST', '/webgis/messages/ack', handleMessagesAck),
     route('POST', '/webgis/messages/clear', handleMessagesClear),
     route('POST', '/webgis/messages/client', handleMessagesClient),
+    route('GET', '/webgis/history', handleHistoryGet),
+    route('POST', '/webgis/history/undo', handleHistoryUndo),
+    route('POST', '/webgis/history/redo', handleHistoryRedo),
+    route('POST', '/webgis/history/jump', handleHistoryJump),
     ...sqlStudioRouteDefs(),
   ]
 
@@ -1618,7 +1686,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       stateFor,
       getDuckDb: () => getDuckDb(config.duckdb),
       bumpActivateGis,
-      dropLayerResources,
+      dropLayerResources: safeDropLayerResources,
       config,
       routeApi,
       analysisActions,
@@ -1712,7 +1780,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         }
         await applyDmapProjectToState(loaded.parsed, state, key, 'replace', {
           seqs,
-          dropLayerResources,
+          dropLayerResources: safeDropLayerResources,
           servicesFile,
           bumpActivateGis,
           ingestBig: ingestBigGeojson,
@@ -2300,6 +2368,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     commitQueue.disposeSession(key)
     store.dispose(key)
     messages.dispose(key)
+    history.dispose(key)
     activateGisSessions.delete(key)
   }
 

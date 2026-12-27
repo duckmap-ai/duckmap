@@ -124,9 +124,13 @@ export interface CoreToolExecutionObservation {
   durationMs: number
   result?: unknown
   error?: unknown
+  /** Optional opaque token returned by `beforeExecute`. */
+  beforeToken?: unknown
 }
 
 export interface CoreToolExecutionObserver {
+  /** Optional hook executed before tool logic; return value is forwarded as `beforeToken`. */
+  beforeExecute?(info: { name: string; args: Record<string, unknown>; exec: CoreToolExecContext }): unknown | Promise<unknown>
   /** 工具执行完成（成功或抛错）后回调；支持异步（如保存消息侧车）。实现方应自行吞掉内部异常。 */
   afterExecute(info: CoreToolExecutionObservation): void | Promise<void>
 }
@@ -180,17 +184,25 @@ function wrapToolWithObserver(
     ...tool,
     async execute(args, exec) {
       const startedAt = performance.now()
+      let beforeToken: unknown
+      if (observer.beforeExecute) {
+        try {
+          beforeToken = await observer.beforeExecute({ name: tool.name, args, exec })
+        } catch {
+          // ignore observer failure
+        }
+      }
       try {
         const result = await tool.execute(args, exec)
         try {
-          await observer.afterExecute({ name: tool.name, args, exec, durationMs: performance.now() - startedAt, result })
+          await observer.afterExecute({ name: tool.name, args, exec, durationMs: performance.now() - startedAt, result, beforeToken })
         } catch {
           // 观察者异常绝不能影响工具结果
         }
         return result
       } catch (error) {
         try {
-          await observer.afterExecute({ name: tool.name, args, exec, durationMs: performance.now() - startedAt, error })
+          await observer.afterExecute({ name: tool.name, args, exec, durationMs: performance.now() - startedAt, error, beforeToken })
         } catch {
           // ignore observer failure
         }

@@ -15,7 +15,7 @@
  * - 完整承载 MapView + LayerPanel + StyleDrawer + SQL Console + Dash + 出版级出图。
  */
 import { apiFetch, setApiSessionCwd } from '../api-client.js'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   createStandaloneBridge,
   HostBridgeProvider,
@@ -29,6 +29,15 @@ import type { WebgisLocale } from '../i18n/keys.js'
 import { MapView } from '../MapView.js'
 import { syncActiveSessionForFileEntry } from '../file-entry.js'
 import { showFileEntryToast } from '../file-entry.js'
+import {
+  emitHistoryChanged,
+  fetchHistory,
+  onHistoryChanged,
+  postRedo,
+  postUndo,
+  shouldIgnoreUndoKeyTarget,
+} from '../messages/history-api.js'
+import type { SessionHistoryActionResponse } from '@duckmap/shared/history'
 import { applyDuckmapTheme, getDuckmapTheme, type DuckmapTheme } from '../theme.js'
 import { WebgisConfigCard } from '../WebgisConfigCard.js'
 import { CliAiDialog } from '../CliAiDialog.js'
@@ -90,6 +99,10 @@ export function DuckMapWorkbench({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [cliAiOpen, setCliAiOpen] = useState(false)
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected')
+  const [historyView, setHistoryView] = useState<SessionHistoryActionResponse | null>(null)
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [historyToast, setHistoryToast] = useState<{ text: string; warn?: boolean; showRedo?: boolean } | null>(null)
+  const historyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hostKind = bridgeOverride?.hostKind ?? 'standalone'
   // DSH 内嵌模式始终显示 TopBar（忽略宿主历史传入的 showTopBar=false）；显式 ?topbar=0 仍可关闭。
   const detectedSurface = useSurfaceProfile(hostKind, hostKind === 'dsh' ? true : showTopBar)
@@ -214,6 +227,97 @@ export function DuckMapWorkbench({
     } catch { /* ignore */ }
   }, [apiBaseUrl, bridgeOverride?.apiBaseUrl, effectiveBridge, effectiveSessionId, isActiveAgentSession, sessionManaged])
 
+  const showHistoryToast = useCallback((toast: { text: string; warn?: boolean; showRedo?: boolean }) => {
+    setHistoryToast(toast)
+    if (historyToastTimerRef.current) clearTimeout(historyToastTimerRef.current)
+    historyToastTimerRef.current = setTimeout(() => setHistoryToast(null), 2800)
+  }, [])
+
+  useEffect(() => () => {
+    if (historyToastTimerRef.current) clearTimeout(historyToastTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    const ac = new AbortController()
+    const sync = () => {
+      void fetchHistory(effectiveSessionId, ac.signal).then((next) => {
+        if (!ac.signal.aborted && next) setHistoryView(next)
+      })
+    }
+    sync()
+    const unsubscribe = onHistoryChanged((detail) => {
+      if (detail?.sessionId && detail.sessionId !== effectiveSessionId) return
+      if (detail?.view) setHistoryView(detail.view)
+      else sync()
+    })
+    const onFocus = () => sync()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      ac.abort()
+      unsubscribe()
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [effectiveSessionId])
+
+  const triggerHistory = useCallback(async (kind: 'undo' | 'redo') => {
+    if (historyBusy) return
+    if (typeof document !== 'undefined' && document.querySelector('[data-compare-dock]')) {
+      showHistoryToast({ text: effectiveBridge.t('history.compareBlocked'), warn: true })
+      return
+    }
+    setHistoryBusy(true)
+    try {
+      const next = kind === 'undo' ? await postUndo(effectiveSessionId) : await postRedo(effectiveSessionId)
+      if (!next) return
+      setHistoryView(next)
+      emitHistoryChanged({ sessionId: effectiveSessionId, view: next })
+      if (!next.ok) {
+        showHistoryToast({
+          text: next.code === 'HISTORY_CONFLICT'
+            ? effectiveBridge.t('history.conflict')
+            : next.message || effectiveBridge.t('history.jumpFailed'),
+          warn: true,
+        })
+        return
+      }
+      if (next.warning) {
+        showHistoryToast({ text: next.warning, warn: true })
+        return
+      }
+      if (next.restoredLabel) {
+        showHistoryToast({
+          text: effectiveBridge.t(kind === 'undo' ? 'history.undoneToast' : 'history.redoAction', { label: next.restoredLabel }),
+          showRedo: kind === 'undo' && next.canRedo,
+        })
+      }
+    } finally {
+      setHistoryBusy(false)
+    }
+  }, [effectiveBridge, effectiveSessionId, historyBusy, showHistoryToast])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return
+      const mod = e.metaKey || e.ctrlKey
+      if (!mod || e.altKey) return
+      if (shouldIgnoreUndoKeyTarget(e.target)) return
+      const key = e.key.toLowerCase()
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        void triggerHistory('undo')
+      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && e.ctrlKey && !e.metaKey)) {
+        e.preventDefault()
+        void triggerHistory('redo')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [triggerHistory])
+
+  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '')
+  const undoShortcut = isMac ? '⌘Z' : 'Ctrl+Z'
+  const redoShortcut = isMac ? '⇧⌘Z' : 'Ctrl+Shift+Z'
+
   const connDotColor = connectionState === 'connected'
     ? 'var(--dm-success, #34d399)'
     : connectionState === 'reconnecting'
@@ -313,6 +417,32 @@ export function DuckMapWorkbench({
               <div className={styles.workbenchActions}>
                 <button
                   type="button"
+                  className={styles.workbenchIconBtn}
+                  disabled={historyBusy || !historyView?.canUndo}
+                  onClick={() => { void triggerHistory('undo') }}
+                  title={historyView?.undoLabel
+                    ? effectiveBridge.t('history.undoTip', { label: historyView.undoLabel, shortcut: undoShortcut })
+                    : `${effectiveBridge.t('history.undo')} (${undoShortcut})`}
+                  aria-label={effectiveBridge.t('history.undo')}
+                  data-workbench-undo=""
+                >
+                  ↶
+                </button>
+                <button
+                  type="button"
+                  className={styles.workbenchIconBtn}
+                  disabled={historyBusy || !historyView?.canRedo}
+                  onClick={() => { void triggerHistory('redo') }}
+                  title={historyView?.redoLabel
+                    ? effectiveBridge.t('history.redoTip', { label: historyView.redoLabel, shortcut: redoShortcut })
+                    : `${effectiveBridge.t('history.redo')} (${redoShortcut})`}
+                  aria-label={effectiveBridge.t('history.redo')}
+                  data-workbench-redo=""
+                >
+                  ↷
+                </button>
+                <button
+                  type="button"
                   className={cliAiOpen ? `${styles.workbenchBtn} ${styles.workbenchBtnSettingsOpen}` : styles.workbenchBtn}
                   onClick={() => {
                     setSettingsOpen(false)
@@ -351,6 +481,25 @@ export function DuckMapWorkbench({
                 sessionId={effectiveSessionId}
                 onClose={() => setCliAiOpen(false)}
               />
+            )}
+            {historyToast && (
+              <div
+                className={`${styles.historyToast}${historyToast.warn ? ` ${styles.historyToastWarn ?? ''}` : ''}`}
+                role="status"
+                aria-live="polite"
+                data-history-toast=""
+              >
+                <span>{historyToast.text}</span>
+                {historyToast.showRedo && (
+                  <button
+                    type="button"
+                    className={styles.historyToastAction}
+                    onClick={() => { void triggerHistory('redo') }}
+                  >
+                    {effectiveBridge.t('history.redo')}
+                  </button>
+                )}
+              </div>
             )}
             {settingsOpen && (
               <aside

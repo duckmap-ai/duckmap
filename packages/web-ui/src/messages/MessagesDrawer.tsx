@@ -132,6 +132,7 @@ export function MessagesLayer({ sessionId, open, onOpenChange, onBeforeOpen, ent
             sessionId={sessionId}
             t={t}
             active={open}
+            historyEnabled
             messagesState={state}
             captureClientErrors={false}
             onReportOpenChange={setReportOpen}

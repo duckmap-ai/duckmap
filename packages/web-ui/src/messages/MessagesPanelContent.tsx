@@ -23,11 +23,20 @@ import {
   type SessionMessageEntry,
   type SessionMessagesResponse,
 } from '@duckmap/shared/messages'
+import type { HistoryEntryView, SessionHistoryActionResponse } from '@duckmap/shared/history'
 import type { WebgisT } from '../i18n/keys.js'
 import { readCachedSupportId } from '../telemetry/support-id.js'
 import css from './messages.module.css'
 import { useClientErrorCapture } from './client-capture.js'
 import { copyTextToClipboard } from './messages-api.js'
+import {
+  emitHistoryChanged,
+  fetchHistory,
+  onHistoryChanged,
+  postJump,
+  postRedo,
+  postUndo,
+} from './history-api.js'
 import { useSessionMessages } from './use-session-messages.js'
 import {
   MESSAGE_FILTERS,
@@ -188,6 +197,7 @@ function statusClass(status: AnalysisActionStatus): string {
 function EntryCard({
   entry,
   expanded,
+  highlighted,
   copied,
   acknowledging,
   onToggle,
@@ -198,6 +208,7 @@ function EntryCard({
 }: {
   entry: SessionMessageEntry
   expanded: boolean
+  highlighted?: boolean
   copied: 'ok' | 'fail' | 'cite' | null
   acknowledging: boolean
   onToggle: () => void
@@ -239,7 +250,8 @@ function EntryCard({
   const iconName = isRunning ? 'clock' : entry.category
   return (
     <div
-      className={`${css.card} ${cardCategoryClass(entry.category)}${expanded ? ` ${css.cardOpen ?? ''}` : ''}${analysis ? ` ${css.cardAnalysis ?? ''}` : ''}${isRunning ? ` ${css.cardRunning ?? ''}` : ''}`}
+      className={`${css.card} ${cardCategoryClass(entry.category)}${expanded ? ` ${css.cardOpen ?? ''}` : ''}${highlighted ? ` ${css.cardHighlight ?? ''}` : ''}${analysis ? ` ${css.cardAnalysis ?? ''}` : ''}${isRunning ? ` ${css.cardRunning ?? ''}` : ''}`}
+      data-message-seq={entry.seq}
       data-message-analysis={analysis ? analysis.action : undefined}
       data-message-analysis-status={analysis?.status}
     >
@@ -601,6 +613,8 @@ export interface MessagesPanelContentProps {
   t: WebgisT
   /** 面板是否处于可见活跃态（控制轮询刷新频率；独立 Tab 默认 true）。 */
   active?: boolean
+  /** 是否启用「操作历史 | 诊断 / 日志」双标签（默认 false，保持 DSH 独立 Tab 零回归）。 */
+  historyEnabled?: boolean
   /** 可选外部已拉取的状态对象（供 MessagesLayer 与铃铛共享同一份 hook 状态）。 */
   messagesState?: ReturnType<typeof useSessionMessages>
   /** 可选顶部标题栏（由抽屉或宿主 Tab 容器按需提供）。 */
@@ -617,6 +631,7 @@ function MessagesPanelBody({
   sessionId,
   t,
   active = true,
+  historyEnabled = false,
   state,
   header,
   className,
@@ -625,6 +640,7 @@ function MessagesPanelBody({
   sessionId: string | undefined
   t: WebgisT
   active?: boolean
+  historyEnabled?: boolean
   state: ReturnType<typeof useSessionMessages>
   header?: ReactNode
   className?: string
@@ -644,6 +660,13 @@ function MessagesPanelBody({
     acknowledge,
   } = state
 
+  const [activeTab, setActiveTab] = useState<'history' | 'diagnostics'>(historyEnabled ? 'history' : 'diagnostics')
+  const [historyView, setHistoryView] = useState<SessionHistoryActionResponse | null>(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [historyNotice, setHistoryNotice] = useState<string | null>(null)
+  const [copiedHistoryCiteId, setCopiedHistoryCiteId] = useState<string | null>(null)
+  const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null)
   const [filter, setFilter] = useState<MessageFilter>('all')
   const [sourceFilter, setSourceFilter] = useState<MessageSourceFilter>('all')
   const [includeSqlDiag, setIncludeSqlDiag] = useState(false)
@@ -655,6 +678,11 @@ function MessagesPanelBody({
   const [reportOpen, setReportOpen] = useState(false)
   const diagTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const entryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const historyCiteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const diagScrollRef = useRef<HTMLDivElement | null>(null)
+
+  const effectiveTab = historyEnabled ? activeTab : 'diagnostics'
 
   const updateReportOpen = useCallback((next: boolean) => {
     setReportOpen(next)
@@ -669,6 +697,9 @@ function MessagesPanelBody({
     setDiagCopy(null)
     setCopiedEntry(null)
     setAcknowledgingSeq(null)
+    setHighlightedSeq(null)
+    setHistoryNotice(null)
+    setCopiedHistoryCiteId(null)
   }, [sessionId])
 
   useEffect(() => {
@@ -678,7 +709,119 @@ function MessagesPanelBody({
   useEffect(() => () => {
     if (diagTimer.current) clearTimeout(diagTimer.current)
     if (entryTimer.current) clearTimeout(entryTimer.current)
+    if (historyCiteTimer.current) clearTimeout(historyCiteTimer.current)
+    if (highlightTimer.current) clearTimeout(highlightTimer.current)
   }, [])
+
+  const loadHistory = useCallback(async (signal?: AbortSignal) => {
+    if (!historyEnabled) return
+    setHistoryLoading(true)
+    const next = await fetchHistory(sessionId, signal)
+    if (!signal?.aborted && next) setHistoryView(next)
+    if (!signal?.aborted) setHistoryLoading(false)
+  }, [historyEnabled, sessionId])
+
+  useEffect(() => {
+    if (!historyEnabled || !active || effectiveTab !== 'history') return
+    const ac = new AbortController()
+    void loadHistory(ac.signal)
+    const timer = window.setInterval(() => {
+      void fetchHistory(sessionId).then((next) => {
+        if (next) setHistoryView(next)
+      })
+    }, 4000)
+    const unsubscribe = onHistoryChanged((detail) => {
+      if (detail?.sessionId && detail.sessionId !== sessionId) return
+      if (detail?.view) setHistoryView(detail.view)
+      else void loadHistory()
+    })
+    return () => {
+      ac.abort()
+      window.clearInterval(timer)
+      unsubscribe()
+    }
+  }, [active, effectiveTab, historyEnabled, loadHistory, sessionId])
+
+  useEffect(() => {
+    if (effectiveTab !== 'diagnostics' || highlightedSeq === null) return
+    const container = diagScrollRef.current
+    if (!container) return
+    const node = container.querySelector(`[data-message-seq="${highlightedSeq}"]`)
+    if (node && 'scrollIntoView' in node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  }, [effectiveTab, highlightedSeq, view])
+
+  const isCompareActive = (): boolean =>
+    typeof document !== 'undefined' && Boolean(document.querySelector('[data-compare-dock]'))
+
+  const runHistoryAction = async (kind: 'undo' | 'redo' | 'jump', entryId?: string): Promise<void> => {
+    if (historyBusy) return
+    if (isCompareActive()) {
+      setHistoryNotice(t('history.compareBlocked'))
+      return
+    }
+    setHistoryBusy(true)
+    setHistoryNotice(null)
+    try {
+      const next = kind === 'undo'
+        ? await postUndo(sessionId)
+        : kind === 'redo'
+          ? await postRedo(sessionId)
+          : entryId
+            ? await postJump(sessionId, entryId)
+            : null
+      if (!next) {
+        setHistoryNotice(t('history.jumpFailed'))
+        return
+      }
+      setHistoryView(next)
+      emitHistoryChanged({ sessionId, view: next })
+      if (!next.ok) {
+        setHistoryNotice(next.code === 'HISTORY_CONFLICT'
+          ? t('history.conflict')
+          : next.message || t('history.jumpFailed'))
+      } else if (next.warning) {
+        setHistoryNotice(next.warning)
+      }
+    } finally {
+      setHistoryBusy(false)
+    }
+  }
+
+  const handleCopyHistoryCitation = async (entry: HistoryEntryView): Promise<void> => {
+    if (!entry.citation) return
+    const ok = await copyTextToClipboard(formatCitationMarkdown(entry.citation))
+    if (!ok) return
+    setCopiedHistoryCiteId(entry.id)
+    if (historyCiteTimer.current) clearTimeout(historyCiteTimer.current)
+    historyCiteTimer.current = setTimeout(() => setCopiedHistoryCiteId(null), 1800)
+  }
+
+  const handleViewLog = (seq: number): void => {
+    setFilter('all')
+    setSourceFilter('all')
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      next.add(seq)
+      return next
+    })
+    setHighlightedSeq(seq)
+    setActiveTab('diagnostics')
+    if (highlightTimer.current) clearTimeout(highlightTimer.current)
+    highlightTimer.current = setTimeout(() => setHighlightedSeq(null), 2600)
+  }
+
+  const historyCurrentId = useMemo(() => {
+    if (!historyView || historyView.cursor < 0) return null
+    const undoables = historyView.entries.filter((e) => e.undoable)
+    return undoables[historyView.cursor]?.id ?? null
+  }, [historyView])
+
+  const historyEntriesDesc = useMemo(() => {
+    if (!historyView) return []
+    return [...historyView.entries].reverse()
+  }, [historyView])
 
   const filteredEntries = useMemo(() => {
     const entries = view?.entries ?? []
@@ -746,6 +889,133 @@ function MessagesPanelBody({
   const body = (
     <>
       {header}
+      {historyEnabled && (
+        <div className={css.panelTabs} role="tablist" aria-label={t('messages.title')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'history'}
+            className={`${css.panelTab}${effectiveTab === 'history' ? ` ${css.panelTabActive ?? ''}` : ''}`}
+            onClick={() => setActiveTab('history')}
+            data-messages-tab="history"
+          >
+            {t('messages.tab.history')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'diagnostics'}
+            className={`${css.panelTab}${effectiveTab === 'diagnostics' ? ` ${css.panelTabActive ?? ''}` : ''}`}
+            onClick={() => setActiveTab('diagnostics')}
+            data-messages-tab="diagnostics"
+          >
+            {t('messages.tab.diagnostics')}
+          </button>
+        </div>
+      )}
+      {effectiveTab === 'history' ? (
+        <>
+          <div className={css.historyToolbar}>
+            <button
+              type="button"
+              className={css.btn}
+              disabled={historyBusy || !historyView?.canUndo}
+              onClick={() => { void runHistoryAction('undo') }}
+              data-history-undo=""
+            >
+              <span>↶ {t('history.undo')}</span>
+            </button>
+            <button
+              type="button"
+              className={css.btn}
+              disabled={historyBusy || !historyView?.canRedo}
+              onClick={() => { void runHistoryAction('redo') }}
+              data-history-redo=""
+            >
+              <span>↷ {t('history.redo')}</span>
+            </button>
+          </div>
+          {historyNotice && (
+            <div className={css.historyNotice} role="status" aria-live="polite" data-history-notice="">
+              {historyNotice}
+            </div>
+          )}
+          <div className={css.historyList} data-history-list="">
+            {!historyView && historyLoading && (
+              <div className={css.loadingState}>{t('history.loading')}</div>
+            )}
+            {historyEntriesDesc.length === 0 && !(historyLoading && !historyView) && (
+              <div className={css.emptyState} data-history-empty="">
+                <MessageIcon name="clock" size={28} />
+                <div>{t('history.empty')}</div>
+                <div className={css.emptySub}>{t('history.emptySub')}</div>
+              </div>
+            )}
+            {historyEntriesDesc.map((entry) => {
+              const isCurrent = historyCurrentId === entry.id
+              const badgeCls = entry.source === 'ai' ? css.historyBadgeAi : css.historyBadgeUser
+              const cardCls = [
+                css.historyCard ?? '',
+                isCurrent ? css.historyCardCurrent ?? '' : '',
+                entry.undone ? css.historyCardUndone ?? '' : '',
+                !entry.undoable ? css.historyCardNonUndoable ?? '' : '',
+              ].filter(Boolean).join(' ')
+              return (
+                <div key={entry.id} className={cardCls} data-history-entry-id={entry.id} data-history-undone={entry.undone ? 'true' : undefined}>
+                  <div className={css.historyCardHead}>
+                    <span className={`${css.historyBadge} ${badgeCls ?? ''}`}>
+                      {entry.source === 'ai' ? t('history.aiBadge') : t('history.userBadge')}
+                    </span>
+                    {entry.undoable ? (
+                      <button
+                        type="button"
+                        className={css.historyTitleBtn}
+                        disabled={historyBusy}
+                        onClick={() => { void runHistoryAction('jump', entry.id) }}
+                      >
+                        {entry.label}
+                      </button>
+                    ) : (
+                      <span className={css.historyTitleMuted}>{entry.label}</span>
+                    )}
+                  </div>
+                  <div className={css.historyMeta}>
+                    <span title={formatMessageDateTime(entry.timestamp)}>{formatMessageClock(entry.timestamp)}</span>
+                    {!entry.undoable && <span>{t('history.nonUndoable')}</span>}
+                    {entry.undone && <span>{t('history.undone')}</span>}
+                  </div>
+                  {(entry.citation || entry.messageSeq !== undefined) && (
+                    <div className={css.historyActions}>
+                      {entry.citation && (
+                        <button
+                          type="button"
+                          className={css.historyActionBtn}
+                          onClick={() => { void handleCopyHistoryCitation(entry) }}
+                          data-history-copy-citation=""
+                        >
+                          <MessageIcon name="copy" size={11} />
+                          <span>{copiedHistoryCiteId === entry.id ? t('messages.citationCopied') : t('messages.copyCitation')}</span>
+                        </button>
+                      )}
+                      {entry.messageSeq !== undefined && (
+                        <button
+                          type="button"
+                          className={css.historyActionBtn}
+                          onClick={() => handleViewLog(entry.messageSeq!)}
+                          data-history-view-log=""
+                        >
+                          <span>{t('history.viewLog')}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </>
+      ) : (
+      <>
       <div className={css.description}>{t('messages.description')}</div>
       <div className={css.filterRow} role="group" aria-label={t('messages.title')}>
         {MESSAGE_FILTERS.map((key) => {
@@ -832,7 +1102,7 @@ function MessagesPanelBody({
           <span>{t('messages.diag.includeSql')}</span>
         </label>
       </div>
-      <div className={css.scroll}>
+      <div className={css.scroll} ref={diagScrollRef}>
         {!view && loading && (
           <div className={css.loadingState}>{t('messages.loading')}</div>
         )}
@@ -854,6 +1124,7 @@ function MessagesPanelBody({
             key={entry.seq}
             entry={entry}
             expanded={expanded.has(entry.seq)}
+            highlighted={highlightedSeq === entry.seq}
             copied={
               copiedEntry && copiedEntry.seq === entry.seq
                 ? (!copiedEntry.ok ? 'fail' : copiedEntry.kind === 'cite' ? 'cite' : 'ok')
@@ -886,6 +1157,8 @@ function MessagesPanelBody({
         <ReportIssueModal view={view} initialIncludeSql={includeSqlDiag} onClose={() => updateReportOpen(false)} t={t} />,
         document.body,
       )}
+      </>
+      )}
     </>
   )
 
@@ -912,6 +1185,7 @@ function StandaloneMessagesPanelContent(props: Omit<MessagesPanelContentProps, '
       sessionId={sessionId}
       t={props.t}
       active={active}
+      historyEnabled={props.historyEnabled ?? false}
       state={state}
       header={props.header}
       className={props.className ?? ''}
@@ -930,6 +1204,7 @@ export function MessagesPanelContent(props: MessagesPanelContentProps): ReactNod
         sessionId={props.sessionId}
         t={props.t}
         active={props.active}
+        historyEnabled={props.historyEnabled ?? false}
         state={props.messagesState}
         header={props.header}
         className={props.className}

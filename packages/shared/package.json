@@ -43,6 +43,10 @@
       "types": "./dist/dmap-project.d.ts",
       "default": "./dist/dmap-project.js"
     },
+    "./history": {
+      "types": "./dist/history.d.ts",
+      "default": "./dist/history.js"
+    },
     "./locale": {
       "types": "./dist/locale.d.ts",
       "default": "./dist/locale.js"
