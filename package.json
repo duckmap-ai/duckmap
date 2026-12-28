@@ -15,7 +15,8 @@
     "test": "turbo run test",
     "check:purity": "node scripts/check-purity.mjs",
     "pack:mcp": "node scripts/pack-mcp.mjs",
-    "pack:dsh": "node scripts/pack-dsh-plugin.mjs"
+    "pack:dsh": "node scripts/pack-dsh-plugin.mjs",
+    "verify:dsh-host-smoke": "node scripts/verify-dsh-host-smoke.mjs"
   },
   "devDependencies": {
     "turbo": "^2.5.4",
