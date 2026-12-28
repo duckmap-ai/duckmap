@@ -31,12 +31,25 @@ import { DESKTOP_IPC_CHANNELS } from './preload.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
-function resolvePackagedPaths(): { entryPath: string; preloadPath: string; cliScriptPath: string; iconPath: string } {
+function resolvePackagedPaths(): {
+  entryPath: string
+  preloadPath: string
+  cliScriptPath: string
+  iconPath: string
+  spaDir?: string
+} {
+  const stagedPreload = join(HERE, 'preload.cjs')
+  const stagedCli = join(HERE, 'duckmap-cli.js')
+  const stagedIcon = join(HERE, '..', 'icon.png')
+  const stagedSpa = join(HERE, '..', 'spa')
+  const unpacked = (p: string): string => p.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
+  const useStaged = existsSync(stagedCli)
   return {
     entryPath: join(HERE, 'daemon-entry.js'),
-    preloadPath: join(HERE, 'preload.js'),
-    cliScriptPath: join(HERE, '..', '..', 'adapter-mcp', 'dist', 'duckmap-cli.js'),
-    iconPath: join(HERE, '..', '..', 'adapter-mcp', 'icon.png'),
+    preloadPath: existsSync(stagedPreload) ? stagedPreload : join(HERE, 'preload.js'),
+    cliScriptPath: unpacked(useStaged ? stagedCli : join(HERE, '..', '..', 'adapter-mcp', 'dist', 'duckmap-cli.js')),
+    iconPath: unpacked(existsSync(stagedIcon) ? stagedIcon : join(HERE, '..', '..', 'adapter-mcp', 'icon.png')),
+    ...(existsSync(stagedSpa) ? { spaDir: unpacked(stagedSpa) } : {}),
   }
 }
 
@@ -58,6 +71,7 @@ export async function startDesktopApp(): Promise<void> {
   const daemonHost = new DesktopDaemonHost({
     expectedVersion: app.getVersion(),
     entryPath: paths.entryPath,
+    spaDir: paths.spaDir,
     forkProcess: (entryPath, env) => utilityProcess.fork(entryPath, [], { env, serviceName: 'DuckMap Daemon' }),
   })
 

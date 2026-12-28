@@ -2,6 +2,8 @@ node_modules/
 dist/
 dist-spa/
 dist-release/
+dist-stage/
+dist-desktop/
 lib/
 .turbo/
 *.tsbuildinfo
