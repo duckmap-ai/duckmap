@@ -7,7 +7,7 @@
  * Shared desktop-shell constants and strict loopback navigation guards.
  */
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { posix, win32 } from 'node:path'
 
 export const DESKTOP_APP_NAME = 'DuckMap'
 export const DESKTOP_RECOMMENDED_ELECTRON_VERSION = '45.8.2'
@@ -37,9 +37,9 @@ export function resolveCliInstallTarget(
   home: string = homedir(),
 ): CliInstallTarget {
   if (platform === 'win32') {
-    const localAppData = env.LOCALAPPDATA?.trim() || join(home, 'AppData', 'Local')
-    const binDir = join(localAppData, 'DuckMap', 'bin')
-    const wrapperPath = join(binDir, `${DESKTOP_CLI_COMMAND}.cmd`)
+    const localAppData = env.LOCALAPPDATA?.trim() || win32.join(home, 'AppData', 'Local')
+    const binDir = win32.join(localAppData, 'DuckMap', 'bin')
+    const wrapperPath = win32.join(binDir, `${DESKTOP_CLI_COMMAND}.cmd`)
     const pathEntries = (env.PATH ?? env.Path ?? '')
       .split(';')
       .map((entry) => entry.trim().replace(/[\\/]+$/, '').toLowerCase())
@@ -54,8 +54,8 @@ export function resolveCliInstallTarget(
     }
   }
 
-  const binDir = join(home, '.local', 'bin')
-  const wrapperPath = join(binDir, DESKTOP_CLI_COMMAND)
+  const binDir = posix.join(home, '.local', 'bin')
+  const wrapperPath = posix.join(binDir, DESKTOP_CLI_COMMAND)
   const pathEntries = (env.PATH ?? '')
     .split(':')
     .map((entry) => entry.trim().replace(/\/+$/, ''))

@@ -1,0 +1,56 @@
+name: Desktop Build (Windows Only)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'desktop-win-v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.29.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: 'pnpm'
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build, typecheck, and check purity
+        run: |
+          pnpm --filter @duckmap/adapter-desktop... --filter @duckmap/web-ui build
+          pnpm --filter @duckmap/adapter-desktop... --filter @duckmap/web-ui typecheck
+          pnpm run check:purity
+
+      - name: Run desktop shell unit tests
+        run: pnpm --filter @duckmap/adapter-desktop test
+
+      - name: Stage zero-workspace Electron package
+        run: node scripts/pack-desktop.mjs
+
+      - name: Install staged runtime and Electron dependencies
+        working-directory: packages/adapter-desktop/dist-stage
+        run: npm install --no-audit --no-fund
+
+      - name: Package Electron app (win-x64)
+        working-directory: packages/adapter-desktop/dist-stage
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win --x64 --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: duckmap-desktop-win-x64
+          path: packages/adapter-desktop/dist-desktop/*.exe
+          if-no-files-found: error
