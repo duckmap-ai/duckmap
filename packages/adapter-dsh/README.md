@@ -18,7 +18,9 @@
 ### Option 1: Install from npm
 
 ```bash
-npm install dsh-duckmap
+npm install dsh-duckmap@latest
+# or explicitly pin the hotfix release:
+npm install dsh-duckmap@0.4.1-patch.1
 ```
 
 ### Option 2: Install from a Local Release Tarball (`.tgz`)
@@ -26,10 +28,10 @@ npm install dsh-duckmap
 When testing a release candidate or offline bundle built via `pnpm run pack:dsh`:
 
 ```bash
-npm install ./dist-release/dsh-duckmap-0.4.1.tgz
+npm install ./dist-release/dsh-duckmap-0.4.1-patch.1.tgz
 ```
 
-Or unpack `dsh-duckmap-0.4.1.tgz`, run `npm install --omit=dev` inside the unpacked directory, and register it in DeepSeek Harness via **Plugins → Add plugin**, then restart DSH or start a new session.
+Or unpack `dsh-duckmap-0.4.1-patch.1.tgz`, run `npm install --omit=dev` inside the unpacked directory, and register it in DeepSeek Harness via **Plugins → Add plugin**, then restart DSH or start a new session.
 
 ### Option 3: Build from the DuckMap Monorepo
 
@@ -86,7 +88,7 @@ Configure DuckMap in **Settings → Plugins → DuckMap** (sensitive keys are st
 
 | Item | Requirement |
 | --- | --- |
-| Plugin version | `0.4.1` |
+| Plugin version | `0.4.1-patch.1` |
 | DeepSeek Harness (DSH) | `0.3.0-rc.5`+ & `0.4.0-rc.1` (Web / Desktop profiles with `webServer` service) |
 | Node.js | `^24.15.0 \|\| >=26.13.1` |
 | DuckDB runtime | `@duckdb/node-api` prebuilt binaries (no local C++ compilation) |
@@ -100,7 +102,7 @@ DuckMap is engineered as a multi-agent spatial workbench: Agents inspect local s
 No. Local files and databases are read directly on the DSH host by the local DuckDB engine. DuckMap has no cloud backend. Outbound requests occur only for map services you explicitly load (basemap tiles, online GIS services, geocoding, 3D Tiles) or if you explicitly opt in to anonymous telemetry.
 
 ### Is anonymous telemetry enabled by default?
-No. In `0.4.1`, anonymous telemetry is **strictly opt-in (off by default)**. Zero telemetry events are recorded or sent unless you explicitly enable it in **Settings → Plugins → DuckMap**, where you can also turn it off immediately or delete local identity records at any time.
+No. Since `0.4.1`, anonymous telemetry is **strictly opt-in (off by default)**. Zero telemetry events are recorded or sent unless you explicitly enable it in **Settings → Plugins → DuckMap**, where you can also turn it off immediately or delete local identity records at any time.
 
 ### Can I open legacy `.rgis` / `.rgisx` projects?
 Yes. DuckMap natively saves and opens `.dmap`, `.dmapkg`, and `.rgispkg` projects, and provides non-destructive read-only import for legacy `.rgis` and `.rgisx` files without modifying the source file.
@@ -109,6 +111,12 @@ Yes. DuckMap natively saves and opens `.dmap`, `.dmapkg`, and `.rgispkg` project
 No. Use `dsh-duckmap` for the native embedded DSH workbench, or `duckmap-mcp` when connecting external MCP clients. Running both in the same DSH profile is unsupported.
 
 ## Changelog
+
+### 0.4.1-patch.1
+
+- **Cordis 4.2.1 / 4.3.0 config schema fix** — Implemented the Standard Schema v1 (`~standard.validate`) contract on exported `Config`, fixing plugin load failures on DSH `0.3.0-rc.5` (Cordis 4.2.x) and `0.4.0-rc.1` (Cordis 4.3.x) while keeping `toJSON` absent so DuckMap's native settings card renders cleanly.
+- **Native `dsh-tools` JSON Schema compilation** — Compiled tool `parameters` and `output.schema` to raw JSON Schema accepted by `dsh-tools` (`assertSupportedJsonSchema` / `assertObjectJsonSchema` / `projectToolSchema`), ensuring full compatibility across all 68 `webgis_*` tools.
+- **Install / upgrade command** — Install or upgrade via `npm install dsh-duckmap@0.4.1-patch.1` or `npm install dsh-duckmap@latest`.
 
 ### 0.4.1
 

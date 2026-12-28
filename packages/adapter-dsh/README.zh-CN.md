@@ -18,7 +18,9 @@
 ### 方式一：从 npm 安装
 
 ```bash
-npm install dsh-duckmap
+npm install dsh-duckmap@latest
+# 或指定此修复版本：
+npm install dsh-duckmap@0.4.1-patch.1
 ```
 
 ### 方式二：安装本地发布压缩包（`.tgz`）
@@ -26,10 +28,10 @@ npm install dsh-duckmap
 用于验证 `pnpm run pack:dsh` 构建产出的本地发布包或离线环境安装：
 
 ```bash
-npm install ./dist-release/dsh-duckmap-0.4.1.tgz
+npm install ./dist-release/dsh-duckmap-0.4.1-patch.1.tgz
 ```
 
-也可解压 `dsh-duckmap-0.4.1.tgz`，在解压目录执行 `npm install --omit=dev`，随后在 DeepSeek Harness 中打开 **插件 → 添加插件** 选择该目录，重启 DSH 或新建会话生效。
+也可解压 `dsh-duckmap-0.4.1-patch.1.tgz`，在解压目录执行 `npm install --omit=dev`，随后在 DeepSeek Harness 中打开 **插件 → 添加插件** 选择该目录，重启 DSH 或新建会话生效。
 
 ### 方式三：从 DuckMap Monorepo 源码构建
 
@@ -86,7 +88,7 @@ pnpm run pack:dsh
 
 | 项目 | 要求 |
 | --- | --- |
-| 插件版本 | `0.4.1` |
+| 插件版本 | `0.4.1-patch.1` |
 | DeepSeek Harness（DSH） | `0.3.0-rc.5`+ 与 `0.4.0-rc.1`（Web / 桌面运行形态，依赖 `webServer` 服务） |
 | Node.js | `^24.15.0 \|\| >=26.13.1` |
 | DuckDB 运行时 | `@duckdb/node-api` 预编译平台绑定（无需本机 C++ 编译） |
@@ -100,7 +102,7 @@ DuckMap 从架构设计上就是多 Agent 空间分析工作台：Agent 负责�
 不会。本地文件与数据库均在 DSH 宿主机上由本地 DuckDB 引擎直接读取处理，DuckMap 没有任何云端后端。仅在你主动加载在线服务（底图瓦片、WMS/WMTS/OGC/ArcGIS、地理编码、3D Tiles）或主动开启匿名遥测时才会发起对应网络请求。
 
 ### 匿名遥测默认开启吗？如何管理？
-默认关闭。在 `0.4.1` 中，匿名遥测采用**严格 Opt-in（默认关闭）**策略，零后台静默采集与系统探测；仅当你在 **设置 → 插件 → DuckMap** 中显式开启后才会记录最小化匿名指标，并支持随时一键关闭与删除本地标识。
+默认关闭。自 `0.4.1` 起，匿名遥测采用**严格 Opt-in（默认关闭）**策略，零后台静默采集与系统探测；仅当你在 **设置 → 插件 → DuckMap** 中显式开启后才会记录最小化匿名指标，并支持随时一键关闭与删除本地标识。
 
 ### 旧版 `.rgis` / `.rgisx` 工程还能打开吗？
 可以。DuckMap 原生保存与打开 `.dmap`、`.dmapkg` 与 `.rgispkg` 工程，同时支持只读导入历史 `.rgis` / `.rgisx` 工程用于平滑迁移，绝不修改原文件。
@@ -109,6 +111,12 @@ DuckMap 从架构设计上就是多 Agent 空间分析工作台：Agent 负责�
 不能。DSH 内嵌工作台请仅启用原生插件 `dsh-duckmap`；外部 MCP 客户端接入请使用 `duckmap-mcp`。两者不可在同一 DSH Profile 中同时开启。
 
 ## 更新日志
+
+### 0.4.1-patch.1
+
+- **修复 Cordis 4.2.1 / 4.3.0 配置加载报错**——为插件导出的 `Config` 补齐 Standard Schema v1（`~standard.validate`）契约，修复 DSH `0.3.0-rc.5`（Cordis 4.2.x）与 `0.4.0-rc.1`（Cordis 4.3.x）加载插件时的校验报错，同时保持不暴露 `toJSON` 以避免与 DuckMap 原生设置卡片冲突。
+- **`dsh-tools` 原生 JSON Schema 兼容全量 68 个工具**——将全部 68 个 `webgis_*` 工具的 `parameters` 与 `output.schema` 编译归一化为 `dsh-tools` 原生 JSON Schema（通过 `assertSupportedJsonSchema`、`assertObjectJsonSchema` 与 `projectToolSchema` 校验）。
+- **安装与升级提示**——请使用 `npm install dsh-duckmap@0.4.1-patch.1` 或 `npm install dsh-duckmap@latest` 安装或升级到此修复版本。
 
 ### 0.4.1
 

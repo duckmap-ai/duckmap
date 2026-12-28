@@ -7,9 +7,9 @@
  * This file is part of duckmap and is licensed under the MIT License.
  * See the LICENSE file in the repository root for the full license text.
  *
- * 端到端独立发布包冒烟测试（dsh-duckmap-0.4.1.tgz）：
+ * 端到端独立发布包冒烟测试（dsh-duckmap-<version>.tgz）：
  * 1. 调用 scripts/pack-dsh-plugin.mjs 在隔离临时目录打包并解包验证：
- *    - package.json: name === 'dsh-duckmap'、version === '0.4.1'、零 workspace:*、零 @duckmap/*；
+ *    - package.json: name === 'dsh-duckmap'、version 与 packages/adapter-dsh/package.json 一致、零 workspace:*、零 @duckmap/*；
  *    - 严格白名单：精确 25 文件、assets/ 精确 12 文件、0 .cjs、0 .map、无 src/tests/mcp-bundle/；
  *    - cordis.patch.yml 仅声明 dsh-duckmap；
  *    - 客户端 8-chunk 与 12 资产通过 verifyDshBundle（含 8/8 VM 冒烟）；
@@ -49,9 +49,13 @@ import {
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const CORE_NODE_MODULES = join(REPO_ROOT, 'packages/core/node_modules')
+const ADAPTER_PKG_VERSION = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+).version
+const EXPECTED_TGZ_NAME = `dsh-duckmap-${ADAPTER_PKG_VERSION}.tgz`
 const part = (...chunks) => chunks.join('')
 
-test('pack-dsh-plugin.mjs produces a clean dsh-duckmap-0.4.1.tgz verified in isolated temp dir', () => {
+test(`pack-dsh-plugin.mjs produces a clean ${EXPECTED_TGZ_NAME} verified in isolated temp dir`, () => {
   const outDir = mkdtempSync(join(tmpdir(), 'duckmap-pack-dsh-out-'))
   const unpackDir = mkdtempSync(join(tmpdir(), 'duckmap-pack-dsh-unpack-'))
   try {
@@ -60,7 +64,7 @@ test('pack-dsh-plugin.mjs produces a clean dsh-duckmap-0.4.1.tgz verified in iso
       verify: true,
     })
 
-    assert.ok(packed.tgzPath.endsWith('dsh-duckmap-0.4.1.tgz'), `Unexpected tarball path: ${packed.tgzPath}`)
+    assert.ok(packed.tgzPath.endsWith(EXPECTED_TGZ_NAME), `Unexpected tarball path: ${packed.tgzPath}`)
     assert.ok(existsSync(packed.tgzPath), 'Tarball file should exist')
     assert.ok(packed.verifyResult?.ok, `Built-in verification should pass: ${packed.verifyResult?.errors?.join('; ')}`)
 
@@ -71,7 +75,7 @@ test('pack-dsh-plugin.mjs produces a clean dsh-duckmap-0.4.1.tgz verified in iso
 
     const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'))
     assert.equal(pkg.name, 'dsh-duckmap')
-    assert.equal(pkg.version, '0.4.1')
+    assert.equal(pkg.version, ADAPTER_PKG_VERSION)
     assert.equal(pkg.main, './dist/plugin.js')
     assert.equal(pkg.module, './dist/plugin.js')
     assert.equal(pkg.types, './dist/plugin.d.ts')
@@ -124,7 +128,7 @@ test('pack-dsh-plugin.mjs produces a clean dsh-duckmap-0.4.1.tgz verified in iso
     // 外部 verifyDshTarball API 复核
     const reverify = verifyDshTarball(packed.tgzPath, {
       expectedName: 'dsh-duckmap',
-      expectedVersion: '0.4.1',
+      expectedVersion: ADAPTER_PKG_VERSION,
       runHostLoadSmoke: true,
       runVmSmoke: true,
     })
@@ -319,7 +323,7 @@ console.log(JSON.stringify({
     assert.ok(mountSummary.skills.includes('gis-assistant'))
     assert.equal(mountSummary.assetStatus, 200)
     assert.equal(mountSummary.servedBytes, expectedGisBytes)
-    assert.equal(mountSummary.pluginVersion, '0.4.1')
+    assert.equal(mountSummary.pluginVersion, ADAPTER_PKG_VERSION)
   } finally {
     rmSync(outDir, { recursive: true, force: true })
     rmSync(unpackDir, { recursive: true, force: true })
