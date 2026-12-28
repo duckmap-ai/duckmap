@@ -1,0 +1,70 @@
+appId: app.duckmap.desktop
+productName: DuckMap
+copyright: Copyright © 2026 DuckMap Contributors
+directories:
+  output: dist-desktop
+  buildResources: build-resources
+
+files:
+  - dist/**/*
+  - package.json
+  - node_modules/**/*
+
+asar: true
+asarUnpack:
+  - "**/node_modules/@duckdb/**/*"
+  - "**/node_modules/duckdb/**/*"
+  - "**/*.node"
+  - "**/packages/web-ui/dist-spa/**/*"
+  - "**/packages/adapter-mcp/dist/**/*"
+  - "**/packages/skills/**/*"
+
+fileAssociations:
+  - ext: dmap
+    name: DuckMap Project
+    description: DuckMap Map Project File
+    role: Editor
+  - ext: dmapkg
+    name: DuckMap Package
+    description: DuckMap Portable Map Package
+    role: Editor
+  - ext: rgispkg
+    name: RGIS Package
+    description: Portable Map Package (Read-only)
+    role: Viewer
+
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  hardenedRuntime: true
+  gatekeeperAssess: false
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  category: Science
+  maintainer: DuckMap Contributors <support@duckmap.app>

@@ -1,0 +1,232 @@
+/**
+ * duckmap — Local-first DuckDB spatial analytics & AI map workbench
+ * Copyright (c) 2026 DuckMap Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  buildCliWrapperContent,
+  DesktopDaemonHost,
+  extractSupportedProjectPath,
+  installDesktopCli,
+  isAllowedWorkbenchUrl,
+  resolveCliInstallTarget,
+  uninstallDesktopCli,
+} from '../dist/index.js'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const PKG_ROOT = resolve(HERE, '..')
+
+function createMockProcess(pid = 4242) {
+  const emitter = new EventEmitter()
+  const sent = []
+  let killed = false
+  return {
+    pid,
+    sent,
+    get killed() { return killed },
+    postMessage(msg) { sent.push(msg) },
+    kill() {
+      killed = true
+      emitter.emit('exit', 1)
+      return true
+    },
+    emitMessage(msg) { emitter.emit('message', msg) },
+    emitExit(code = 0) { emitter.emit('exit', code) },
+    on(event, listener) { emitter.on(event, listener) },
+  }
+}
+
+test('resolveCliInstallTarget uses fixed ~/.local/bin/duckmap on POSIX and LocalAppData on Windows', () => {
+  const macMissing = resolveCliInstallTarget('darwin', { PATH: '/usr/bin:/bin' }, '/Users/alice')
+  assert.equal(macMissing.wrapperPath, '/Users/alice/.local/bin/duckmap')
+  assert.equal(macMissing.inPath, false)
+  assert.match(macMissing.pathHint ?? '', /\.local\/bin/)
+
+  const macPresent = resolveCliInstallTarget('darwin', { PATH: '/Users/alice/.local/bin:/usr/bin' }, '/Users/alice')
+  assert.equal(macPresent.inPath, true)
+  assert.equal(macPresent.pathHint, undefined)
+
+  const win = resolveCliInstallTarget('win32', { LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local', PATH: 'C:\\Windows' }, 'C:\\Users\\Alice')
+  assert.ok(win.wrapperPath.endsWith('DuckMap/bin/duckmap.cmd') || win.wrapperPath.endsWith('DuckMap\\bin\\duckmap.cmd'))
+  assert.equal(win.inPath, false)
+})
+
+test('buildCliWrapperContent runs ELECTRON_RUN_AS_NODE=1 and escapes spaces/quotes', () => {
+  const posix = buildCliWrapperContent({
+    platform: 'darwin',
+    electronBinaryPath: "/Applications/DuckMap's App.app/Contents/MacOS/DuckMap",
+    cliScriptPath: '/Applications/DuckMap App/duckmap-cli.js',
+  })
+  assert.match(posix, /^#!\/usr\/bin\/env sh\n/)
+  assert.match(posix, /ELECTRON_RUN_AS_NODE=1 exec '/)
+  assert.match(posix, /DuckMap'\\''s App\.app/)
+  assert.match(posix, /"\$@"\n$/)
+
+  const win = buildCliWrapperContent({
+    platform: 'win32',
+    electronBinaryPath: 'C:\\Program Files\\DuckMap\\DuckMap.exe',
+    cliScriptPath: 'C:\\Program Files\\DuckMap\\resources\\duckmap-cli.js',
+  })
+  assert.match(win, /@echo off\r\n/)
+  assert.match(win, /set "ELECTRON_RUN_AS_NODE=1"/)
+  assert.match(win, /%\*\r\n$/)
+})
+
+test('installDesktopCli writes atomically with 0755 on POSIX and uninstallDesktopCli removes it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'duckmap-desktop-cli-'))
+  try {
+    const cli = join(dir, 'duckmap-cli.js')
+    writeFileSync(cli, 'console.log("ok")\n', 'utf8')
+    const home = join(dir, 'home')
+
+    const missing = await installDesktopCli({
+      electronBinaryPath: '/bin/echo',
+      cliScriptPath: join(dir, 'missing.js'),
+      platform: 'darwin',
+      home,
+    })
+    assert.equal(missing.ok, false)
+
+    const installed = await installDesktopCli({
+      electronBinaryPath: '/bin/echo',
+      cliScriptPath: cli,
+      platform: 'darwin',
+      env: { PATH: `${home}/.local/bin:/usr/bin` },
+      home,
+    })
+    assert.equal(installed.ok, true)
+    assert.equal(installed.target.inPath, true)
+    assert.equal(existsSync(installed.installedPath), true)
+    if (process.platform !== 'win32') {
+      const mode = statSync(installed.installedPath).mode & 0o777
+      assert.equal(mode, 0o755)
+    }
+
+    const removed = await uninstallDesktopCli({ platform: 'darwin', home })
+    assert.equal(removed.ok, true)
+    assert.equal(removed.removed, true)
+    assert.equal(existsSync(installed.installedPath), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('isAllowedWorkbenchUrl enforces loopback origin and optional port match', () => {
+  assert.equal(isAllowedWorkbenchUrl('http://127.0.0.1:18920/?session=s1', 18920), true)
+  assert.equal(isAllowedWorkbenchUrl('http://localhost:18920/', 18920), true)
+  assert.equal(isAllowedWorkbenchUrl('http://127.0.0.1:18921/', 18920), false)
+  assert.equal(isAllowedWorkbenchUrl('https://127.0.0.1:18920/', 18920), false)
+  assert.equal(isAllowedWorkbenchUrl('https://example.com/', 18920), false)
+  assert.equal(isAllowedWorkbenchUrl('file:///etc/passwd', 18920), false)
+  assert.equal(isAllowedWorkbenchUrl('not-a-url', 18920), false)
+})
+
+test('extractSupportedProjectPath filters supported extensions and ignores flags', () => {
+  assert.equal(extractSupportedProjectPath(['--flag', '/data/city.dmap']), '/data/city.dmap')
+  assert.equal(extractSupportedProjectPath(['/data/pack.DMAPKG']), '/data/pack.DMAPKG')
+  assert.equal(extractSupportedProjectPath(['/data/legacy.rgispkg']), '/data/legacy.rgispkg')
+  assert.equal(extractSupportedProjectPath(['--session', '/data/notes.txt']), null)
+})
+
+test('DesktopDaemonHost reuses a compatible healthy daemon without spawning or killing it', async () => {
+  let forks = 0
+  const host = new DesktopDaemonHost({
+    expectedVersion: '0.4.1',
+    dataDir: '/tmp/duckmap-test-reuse',
+    entryPath: '/tmp/daemon-entry.js',
+    readDiscovery: async () => ({
+      version: '0.4.1',
+      instanceId: 'inst-1',
+      pid: 999,
+      port: 18925,
+      token: 'tok',
+      startedAt: Date.now(),
+    }),
+    probe: async () => true,
+    forkProcess: () => {
+      forks += 1
+      return createMockProcess()
+    },
+  })
+
+  const status = await host.ensureStarted()
+  assert.equal(status.mode, 'reused')
+  assert.equal(status.port, 18925)
+  assert.equal(forks, 0)
+  await host.stop()
+  assert.equal(host.getStatus(), null)
+})
+
+test('DesktopDaemonHost spawns managed daemon, restarts once on crash, and shuts down cleanly', async () => {
+  const procs = []
+  const host = new DesktopDaemonHost({
+    expectedVersion: '0.4.1',
+    dataDir: '/tmp/duckmap-test-managed',
+    entryPath: '/tmp/daemon-entry.js',
+    readDiscovery: async () => ({
+      version: '0.4.0', // version mismatch forces managed spawn
+      instanceId: 'old',
+      pid: 123,
+      port: 18920,
+      token: 'tok',
+      startedAt: Date.now(),
+    }),
+    probe: async () => true,
+    maxAutoRestarts: 1,
+    forkProcess: () => {
+      const p = createMockProcess(5000 + procs.length)
+      procs.push(p)
+      queueMicrotask(() => {
+        p.emitMessage({
+          type: 'ready',
+          port: 18930 + procs.length,
+          url: `http://127.0.0.1:${18930 + procs.length}/`,
+          instanceId: `inst-${procs.length}`,
+          version: '0.4.1',
+          pid: p.pid,
+        })
+      })
+      return p
+    },
+  })
+
+  const started = await host.ensureStarted()
+  assert.equal(started.mode, 'managed')
+  assert.equal(procs.length, 1)
+
+  // Simulate unexpected crash -> triggers single auto-restart
+  procs[0].emitExit(137)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(procs.length, 2)
+  assert.equal(host.getStatus()?.restarts, 1)
+
+  // Graceful stop sends shutdown IPC and waits for exit
+  const stopPromise = host.stop()
+  assert.deepEqual(procs[1].sent, [{ type: 'shutdown' }])
+  procs[1].emitExit(0)
+  await stopPromise
+  assert.equal(host.getStatus(), null)
+})
+
+test('electron-builder.yml configures simultaneous macOS/Windows/Linux targets, asarUnpack, and file associations', () => {
+  const yml = readFileSync(join(PKG_ROOT, 'electron-builder.yml'), 'utf8')
+  assert.match(yml, /appId:\s*app\.duckmap\.desktop/)
+  assert.match(yml, /@duckdb/)
+  assert.match(yml, /packages\/web-ui\/dist-spa/)
+  assert.match(yml, /packages\/adapter-mcp\/dist/)
+  assert.match(yml, /ext:\s*dmap/)
+  assert.match(yml, /ext:\s*dmapkg/)
+  assert.match(yml, /ext:\s*rgispkg/)
+  assert.match(yml, /target:\s*dmg/)
+  assert.match(yml, /target:\s*nsis/)
+  assert.match(yml, /target:\s*AppImage/)
+  assert.match(yml, /target:\s*deb/)
+})

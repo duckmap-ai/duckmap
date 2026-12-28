@@ -192,6 +192,19 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/adapter-desktop:
+    dependencies:
+      '@duckmap/core':
+        specifier: workspace:*
+        version: link:../core
+      duckmap-mcp:
+        specifier: workspace:*
+        version: link:../adapter-mcp
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.5
+
   packages/adapter-dsh:
     dependencies:
       '@duckmap/core':

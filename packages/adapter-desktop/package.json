@@ -1,0 +1,36 @@
+{
+  "name": "@duckmap/adapter-desktop",
+  "version": "0.4.1",
+  "description": "DuckMap lightweight Electron desktop shell hosting the shared local DuckDB daemon, workbench window, tray, .dmap file associations, and zero-Node CLI installer.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./cli-installer": {
+      "types": "./dist/cli-installer.d.ts",
+      "default": "./dist/cli-installer.js"
+    },
+    "./daemon-host": {
+      "types": "./dist/daemon-host.d.ts",
+      "default": "./dist/daemon-host.js"
+    }
+  },
+  "dependencies": {
+    "@duckmap/core": "workspace:*",
+    "duckmap-mcp": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"tests/*.test.mjs\""
+  }
+}

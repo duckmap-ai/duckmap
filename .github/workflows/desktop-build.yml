@@ -1,0 +1,66 @@
+name: Desktop Build (macOS + Windows + Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'desktop-v*'
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: mac
+            arch: arm64
+          - os: macos-latest
+            target: mac
+            arch: x64
+          - os: windows-latest
+            target: win
+            arch: x64
+          - os: ubuntu-latest
+            target: linux
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.29.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace
+        run: pnpm run build && pnpm run typecheck && pnpm run check:purity
+
+      - name: Run desktop shell unit tests
+        run: pnpm --filter @duckmap/adapter-desktop test
+
+      - name: Package Electron app (${{ matrix.target }}-${{ matrix.arch }})
+        working-directory: packages/adapter-desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          pnpm add -D --save-exact electron@45.8.2 electron-builder@26.0.12
+          npx electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: duckmap-desktop-${{ matrix.target }}-${{ matrix.arch }}
+          path: |
+            packages/adapter-desktop/dist-desktop/*.dmg
+            packages/adapter-desktop/dist-desktop/*.zip
+            packages/adapter-desktop/dist-desktop/*.exe
+            packages/adapter-desktop/dist-desktop/*.AppImage
+            packages/adapter-desktop/dist-desktop/*.deb
+          if-no-files-found: warn
