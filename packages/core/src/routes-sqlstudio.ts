@@ -539,9 +539,15 @@ export const handleSqlStudioDatabasesAttach: RouteHandler = async (req, res, _u,
   const body = await readJsonObject(req, res, STUDIO_MAX_MOUNT_BODY_BYTES)
   if (!body) return
   try {
+    const path = optStr(body.path)
+    const url = optStr(body.url)
+    const alias = optStr(body.alias)
+    const cwdHint = optStr(body.cwdHint)
     const out = await api.sqlStudio.attachDatabase(sessionKey(sessionId), {
-      path: typeof body.path === 'string' ? body.path : '',
-      ...(optStr(body.cwdHint) ? { cwdHint: optStr(body.cwdHint) } : {}),
+      ...(path ? { path } : {}),
+      ...(url ? { url } : {}),
+      ...(alias ? { alias } : {}),
+      ...(cwdHint ? { cwdHint } : {}),
     })
     json(res, localizeStudioPayload({ ok: true, ...out }, requestLocale(req)))
   } catch (err) {

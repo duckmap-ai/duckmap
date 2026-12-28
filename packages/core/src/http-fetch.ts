@@ -36,14 +36,46 @@ export class FetchDataError extends Error {
   }
 }
 
+/** 剥离 URL.hostname 中 IPv6 字面量外层的方括号（如 `[::1]` → `::1`）。 */
+function stripIpv6Brackets(host: string): string {
+  const trimmed = host.trim()
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) return trimmed.slice(1, -1)
+  return trimmed
+}
+
+/** 将 IPv4-mapped IPv6 的十六进制后两段（如 `7f00:1`）转为点分 IPv4（`127.0.0.1`）。 */
+function decodeHexIpv4Pair(tail: string): string | null {
+  const parts = tail.split(':')
+  if (parts.length !== 2) return null
+  const hi = Number.parseInt(parts[0]!, 16)
+  const lo = Number.parseInt(parts[1]!, 16)
+  if (!Number.isInteger(hi) || !Number.isInteger(lo) || hi < 0 || hi > 0xffff || lo < 0 || lo > 0xffff) return null
+  if (!/^[0-9a-f]{1,4}$/i.test(parts[0]!) || !/^[0-9a-f]{1,4}$/i.test(parts[1]!)) return null
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`
+}
+
 /**
  * 某 IP 地址是否属于不可访问范围（内网/回环/链路本地/保留/组播）。
- * 支持 IPv4、IPv6、IPv4-mapped IPv6（::ffff:a.b.c.d）。
+ * 支持 IPv4、IPv6、IPv4-mapped IPv6（`::ffff:a.b.c.d` 与十六进制 `::ffff:7f00:1`）及 NAT64（`64:ff9b::/96`）。
  */
-export function isBlockedIp(ip: string): boolean {
-  if (ip.startsWith('::ffff:')) return isBlockedIp(ip.slice(7))
-  if (ip === '::1' || ip === '::') return true
-  if (ip.startsWith('fe80:') || ip.startsWith('fe9:') || ip.startsWith('fea:') || ip.startsWith('feb:')) return true
+export function isBlockedIp(rawIp: string): boolean {
+  const ip = stripIpv6Brackets(rawIp).toLowerCase()
+  if (!ip) return true
+  if (ip.startsWith('::ffff:')) {
+    const tail = ip.slice(7)
+    if (tail.includes('.')) return isBlockedIp(tail)
+    const mapped = decodeHexIpv4Pair(tail)
+    return mapped ? isBlockedIp(mapped) : true
+  }
+  if (ip.startsWith('64:ff9b::') || ip.startsWith('64:ff9b:1::')) {
+    const tail = ip.slice(ip.lastIndexOf('::') + 2)
+    if (tail.includes('.')) return isBlockedIp(tail)
+    const mapped = decodeHexIpv4Pair(tail)
+    return mapped ? isBlockedIp(mapped) : true
+  }
+  if (ip === '::1' || ip === '::' || ip === '0:0:0:0:0:0:0:1' || ip === '0:0:0:0:0:0:0:0') return true
+  if (ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')) return true
+  if (ip.startsWith('ff')) return true
   if (/^f[cd][0-9a-f]/i.test(ip)) return true
   if (ip.includes('.')) {
     // IPv4 点分；IPv6 未命中上述范围（公网）放行
@@ -66,20 +98,21 @@ export function isBlockedIp(ip: string): boolean {
   return false
 }
 
-/** 校验目标主机可访问：IP 字面量直接判黑名单；主机名解析后逐 IP 判黑名单。 */
+/** 校验目标主机可访问：IP 字面量（含带方括号 IPv6）直接判黑名单；主机名解析后逐 IP 判黑名单。 */
 export async function assertPublicHost(hostname: string): Promise<void> {
-  const ipKind = isIP(hostname)
+  const normalized = stripIpv6Brackets(hostname)
+  const ipKind = isIP(normalized)
   if (ipKind !== 0) {
-    if (isBlockedIp(hostname)) throw new FetchDataError('SSRF_BLOCKED', `目标地址被拒绝（内网/回环地址 ${hostname}）`)
+    if (isBlockedIp(normalized)) throw new FetchDataError('SSRF_BLOCKED', `目标地址被拒绝（内网/回环地址 ${normalized}）`)
     return
   }
   let addrs: Array<{ address: string }>
   try {
-    addrs = await dns.lookup(hostname, { all: true, verbatim: true })
+    addrs = await dns.lookup(normalized, { all: true, verbatim: true })
   } catch {
-    throw new FetchDataError('DNS_ERROR', `域名解析失败: ${hostname}`)
+    throw new FetchDataError('DNS_ERROR', `域名解析失败: ${normalized}`)
   }
-  if (addrs.length === 0) throw new FetchDataError('DNS_ERROR', `域名解析失败: ${hostname}`)
+  if (addrs.length === 0) throw new FetchDataError('DNS_ERROR', `域名解析失败: ${normalized}`)
   for (const { address } of addrs) {
     if (isBlockedIp(address)) throw new FetchDataError('SSRF_BLOCKED', `目标地址被拒绝（内网/回环地址 ${address}）`)
   }
@@ -253,4 +286,243 @@ export async function fetchData(url: string, opts: FetchDataOptions): Promise<Fe
     }
   }
   throw new FetchDataError('REDIRECT', `重定向超过 ${MAX_REDIRECTS} 跳`)
+}
+
+export interface PreflightRemoteFileOptions {
+  /** 是否仅允许 https 协议（默认 true）。 */
+  httpsOnly?: boolean
+  /** 最大重定向跳数（默认 MAX_REDIRECTS = 3）。 */
+  maxRedirects?: number
+  /** 单跳超时毫秒数（默认 10000）。 */
+  timeoutMs?: number
+  /** 流式读取的头部字节数（默认 16），读满后立即 cancel 响应体。 */
+  peekBytes?: number
+  /** 仅允许的文件后缀（小写，如 ['.duckdb', '.ddb']；仅校验初始 URL path，避免误杀 CDN/GitHub Releases 重定向后的签名 Blob 路径）。 */
+  allowedExtensions?: readonly string[]
+  /** 拒绝的响应 Content-Type（默认拒绝 HTML/XML/JSON 错误页）。 */
+  rejectedContentTypes?: readonly string[]
+  /** 是否要求服务端具备 Range 随机读能力（206 或 200 且带 accept-ranges: bytes / content-length）。 */
+  requireRangeSupport?: boolean
+  /** 单元测试可注入的 fetch 实现。 */
+  fetchImpl?: typeof fetch
+  /** 单元测试可注入的主机公网校验实现（默认 assertPublicHost）。 */
+  resolveHost?: (hostname: string) => Promise<void>
+}
+
+export interface PreflightRemoteFileResult {
+  /** 规范化后的用户输入 URL（保留 query，剥离 fragment）。 */
+  inputUrl: string
+  /** 重定向追踪并逐跳校验后的最终 URL（剥离 fragment）。 */
+  finalUrl: string
+  /** 展示/日志用脱敏 URL（仅 origin + pathname，剥离 query 与 fragment）。 */
+  displayUrl: string
+  status: number
+  contentType: string
+  acceptRanges: string
+  contentLength: number | null
+  contentRange: string
+  /** 至多读取 peekBytes 的文件头部字节。 */
+  headBytes: Buffer
+  redirected: boolean
+  hasInputQuery: boolean
+  hasFinalQuery: boolean
+}
+
+const DEFAULT_REJECTED_BINARY_TYPES = [
+  'text/html',
+  'application/xhtml+xml',
+  'application/xml',
+  'text/xml',
+  'application/json',
+] as const
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/
+
+/**
+ * 远程二进制文件（如 .duckdb）轻量安全预检：
+ * - Range GET（bytes=0-15）优先，兼容 SigV4 GET 预签名与拒 HEAD 的 CDN；
+ * - 逐跳手动跟随重定向（≤maxRedirects），每跳校验协议、无凭据、无控制字符与公网 IP；
+ * - 流式仅读前 peekBytes 字节后立刻 `body.cancel()`，绝不将数 GB 响应体读入内存。
+ */
+export async function preflightRemoteFile(
+  rawUrl: string,
+  opts: PreflightRemoteFileOptions = {},
+): Promise<PreflightRemoteFileResult> {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : ''
+  if (!trimmed) throw new FetchDataError('INVALID_URL', '缺少远程数据库 URL')
+  if (trimmed.length > 2048) throw new FetchDataError('INVALID_URL', '远程 URL 超过 2048 字符上限')
+  if (CONTROL_CHARS_RE.test(trimmed) || /\s/.test(trimmed)) {
+    throw new FetchDataError('INVALID_URL', 'URL 包含非法控制字符或空白字符')
+  }
+
+  const httpsOnly = opts.httpsOnly !== false
+  const maxRedirects = opts.maxRedirects ?? MAX_REDIRECTS
+  const timeoutMs = opts.timeoutMs ?? 10_000
+  const peekBytes = Math.max(1, Math.min(opts.peekBytes ?? 16, 4096))
+  const fetchFn = opts.fetchImpl ?? fetch
+  const resolveHost = opts.resolveHost ?? assertPublicHost
+  const rejectedTypes = new Set((opts.rejectedContentTypes ?? DEFAULT_REJECTED_BINARY_TYPES).map((s) => s.toLowerCase()))
+
+  const parseCheckedUrl = (candidate: string, checkExt: boolean): URL => {
+    if (CONTROL_CHARS_RE.test(candidate)) throw new FetchDataError('INVALID_URL', 'URL 包含非法控制字符')
+    let u: URL
+    try {
+      u = new URL(candidate)
+    } catch {
+      throw new FetchDataError('INVALID_URL', 'URL 不合法')
+    }
+    if (httpsOnly ? u.protocol !== 'https:' : (u.protocol !== 'https:' && u.protocol !== 'http:')) {
+      throw new FetchDataError('INVALID_URL', httpsOnly ? '远程数据库仅支持 https:// URL' : '仅支持 http(s) URL')
+    }
+    if (u.username || u.password) {
+      throw new FetchDataError('INVALID_URL', '不支持在 URL 中携带用户名/密码')
+    }
+    u.hash = ''
+    if (checkExt && opts.allowedExtensions && opts.allowedExtensions.length > 0) {
+      const p = u.pathname.toLowerCase()
+      const matched = opts.allowedExtensions.some((ext) => p.endsWith(ext.toLowerCase()))
+      if (!matched) {
+        throw new FetchDataError(
+          'UNSUPPORTED_FILE_TYPE',
+          `不支持的远程文件类型（仅支持 ${opts.allowedExtensions.join(' / ')}）`,
+        )
+      }
+    }
+    return u
+  }
+
+  const initialUrl = parseCheckedUrl(trimmed, true)
+  const inputUrl = initialUrl.toString()
+  const displayUrl = `${initialUrl.origin}${initialUrl.pathname}`
+  const hasInputQuery = initialUrl.search.length > 0
+
+  let currentUrl = initialUrl
+  let redirected = false
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    await resolveHost(currentUrl.hostname)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    let res: Response
+    try {
+      res = await fetchFn(currentUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          Range: `bytes=0-${peekBytes - 1}`,
+        },
+      })
+    } catch (err) {
+      clearTimeout(timer)
+      if (controller.signal.aborted) {
+        throw new FetchDataError('TIMEOUT', `远程连接超时（>${timeoutMs}ms）`)
+      }
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new FetchDataError('NETWORK_ERROR', `网络请求失败: ${msg}`)
+    }
+
+    try {
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location')
+        await res.body?.cancel().catch(() => {})
+        if (!loc) throw new FetchDataError('REDIRECT', '重定向缺少 Location 头')
+        let resolvedNext: string
+        try {
+          resolvedNext = new URL(loc, currentUrl.toString()).toString()
+        } catch {
+          throw new FetchDataError('REDIRECT', '重定向 Location 不合法')
+        }
+        currentUrl = parseCheckedUrl(resolvedNext, false)
+        redirected = true
+        clearTimeout(timer)
+        continue
+      }
+
+      if (res.status === 416) {
+        await res.body?.cancel().catch(() => {})
+        throw new FetchDataError('HTTP_ERROR', '远程文件为空或范围无效（HTTP 416）', 416)
+      }
+      if (res.status !== 200 && res.status !== 206) {
+        await res.body?.cancel().catch(() => {})
+        throw new FetchDataError('HTTP_ERROR', `HTTP ${res.status} 获取失败`, res.status)
+      }
+
+      const contentType = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+      if (contentType && rejectedTypes.has(contentType)) {
+        await res.body?.cancel().catch(() => {})
+        if (HTML_TYPES.has(contentType)) {
+          throw new FetchDataError('HTML_REJECTED', `拒绝 HTML 响应（可能被重定向到登录页/错误页）: ${contentType}`)
+        }
+        throw new FetchDataError('CONTENT_TYPE', `不支持的响应类型: ${contentType}`)
+      }
+
+      const acceptRanges = (res.headers.get('accept-ranges') ?? '').trim().toLowerCase()
+      const contentRange = (res.headers.get('content-range') ?? '').trim()
+      const rawLen = res.headers.get('content-length')
+      const parsedLen = rawLen !== null && rawLen.trim() !== '' ? Number(rawLen) : Number.NaN
+      const contentLength = Number.isFinite(parsedLen) && parsedLen >= 0 ? parsedLen : null
+
+      if (opts.requireRangeSupport !== false && res.status === 200) {
+        const hasRangeHeader = acceptRanges.includes('bytes')
+        if (!hasRangeHeader && contentLength === null) {
+          await res.body?.cancel().catch(() => {})
+          throw new FetchDataError('REMOTE_RANGE_UNSUPPORTED', '服务器不支持 HTTP Range，无法按需读取远程 DuckDB')
+        }
+      }
+
+      // 仅流式读取至多 peekBytes 字节，立即 cancel 释放连接
+      let headBytes = Buffer.alloc(0)
+      const bodyAny = res.body as unknown as { getReader?: unknown } | null
+      if (res.body && typeof bodyAny?.getReader === 'function') {
+        const reader = res.body.getReader()
+        const parts: Buffer[] = []
+        let collected = 0
+        try {
+          while (collected < peekBytes) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (!value || value.byteLength === 0) continue
+            const need = peekBytes - collected
+            const slice = value.byteLength > need ? Buffer.from(value.subarray(0, need)) : Buffer.from(value)
+            parts.push(slice)
+            collected += slice.byteLength
+          }
+        } finally {
+          await reader.cancel().catch(() => {})
+        }
+        headBytes = Buffer.concat(parts, collected)
+      } else if (res.body) {
+        const buf = Buffer.from(await res.arrayBuffer())
+        headBytes = buf.subarray(0, peekBytes)
+      }
+
+      const finalUrl = currentUrl.toString()
+      return {
+        inputUrl,
+        finalUrl,
+        displayUrl,
+        status: res.status,
+        contentType,
+        acceptRanges,
+        contentLength,
+        contentRange,
+        headBytes,
+        redirected,
+        hasInputQuery,
+        hasFinalQuery: currentUrl.search.length > 0,
+      }
+    } catch (err) {
+      if (err instanceof FetchDataError) throw err
+      if (controller.signal.aborted) {
+        throw new FetchDataError('TIMEOUT', `远程连接超时（>${timeoutMs}ms）`)
+      }
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new FetchDataError('NETWORK_ERROR', `网络请求失败: ${msg}`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  throw new FetchDataError('REDIRECT', `重定向超过 ${maxRedirects} 跳`)
 }

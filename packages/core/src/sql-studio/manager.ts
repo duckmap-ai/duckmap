@@ -34,11 +34,13 @@ import { collectStudioQueryGuards, runStudioAfterExecuteHooks, runStudioBeforeEx
 import { listWorkspaceDir, resolveWorkspaceContext, type FsListResult } from './fs-browse.js'
 import { addWorkspaceMount, refreshMountEntry, releaseAllMounts, removeMountEntry, type MountRuntimeDeps } from './mounts.js'
 import {
+  attachRemoteDatabase,
   attachWorkspaceDatabase,
   detachWorkspaceDatabase,
   listCatalogAttachedDatabases,
   readDatabaseRegistry,
   refreshWorkspaceDatabase,
+  releaseAllSessionDatabases,
   saveMemoryDatabase,
   toCatalogAttachedDatabase,
   updatePersistedDatabases,
@@ -107,7 +109,7 @@ export interface SqlStudioManager {
   mountsAdd(sessionId: string, input: { path: string; sheet?: string; cwdHint?: string }): Promise<{ mounts: CatalogExternalItem[]; warnings?: string[] }>
   mountsRemove(sessionId: string, mountId: string): Promise<{ ok: true }>
   mountsRefresh(sessionId: string, mountId: string, cwdHint?: string): Promise<{ mount: CatalogExternalItem }>
-  attachDatabase(sessionId: string, input: { path: string; cwdHint?: string }): Promise<{ database: import('./types.js').CatalogAttachedDatabase; databases: import('./types.js').CatalogAttachedDatabase[]; warnings?: string[] }>
+  attachDatabase(sessionId: string, input: { path?: string; url?: string; alias?: string; cwdHint?: string }): Promise<{ database: import('./types.js').CatalogAttachedDatabase; databases: import('./types.js').CatalogAttachedDatabase[]; warnings?: string[] }>
   detachDatabase(sessionId: string, alias: string, cwdHint?: string): Promise<{ ok: true; databases: import('./types.js').CatalogAttachedDatabase[] }>
   refreshDatabase(sessionId: string, alias: string, cwdHint?: string): Promise<{ database: import('./types.js').CatalogAttachedDatabase; databases: import('./types.js').CatalogAttachedDatabase[]; warnings?: string[] }>
   saveDatabase(sessionId: string, input: { path: string; overwrite?: boolean; cwdHint?: string }): Promise<import('./types.js').StudioSaveDatabaseResult>
@@ -213,10 +215,22 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
     return true
   }
 
+  async function ensureHttpfsFor(session: StudioSession): Promise<boolean> {
+    if (deps.isAirGapped?.() === true) return false
+    const ok = await engine.ensureHttpfs()
+    if (!ok) return false
+    await session.conn.loadHttpfs().catch(() => false)
+    return true
+  }
+
   function databaseDeps(session: StudioSession): DatabaseRuntimeDeps {
     return {
       engine,
       ensureSqlite: () => ensureSqliteFor(session),
+      ensureHttpfs: () => ensureHttpfsFor(session),
+      ...(deps.isAirGapped ? { isAirGapped: deps.isAirGapped } : {}),
+      ...(deps.remoteFetch ? { remoteFetch: deps.remoteFetch } : {}),
+      ...(deps.remoteResolveHost ? { remoteResolveHost: deps.remoteResolveHost } : {}),
       now,
       sessionId: session.id,
       tmpRoot,
@@ -224,6 +238,7 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
   }
 
   const restoringDatabases = new Map<string, Promise<void>>()
+  const attachInflight = new Map<string, Promise<{ database: import('./types.js').CatalogAttachedDatabase; databases: import('./types.js').CatalogAttachedDatabase[]; warnings?: string[] }>>()
 
   async function workspaceRealRoot(sessionId: string, cwdHint?: string): Promise<{ root: string; realRoot: string } | null> {
     const root = await tryWorkDir(sessionId, cwdHint)
@@ -249,19 +264,36 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
       for (const rec of recs) {
         if (session.databases.has(rec.alias)) continue
         try {
-          const out = await attachWorkspaceDatabase(session, databaseDeps(session), { workspaceRoot: ws.root, path: rec.path }, { alias: rec.alias })
-          if (out.entry.status !== 'ready') {
-            // attach succeeded? keep; if existing alias collision error handled by catch
+          if (rec.sourceType === 'remote') {
+            await attachRemoteDatabase(
+              session,
+              databaseDeps(session),
+              { url: rec.path },
+              { alias: rec.alias, preflightTimeoutMs: 5_000, attachTimeoutMs: 12_000 },
+            )
+          } else {
+            await attachWorkspaceDatabase(
+              session,
+              databaseDeps(session),
+              { workspaceRoot: ws.root, path: rec.path },
+              { alias: rec.alias },
+            )
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
+          const isRemote = rec.sourceType === 'remote'
+          const remoteName = isRemote
+            ? (() => { try { return decodeURIComponent(new URL(rec.path).pathname.split('/').filter(Boolean).pop() ?? rec.alias) } catch { return rec.alias } })()
+            : (rec.path.split('/').pop() ?? rec.path)
           const entry: StudioAttachedDatabaseEntry = {
             id: rec.alias,
             alias: rec.alias,
-            name: rec.path.split('/').pop() ?? rec.path,
+            name: remoteName,
             kind: rec.kind,
-            filePath: rec.path,
+            sourceType: isRemote ? 'remote' : 'local',
+            filePath: isRemote ? '' : rec.path,
             realPath: '',
+            ...(isRemote ? { remoteUrl: rec.path, canonicalUrl: rec.path } : {}),
             readOnly: true,
             status: 'error',
             error: msg,
@@ -733,45 +765,108 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
     },
 
     async attachDatabase(sessionId, input) {
-      const session = await getOrCreateSession(sessionId)
-      const root = await requireWorkDir(sessionId, input?.cwdHint)
-      await ensureDatabasesRestored(session, sessionId, input?.cwdHint).catch(() => {})
-      await reserveMemoryNames(session, engine).catch(() => {})
-      const res = await attachWorkspaceDatabase(session, databaseDeps(session), {
-        workspaceRoot: root,
-        path: typeof input.path === 'string' ? input.path : '',
-      })
-      if (!res.existing) {
-        const ws = await workspaceRealRoot(sessionId, input?.cwdHint)
-        if (ws) {
-          await updatePersistedDatabases(deps.databasesFile, ws.realRoot, (recs) => [
-            ...recs.filter((r) => r.alias !== res.entry.alias && r.path !== res.entry.filePath),
-            { alias: res.entry.alias, path: res.entry.filePath, kind: res.entry.kind, readOnly: true },
-          ])
-        }
+      const pathVal = typeof input?.path === 'string' ? input.path.trim() : ''
+      const urlVal = typeof input?.url === 'string' ? input.url.trim() : ''
+      const aliasVal = typeof input?.alias === 'string' && input.alias.trim() ? input.alias.trim() : undefined
+      if (pathVal && urlVal) {
+        throw new StudioError('INVALID_ARGUMENT', 'path 与 url 不能同时提供，请二选一', 400)
       }
-      return {
-        database: toCatalogAttachedDatabase(res.entry),
-        databases: listCatalogAttachedDatabases(session),
-        ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
+      if (!pathVal && !urlVal) {
+        throw new StudioError('FILE_NOT_FOUND', '缺少数据库文件路径或远程 URL', 400)
+      }
+      const isRemote = Boolean(urlVal)
+      const dedupKey = `${sessionId}:${isRemote ? `url:${urlVal}` : `path:${pathVal}`}:${aliasVal ?? ''}`
+      const running = attachInflight.get(dedupKey)
+      if (running) return running
+
+      const task = (async () => {
+        const session = await getOrCreateSession(sessionId)
+        await ensureDatabasesRestored(session, sessionId, input?.cwdHint).catch(() => {})
+        await reserveMemoryNames(session, engine).catch(() => {})
+        if (isRemote) {
+          const res = await attachRemoteDatabase(
+            session,
+            databaseDeps(session),
+            { url: urlVal },
+            { ...(aliasVal ? { alias: aliasVal } : {}) },
+          )
+          if (!res.existing && res.persistable !== false && res.entry.canonicalUrl) {
+            const ws = await workspaceRealRoot(sessionId, input?.cwdHint)
+            if (ws) {
+              await updatePersistedDatabases(deps.databasesFile, ws.realRoot, (recs) => [
+                ...recs.filter((r) => r.alias !== res.entry.alias && r.path !== res.entry.canonicalUrl),
+                {
+                  alias: res.entry.alias,
+                  path: res.entry.canonicalUrl!,
+                  kind: 'duckdb',
+                  sourceType: 'remote',
+                  readOnly: true,
+                },
+              ])
+            }
+          }
+          return {
+            database: toCatalogAttachedDatabase(res.entry),
+            databases: listCatalogAttachedDatabases(session),
+            ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
+          }
+        }
+        const root = await requireWorkDir(sessionId, input?.cwdHint)
+        const res = await attachWorkspaceDatabase(
+          session,
+          databaseDeps(session),
+          { workspaceRoot: root, path: pathVal },
+          { ...(aliasVal ? { alias: aliasVal } : {}) },
+        )
+        if (!res.existing) {
+          const ws = await workspaceRealRoot(sessionId, input?.cwdHint)
+          if (ws) {
+            await updatePersistedDatabases(deps.databasesFile, ws.realRoot, (recs) => [
+              ...recs.filter((r) => r.alias !== res.entry.alias && r.path !== res.entry.filePath),
+              { alias: res.entry.alias, path: res.entry.filePath, kind: res.entry.kind, readOnly: true },
+            ])
+          }
+        }
+        return {
+          database: toCatalogAttachedDatabase(res.entry),
+          databases: listCatalogAttachedDatabases(session),
+          ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
+        }
+      })()
+
+      attachInflight.set(dedupKey, task)
+      try {
+        return await task
+      } finally {
+        attachInflight.delete(dedupKey)
       }
     },
 
     async detachDatabase(sessionId, alias, cwdHint) {
       const session = await getOrCreateSession(sessionId)
-      const root = await requireWorkDir(sessionId, cwdHint)
       await ensureDatabasesRestored(session, sessionId, cwdHint).catch(() => {})
-      const entry = await detachWorkspaceDatabase(session, typeof alias === 'string' ? alias : '')
-      try {
-        const realRoot = await fs.realpath(root)
-        await updatePersistedDatabases(deps.databasesFile, realRoot, (recs) => recs.filter((r) => r.alias !== entry.alias))
-      } catch { /* 持久化失败不阻断分离 / ignore persistence failure */ }
+      const raw = typeof alias === 'string' ? alias.trim() : ''
+      const existing = [...session.databases.values()].find((d) => d.alias === raw || d.id === raw)
+        ?? [...session.databases.values()].find((d) => d.alias.toLowerCase() === raw.toLowerCase())
+      if (!existing || (existing.sourceType ?? 'local') === 'local') {
+        // 兼容旧语义：本地库或未命中条目保持工作区解析（有工作区则同步清理持久化）
+        const ws = await workspaceRealRoot(sessionId, cwdHint)
+        if (!existing && !ws) {
+          throw new StudioError('DATABASE_NOT_FOUND', `未找到已附加数据库 "${raw}"`, 404)
+        }
+      }
+      const entry = await detachWorkspaceDatabase(session, engine, raw, session.id)
+      const ws = await workspaceRealRoot(sessionId, cwdHint)
+      if (ws) {
+        try {
+          await updatePersistedDatabases(deps.databasesFile, ws.realRoot, (recs) => recs.filter((r) => r.alias !== entry.alias))
+        } catch { /* 持久化失败不阻断分离 / ignore persistence failure */ }
+      }
       return { ok: true as const, databases: listCatalogAttachedDatabases(session) }
     },
 
     async refreshDatabase(sessionId, alias, cwdHint) {
       const session = await getOrCreateSession(sessionId)
-      await requireWorkDir(sessionId, cwdHint)
       await ensureDatabasesRestored(session, sessionId, cwdHint).catch(() => {})
       const res = await refreshWorkspaceDatabase(session, typeof alias === 'string' ? alias : '')
       return {
@@ -920,8 +1015,12 @@ export function createSqlStudioManager(deps: SqlStudioHostDeps): SqlStudioManage
       } catch {
         /* 忽略 */
       }
+      try {
+        await releaseAllSessionDatabases(session, engine, session.id)
+      } catch {
+        session.databases.clear()
+      }
       session.pinnedTables.clear()
-      session.databases.clear()
       session.services.clear()
       session.loadingServices.clear()
       try {

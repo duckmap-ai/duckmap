@@ -15,11 +15,11 @@
  * - `apps/studio`：Electron 主进程直接托管 `createDuckMapApp` + `@duckmap/web-ui/dist-spa`。
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   AMAP_VEC_TILES,
   emptyBasemapSchemesState,
@@ -32,7 +32,7 @@ import { applyDmapProjectToState, isDmapFileName, parseDmapProjectFromPath } fro
 import { createDataSourcesManager } from './datasources-manager.js'
 import { createDbManager } from './db-manager.js'
 import { registerDbTools } from './db-tools.js'
-import { getDuckDb } from './duckdb.js'
+import { getDuckDb, type OrphanSweepResult } from './duckdb.js'
 import { createFullTableAttrFilter } from './duckdb/attr-filter.js'
 import { summarizeFullField } from './duckdb/field-summary.js'
 import { ingestBigGeojson } from './duckdb/ingestion.js'
@@ -44,7 +44,7 @@ import { sweepDeadProcTempDirs, writeFileAtomic } from './fs-atomic.js'
 import { GeoJobRunner } from './geo-jobs.js'
 import { registerGeoTools } from './geo-tools.js'
 import { registerGisAssistantSkill, registerGisAssistantTools } from './gis-assistant-skill.js'
-import { resolveSessionWorkDirDetailed } from './host-workdir.js'
+import { isUnsafeDefaultWorkdir, resolveSessionWorkDirDetailed } from './host-workdir.js'
 import {
   handleHtmlPaneAsset,
   handleHtmlPaneClose,
@@ -185,8 +185,12 @@ import {
   DEFAULT_SNAPSHOT_MAX_AGE_MS,
   DEFAULT_SNAPSHOT_MAX_BYTES,
   DEFAULT_SNAPSHOT_MAX_COUNT,
+  deleteSessionMeta,
+  getSessionSnapshotPath,
   listSessionSnapshots,
+  loadSessionMeta,
   loadSessionSnapshot,
+  saveSessionMeta,
   saveSessionSnapshot,
   type SaveSessionSnapshotResult,
   type SessionSnapshotMeta,
@@ -199,8 +203,10 @@ import {
   isInsideWorkspaceMaps,
   isWorkspaceAutoSaveDisabled,
   listWorkspaceMaps,
+  readProjectFileBaseline,
   renameWorkspaceMap,
   resolveWorkspaceMapsDir,
+  setProjectFileBaseline,
   workspaceRelativePath,
   type AutoSaveWorkspaceMapResult,
   type BindProjectToWorkspaceResult,
@@ -274,6 +280,8 @@ export interface CreateDuckMapAppOptions {
   enablePixelTools?: boolean
   /** 可选多目录静态资产搜索链（按序优先于 `packages/core/assets/` 解析，严防路径穿越与 symlink 逃逸）。 */
   assetDirs?: readonly string[]
+  /** 后台孤儿内存表定时扫描间隔（毫秒；默认 5 分钟；传 0 关闭后台定时扫描但仍支持手动调用 sweepOrphanTables）。 */
+  orphanGcIntervalMs?: number
 }
 
 export interface DuckMapHealthSnapshot {
@@ -337,8 +345,12 @@ export interface DuckMapApp {
   listSnapshots(): Promise<SessionSnapshotMeta[]>
   /** 立即冲刷指定会话的工作空间自动保存（`<workdir>/maps/<name>.dmap`）。 */
   flushWorkspaceAutoSave(sessionId?: string, clientCwd?: string): Promise<AutoSaveWorkspaceMapResult>
+  /** 持久化指定会话的工作区与工程侧车元数据（`~/.duckmap/sessions/<id>.meta.json`）。 */
+  persistSessionMeta(sessionId: string): Promise<boolean>
   /** 清理指定会话的内存、Arrow 缓存、DuckDB 临时表、解压目录与本地文件令牌。 */
   disposeSession(sessionId: string): void
+  /** 执行一次 DuckDB `:memory:` 孤儿表回收（自动避让活跃会话图层、扩展声明表、已 pin 表与宽限期内新表）。 */
+  sweepOrphanTables(opts?: { graceMs?: number; dryRun?: boolean }): Promise<OrphanSweepResult>
   /** 按会话隔离的消息与诊断日志存储。 */
   readonly messages: SessionMessageStore
   /** 分析动作生命周期记录器（SQL Console / 空间大数据 → 消息中心）。 */
@@ -360,6 +372,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     defaultWorkerId: instanceId,
   })
   const sessionDehydrateMs = opts.sessionDehydrateMs ?? 30 * 60_000
+  const orphanGcIntervalMs = opts.orphanGcIntervalMs ?? 5 * 60_000
   const autoSaveDebounceMs = opts.autoSaveDebounceMs ?? 1200
   const snapshotMaxBytes = opts.snapshotMaxBytes ?? DEFAULT_SNAPSHOT_MAX_BYTES
   const snapshotMaxAgeMs = opts.snapshotMaxAgeMs ?? DEFAULT_SNAPSHOT_MAX_AGE_MS
@@ -497,6 +510,13 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
           ...(externalPath ? { externalPath } : {}),
         }
       }
+      if (result.saved) {
+        await persistSessionMeta(key).catch(() => {})
+      }
+      if (!result.saved && result.reason === 'conflict') {
+        notifyStateChanged(sessionId, { skipAutoSave: true })
+        return { ...result, workDir: result.workDir ?? workDir }
+      }
       return { ...result, workDir: result.workDir ?? workDir }
     })()
 
@@ -543,6 +563,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     st.projectFormat = null
     st.projectDocState = null
     st.autoSave = null
+    setProjectFileBaseline(st, null)
   }
 
   /**
@@ -608,7 +629,9 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       && existsSync(boundPath)
     if (boundInside && boundPath) {
       const relativePath = workspaceRelativePath(workDir, boundPath) ?? `maps/${basename(boundPath)}`
+      setProjectFileBaseline(st, await readProjectFileBaseline(boundPath))
       st.autoSave = { status: 'saved', updatedAt: Date.now(), relativePath }
+      await persistSessionMeta(key).catch(() => {})
       return {
         ok: true,
         saved: true,
@@ -629,13 +652,16 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         ? 'no-workspace'
         : result.reason === 'disabled'
           ? 'disabled'
-          : result.reason === 'error'
-            ? 'error'
-            : result.reason
+          : result.reason === 'conflict'
+            ? 'conflict'
+            : result.reason === 'error'
+              ? 'error'
+              : result.reason
     return {
       ok: true,
       saved: result.saved,
       reason,
+      ...(result.code ? { code: result.code } : {}),
       workDir: result.workDir ?? workDir,
       projectPath: st.projectPath ?? null,
       mapName: st.mapName ?? null,
@@ -646,7 +672,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     }
   }
 
-  const notifyStateChanged = (sessionId?: string, opts: { bumpRev?: boolean } = {}): number => {
+  const notifyStateChanged = (sessionId?: string, opts: { bumpRev?: boolean; skipAutoSave?: boolean } = {}): number => {
     const key = sessionId?.trim() || 'anon'
     const st = store.get(sessionId)
     const fp = stateFingerprint(st)
@@ -654,7 +680,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     if (!opts.bumpRev && !changed) return st.layersRev ?? 0
     sseStateHash.set(key, fp)
     st.layersRev = (st.layersRev ?? 0) + 1
-    if (hasAutoSaveableContent(st)) {
+    if (!opts.skipAutoSave && hasAutoSaveableContent(st)) {
       scheduleWorkspaceAutoSave(sessionId)
     }
     const clients = sseClients.get(key)
@@ -758,6 +784,8 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     stateFor,
     tmpRoot: join(procTempRoot, 'sql-studio'),
     databasesFile,
+    // 注意：必须用延迟闭包，避免 app.ts 前置初始化处早于下方 const isAirGappedNow 触发 TDZ
+    isAirGapped: () => isAirGappedNow(),
     sessionWorkDir: async (sid, hint) => {
       // 优先使用显式 cwdHint；缺省时复用本会话最近一次请求携带的 cwd（x-webgis-cwd / ?cwd=），
       // 避免 SQL Console 等未把 cwd 放进 body 的请求在动态工作区模式下误报“当前会话没有可用的工作区目录”。
@@ -1236,12 +1264,15 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         try {
           const clientCwd = headerString(req, 'x-webgis-cwd') || url.searchParams.get('cwd')?.trim()
           const workDir = await runtime.workspace.resolveWorkdir(sid, clientCwd)
+          const canBindWorkdir = typeof runtime.workspace.setSessionWorkdirWithSource === 'function'
+            || typeof runtime.workspace.setSessionWorkdir === 'function'
           const maps = workDir ? await listWorkspaceMaps(workDir, state.projectPath) : []
           json(res, {
             ok: true,
             workDir: workDir ?? null,
             mapsDir: workDir ? resolveWorkspaceMapsDir(workDir) : null,
             workspaceAvailable: Boolean(workDir),
+            canBindWorkdir,
             mapName: state.mapName ?? null,
             projectPath: state.projectPath ?? null,
             autoSave: state.autoSave ?? null,
@@ -1257,8 +1288,10 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       void (async () => {
         try {
           const raw = await readBody(req, 64 * 1024)
-          const body = JSON.parse(raw || '{}') as { action?: unknown; path?: unknown; name?: unknown; clientCwd?: unknown }
+          const body = JSON.parse(raw || '{}') as { action?: unknown; path?: unknown; name?: unknown; clientCwd?: unknown; dir?: unknown }
           const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : ''
+          const canBindWorkdir = typeof runtime.workspace.setSessionWorkdirWithSource === 'function'
+            || typeof runtime.workspace.setSessionWorkdir === 'function'
           const clientCwd = headerString(req, 'x-webgis-cwd')
             || url.searchParams.get('cwd')?.trim()
             || (typeof body.clientCwd === 'string' ? body.clientCwd.trim() : undefined)
@@ -1276,6 +1309,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               workDir: resolvedWorkDir,
               mapsDir: resolvedWorkDir ? resolveWorkspaceMapsDir(resolvedWorkDir) : null,
               workspaceAvailable: Boolean(resolvedWorkDir),
+              canBindWorkdir,
               mapName: state.mapName ?? null,
               projectPath: state.projectPath ?? null,
               autoSave: state.autoSave ?? null,
@@ -1291,6 +1325,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
                 message: say(req, '当前会话没有可用的工作空间目录，地图仅保存在内存中，无法重命名工作区文件', 'No workspace directory is available for this session. The map is only in memory and workspace files cannot be renamed.'),
                 workDir: null,
                 mapsDir: null,
+                canBindWorkdir,
                 mapName: state.mapName ?? null,
                 projectPath: state.projectPath ?? null,
                 autoSave: state.autoSave ?? null,
@@ -1308,6 +1343,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
                   message: flushed.error || state.autoSave?.error || say(req, '保存到工作区失败，无法重命名', 'Failed to save to the workspace; cannot rename'),
                   workDir,
                   mapsDir: resolveWorkspaceMapsDir(workDir),
+                  canBindWorkdir,
                   mapName: state.mapName ?? null,
                   projectPath: state.projectPath ?? null,
                   autoSave: state.autoSave ?? null,
@@ -1316,13 +1352,15 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               }
             }
             const renamed = await renameWorkspaceMap(state, workDir, nextName, { sessionId: sid, messages })
-            notifyStateChanged(sid, { bumpRev: true })
+            if (sid) await persistSessionMeta(sid).catch(() => {})
+            notifyStateChanged(sid, { bumpRev: true, skipAutoSave: true })
             const maps = await listWorkspaceMaps(workDir, state.projectPath)
             return void json(res, {
               ...renamed,
               ok: true,
               workDir,
               mapsDir: resolveWorkspaceMapsDir(workDir),
+              canBindWorkdir,
               projectPath: state.projectPath ?? null,
               mapName: state.mapName ?? null,
               autoSave: state.autoSave ?? null,
@@ -1335,12 +1373,14 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               await flushWorkspaceAutoSave(sid, clientCwd).catch(() => {})
             }
             resetSessionToBlankMap(state)
+            if (sid) await persistSessionMeta(sid).catch(() => {})
             notifyStateChanged(sid, { bumpRev: true })
             const maps = workDir ? await listWorkspaceMaps(workDir, null) : []
             return void json(res, {
               ok: true,
               workDir: workDir ?? null,
               mapsDir: workDir ? resolveWorkspaceMapsDir(workDir) : null,
+              canBindWorkdir,
               mapName: null,
               projectPath: null,
               autoSave: null,
@@ -1357,6 +1397,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
                 workDir: null,
                 mapsDir: null,
                 workspaceAvailable: false,
+                canBindWorkdir,
                 mapName: state.mapName ?? null,
                 projectPath: state.projectPath ?? null,
                 autoSave: state.autoSave ?? null,
@@ -1392,6 +1433,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
                 workDir,
                 mapsDir,
                 workspaceAvailable: true,
+                canBindWorkdir,
                 mapName: state.mapName ?? null,
                 projectPath: state.projectPath ?? null,
                 autoSave: state.autoSave ?? null,
@@ -1411,6 +1453,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
                   workDir,
                   mapsDir,
                   workspaceAvailable: true,
+                  canBindWorkdir,
                   mapName: state.mapName ?? null,
                   projectPath: state.projectPath ?? null,
                   autoSave: state.autoSave ?? null,
@@ -1435,6 +1478,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
             const deletedMapName = state.mapName ?? basename(boundPath).replace(/\.dmap$/i, '')
             const deletedRelativePath = workspaceRelativePath(workDir, boundPath) ?? `maps/${basename(boundPath)}`
             resetSessionToBlankMap(state)
+            if (sid) await persistSessionMeta(sid).catch(() => {})
             notifyStateChanged(sid, { bumpRev: true })
             const maps = await listWorkspaceMaps(workDir, null)
             return void json(res, {
@@ -1447,6 +1491,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               workDir,
               mapsDir,
               workspaceAvailable: true,
+              canBindWorkdir,
               mapName: null,
               projectPath: null,
               autoSave: null,
@@ -1462,6 +1507,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
                 message: say(req, '当前会话没有可用的工作空间目录，无法打开工作区地图', 'No workspace directory is available for this session; cannot open workspace maps.'),
                 workDir: null,
                 mapsDir: null,
+                canBindWorkdir,
                 mapName: state.mapName ?? null,
                 projectPath: state.projectPath ?? null,
                 autoSave: state.autoSave ?? null,
@@ -1502,16 +1548,112 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
               : applied
             await restoreMessagesFromSidecar(messages, sid, resolvedTarget, messagesLocaleOf(sid)).catch(() => {})
             const relativePath = workspaceRelativePath(workDir, resolvedTarget) ?? `maps/${basename(resolvedTarget)}`
+            setProjectFileBaseline(state, await readProjectFileBaseline(resolvedTarget))
             state.autoSave = { status: 'saved', updatedAt: Date.now(), relativePath }
-            notifyStateChanged(sid, { bumpRev: true })
+            if (sid) await persistSessionMeta(sid).catch(() => {})
+            notifyStateChanged(sid, { bumpRev: true, skipAutoSave: true })
             const maps = await listWorkspaceMaps(workDir, state.projectPath)
             return void json(res, {
               ok: true,
               workDir,
               mapsDir,
+              canBindWorkdir,
               ...localizedApplied,
               projectPath: state.projectPath,
               autoSave: state.autoSave,
+              maps,
+            })
+          }
+
+          if (action === 'bind_workdir') {
+            if (!canBindWorkdir) {
+              return void fail(
+                req,
+                res,
+                400,
+                'WORKDIR_BIND_UNSUPPORTED',
+                '当前运行环境不支持从工作台绑定工作区目录',
+                'Binding a workspace directory from the workbench is not supported in this runtime',
+              )
+            }
+            const dirRaw = typeof body.dir === 'string' ? body.dir.trim() : ''
+            const invalidWorkdir = (zh: string, en: string): void =>
+              fail(req, res, 400, 'INVALID_WORKDIR', zh, en)
+            if (!dirRaw) {
+              return invalidWorkdir('请提供工作区目录的绝对路径', 'Please provide an absolute path for the workspace directory')
+            }
+            if (!isAbsolute(dirRaw) && !/^[a-zA-Z]:[\\/]/.test(dirRaw)) {
+              return invalidWorkdir('工作区目录必须是绝对路径', 'The workspace directory must be an absolute path')
+            }
+            let resolvedDir: string
+            try {
+              resolvedDir = resolve(dirRaw)
+            } catch {
+              return invalidWorkdir('工作区目录路径无效', 'The workspace directory path is invalid')
+            }
+            if (isUnsafeDefaultWorkdir(resolvedDir)) {
+              return invalidWorkdir(
+                '不能将根目录、用户主目录、临时目录或内部状态目录绑定为工作区',
+                'The root directory, home directory, temp directory, or internal state directories cannot be bound as a workspace',
+              )
+            }
+            let isDirectory = false
+            try {
+              isDirectory = existsSync(resolvedDir) && statSync(resolvedDir).isDirectory()
+            } catch {
+              isDirectory = false
+            }
+            if (!isDirectory) {
+              return invalidWorkdir('工作区目录不存在或不是文件夹', 'The workspace directory does not exist or is not a folder')
+            }
+            let realDir: string
+            try {
+              realDir = realpathSync(resolvedDir)
+            } catch {
+              return invalidWorkdir('无法解析工作区目录的真实路径', 'Unable to resolve the real path of the workspace directory')
+            }
+            if (isUnsafeDefaultWorkdir(realDir)) {
+              return invalidWorkdir(
+                '该目录指向不安全的系统或内部路径，不能绑定为工作区',
+                'This directory resolves to an unsafe system or internal path and cannot be bound as a workspace',
+              )
+            }
+
+            if (typeof runtime.workspace.setSessionWorkdirWithSource === 'function') {
+              runtime.workspace.setSessionWorkdirWithSource(sid, resolvedDir, 'session-explicit')
+            } else if (typeof runtime.workspace.setSessionWorkdir === 'function') {
+              runtime.workspace.setSessionWorkdir(sid, resolvedDir)
+            }
+            const key = sid?.trim() || 'anon'
+            autoSavePendingCwd.delete(key)
+            if (state.projectPath) {
+              const oldProjectPath = resolve(state.projectPath)
+              if (!isInsideWorkspaceMaps(resolvedDir, oldProjectPath)) {
+                state.projectPath = null
+                state.projectFormat = null
+                setProjectFileBaseline(state, null)
+              }
+            }
+            if (state.autoSave?.status === 'no-workspace') {
+              state.autoSave = null
+            }
+            await persistSessionMeta(key).catch(() => {})
+            if (hasAutoSaveableContent(state)) {
+              await flushWorkspaceAutoSave(sid).catch(() => {})
+            } else {
+              notifyStateChanged(sid, { bumpRev: true, skipAutoSave: true })
+            }
+            const maps = await listWorkspaceMaps(resolvedDir, state.projectPath)
+            return void json(res, {
+              ok: true,
+              action: 'bind_workdir',
+              workDir: resolvedDir,
+              mapsDir: resolveWorkspaceMapsDir(resolvedDir),
+              workspaceAvailable: true,
+              canBindWorkdir: true,
+              mapName: state.mapName ?? null,
+              projectPath: state.projectPath ?? null,
+              autoSave: state.autoSave ?? null,
               maps,
             })
           }
@@ -1665,6 +1807,43 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     plugins.registerInlineExtension(ext, 'inline')
   }
 
+  async function persistSessionMeta(sessionId: string): Promise<boolean> {
+    const key = sessionId?.trim()
+    if (!key || key === 'anon') return false
+    if (isAirGappedNow()) return false
+    const detailed = await resolveSessionWorkDirDetailed(runtime, key).catch(() => null)
+    const persistableSource =
+      detailed?.source === 'session-explicit' || detailed?.source === 'host-session-workdir'
+        ? detailed.source
+        : null
+    const workdir = persistableSource && detailed?.dir && !isUnsafeDefaultWorkdir(detailed.dir)
+      ? detailed.dir
+      : null
+    const st = store.has(key) ? store.get(key) : null
+    const rawProjectPath = st?.projectPath && isDmapFileName(st.projectPath) ? resolve(st.projectPath) : null
+    const projectPath = rawProjectPath && workdir && isInsideWorkspaceMaps(workdir, rawProjectPath)
+      ? rawProjectPath
+      : null
+    if (!workdir && !projectPath) {
+      await deleteSessionMeta(dataDir, key).catch(() => {})
+      return false
+    }
+    return saveSessionMeta(
+      dataDir,
+      {
+        sessionId: key,
+        workdir,
+        workdirSource: workdir ? persistableSource : null,
+        projectPath,
+        projectFormat: projectPath ? 'dmap' : null,
+        mapName: st?.mapName ?? null,
+        projectFileMtimeMs: projectPath ? (st?.projectFileMtimeMs ?? null) : null,
+        projectFileSize: projectPath ? (st?.projectFileSize ?? null) : null,
+      },
+      { airGapped: false },
+    )
+  }
+
   async function dehydrateSession(sessionId: string): Promise<SaveSessionSnapshotResult> {
     const key = sessionId.trim()
     if (!key) return { saved: false, reason: 'empty' }
@@ -1674,6 +1853,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       if (hasAutoSaveableContent(st)) {
         await flushWorkspaceAutoSave(key).catch(() => {})
       }
+      await persistSessionMeta(key).catch(() => {})
       snap = await saveSessionSnapshot(dataDir, key, st, {
         maxBytes: snapshotMaxBytes,
         maxAgeMs: snapshotMaxAgeMs,
@@ -1683,12 +1863,15 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       for (const l of st.layers) dropLayerResources(l)
       safeRemoveExtractedDir(st.projectExtractedDir)
       st.projectExtractedDir = null
+    } else {
+      await persistSessionMeta(key).catch(() => {})
     }
     disposePlansForSession(key)
     arrowCacheClearSession(key)
     revokeTile3dTokensForSession(key)
     revokeHtmlPaneTokensForSession(key)
     await sqlStudio.disposeSession(key).catch(() => {})
+    await plugins.disposeSession(key).catch(() => {})
     commitQueue.disposeSession(key)
     store.dispose(key)
     if (sessionRegistry.has(key)) {
@@ -1704,12 +1887,57 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     if (inflight) return inflight
     const task = (async (): Promise<SessionResumeResult> => {
       try {
-        const loaded = await loadSessionSnapshot(dataDir, key)
+        const [loaded, meta] = await Promise.all([
+          loadSessionSnapshot(dataDir, key),
+          loadSessionMeta(dataDir, key),
+        ])
+        // 1. 优先恢复侧车工作区绑定（空画布会话也支持），但绝不覆盖内存中已有的高优先级绑定
+        if (meta?.workdir && meta.workdirSource && !isUnsafeDefaultWorkdir(meta.workdir)) {
+          let dirExists = false
+          try {
+            dirExists = existsSync(meta.workdir) && statSync(meta.workdir).isDirectory()
+          } catch {
+            dirExists = false
+          }
+          if (dirExists) {
+            const existing = await resolveSessionWorkDirDetailed(runtime, key).catch(() => null)
+            const hasStrongBinding = Boolean(
+              existing
+              && (
+                existing.source === 'session-explicit'
+                || existing.source === 'host-session-workdir'
+                || existing.source === 'mcp-roots'
+              ),
+            )
+            if (!hasStrongBinding) {
+              if (typeof runtime.workspace.setSessionWorkdirWithSource === 'function') {
+                runtime.workspace.setSessionWorkdirWithSource(key, meta.workdir, meta.workdirSource)
+              } else if (typeof runtime.workspace.setSessionWorkdir === 'function') {
+                runtime.workspace.setSessionWorkdir(key, meta.workdir)
+              }
+            }
+          }
+        }
+
         const state = store.get(key)
         if (!loaded) {
           sessionRegistry.markRehydrated(key)
           return { ok: true, sessionId: key, restored: false, layerCount: state.layers.length }
         }
+
+        const effectiveWorkdir = await runtime.workspace.resolveWorkdir(key).catch(() => null)
+        let restoredProjectPath: string | undefined
+        if (
+          effectiveWorkdir
+          && meta?.projectPath
+          && isDmapFileName(meta.projectPath)
+          && isInsideWorkspaceMaps(effectiveWorkdir, meta.projectPath)
+          && existsSync(meta.projectPath)
+          && await isRealPathInsideWorkspace(resolveWorkspaceMapsDir(effectiveWorkdir), meta.projectPath)
+        ) {
+          restoredProjectPath = resolve(meta.projectPath)
+        }
+
         await applyDmapProjectToState(loaded.parsed, state, key, 'replace', {
           seqs,
           dropLayerResources,
@@ -1717,9 +1945,47 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
           bumpActivateGis,
           ingestBig: ingestBigGeojson,
           fileName: basename(loaded.path),
+          ...(restoredProjectPath ? { resolvedProjectPath: restoredProjectPath } : {}),
         })
+
+        let skipAutoSaveAfterRehydrate = false
+        if (restoredProjectPath && effectiveWorkdir) {
+          const relativePath = workspaceRelativePath(effectiveWorkdir, restoredProjectPath) ?? `maps/${basename(restoredProjectPath)}`
+          const stem = basename(restoredProjectPath).replace(/\.dmap$/i, '') || state.mapName || key
+          const currentDisk = await readProjectFileBaseline(restoredProjectPath)
+          state.projectPath = restoredProjectPath
+          state.projectFormat = 'dmap'
+          state.mapName = stem
+          if (
+            currentDisk
+            && typeof meta?.projectFileMtimeMs === 'number'
+            && typeof meta?.projectFileSize === 'number'
+            && (currentDisk.mtimeMs !== meta.projectFileMtimeMs || currentDisk.size !== meta.projectFileSize)
+          ) {
+            setProjectFileBaseline(state, { mtimeMs: meta.projectFileMtimeMs, size: meta.projectFileSize })
+            state.autoSave = {
+              status: 'error',
+              error: `地图文件 ${relativePath} 在离线期间已被其他进程修改，已暂停自动保存以防覆写；请重新打开或另存为新地图`,
+              relativePath,
+              conflict: true,
+              ...(meta.updatedAt ? { updatedAt: meta.updatedAt } : {}),
+            }
+            skipAutoSaveAfterRehydrate = true
+          } else {
+            setProjectFileBaseline(state, currentDisk)
+            state.autoSave = {
+              status: 'saved',
+              updatedAt: meta?.updatedAt || Date.now(),
+              relativePath,
+            }
+            skipAutoSaveAfterRehydrate = true
+          }
+        } else {
+          setProjectFileBaseline(state, null)
+        }
+
         sessionRegistry.markRehydrated(key)
-        notifyStateChanged(key, { bumpRev: true })
+        notifyStateChanged(key, { bumpRev: true, ...(skipAutoSaveAfterRehydrate ? { skipAutoSave: true } : {}) })
         return {
           ok: true,
           sessionId: key,
@@ -1796,6 +2062,41 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       }),
       snapshots,
     }
+  }
+
+  function collectActiveDuckTables(): Set<string> {
+    const active = plugins.collectActiveTableNames()
+    for (const key of store.keys()) {
+      const st = store.has(key) ? store.get(key) : null
+      if (!st) continue
+      for (const l of st.layers) {
+        if (l.duckTable) active.add(l.duckTable)
+      }
+    }
+    return active
+  }
+
+  async function sweepOrphanTables(sweepOpts: { graceMs?: number; dryRun?: boolean } = {}): Promise<OrphanSweepResult> {
+    const engine = getDuckDb(config.duckdb)
+    return engine.sweepOrphanTables({
+      activeTables: collectActiveDuckTables(),
+      ...(sweepOpts.graceMs !== undefined ? { graceMs: sweepOpts.graceMs } : {}),
+      ...(sweepOpts.dryRun !== undefined ? { dryRun: sweepOpts.dryRun } : {}),
+    })
+  }
+
+  // 定时孤儿内存表兜底回收（默认每 5 分钟，仅在 DuckDB 已运行且无在途 SQL 查询时执行）
+  let orphanGcTimer: ReturnType<typeof setInterval> | null = null
+  if (orphanGcIntervalMs > 0) {
+    orphanGcTimer = setInterval(() => {
+      const engine = getDuckDb(config.duckdb)
+      if (!engine.isRunning()) return
+      for (const key of store.keys()) {
+        if (sqlStudio.peekSession(key)?.conn.isQueryRunning()) return
+      }
+      void sweepOrphanTables().catch(() => {})
+    }, orphanGcIntervalMs)
+    orphanGcTimer.unref?.()
   }
 
   // 空闲会话定时脱水休眠（仅在受控多会话模式且 sessionDehydrateMs > 0 时启用）
@@ -1908,6 +2209,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
           sessionRegistry.remove(targetId)
         }
         disposeSession(targetId)
+        await deleteSessionMeta(dataDir, targetId).catch(() => {})
         const snapshots = await listSessionSnapshots(dataDir)
         json(res, buildSessionListPayload(snapshots))
         return
@@ -2093,6 +2395,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
           return
         }
       } else if (!sessionRegistry.has(sessionId)) {
+        const resumableSnapshot = sessionId !== 'anon' && existsSync(getSessionSnapshotPath(dataDir, sessionId))
         res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(
           JSON.stringify({
@@ -2101,6 +2404,8 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
             code: 'SESSION_MISMATCH',
             activeSessionId: sessionRegistry.activeSessionId ?? strictSessionId ?? null,
             instanceId,
+            requestedSessionId: sessionId,
+            resumableSnapshot,
           }),
         )
         return
@@ -2296,6 +2601,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     revokeTile3dTokensForSession(key)
     revokeHtmlPaneTokensForSession(key)
     void sqlStudio.disposeSession(key).catch(() => {})
+    void plugins.disposeSession(key).catch(() => {})
     closeSessionSseClients(key, 'disposed')
     commitQueue.disposeSession(key)
     store.dispose(key)
@@ -2308,6 +2614,10 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       clearInterval(dehydrateTimer)
       dehydrateTimer = null
     }
+    if (orphanGcTimer) {
+      clearInterval(orphanGcTimer)
+      orphanGcTimer = null
+    }
     for (const timer of autoSaveTimers.values()) clearTimeout(timer)
     autoSaveTimers.clear()
     // 进程退出前先冲刷所有活跃会话的工作空间自动保存（`<workdir>/maps/<name>.dmap`）
@@ -2317,11 +2627,14 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
         await flushWorkspaceAutoSave(key).catch(() => {})
       }
     }
-    // 进程退出前为所有仍在内存中的活跃会话落盘轻量 `.dmap` 快照（遵守 Air-Gapped 与 5MB/7天/30份策略）
+    // 进程退出前为所有仍在内存中的活跃会话落盘轻量 `.dmap` 快照与侧车元数据（遵守 Air-Gapped 与 5MB/7天/30份策略）
     const snapshotAirGapped = isAirGappedNow()
     if (!snapshotAirGapped) {
+      const persistedMetaKeys = new Set<string>()
       for (const key of store.keys()) {
         if (key === 'anon') continue
+        persistedMetaKeys.add(key)
+        await persistSessionMeta(key).catch(() => {})
         const st = store.has(key) ? store.get(key) : null
         if (!st) continue
         await saveSessionSnapshot(dataDir, key, st, {
@@ -2330,6 +2643,12 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
           maxCount: snapshotMaxCount,
           airGapped: false,
         }).catch(() => {})
+      }
+      // 空画布但已注册且绑定了工作区的会话也同步落盘侧车元数据
+      for (const rec of sessionRegistry.list()) {
+        if (rec.id && rec.id !== 'anon' && !persistedMetaKeys.has(rec.id)) {
+          await persistSessionMeta(rec.id).catch(() => {})
+        }
       }
     }
     for (const key of store.keys()) {
@@ -2380,7 +2699,9 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
     resumeSession,
     listSnapshots: () => listSessionSnapshots(dataDir),
     flushWorkspaceAutoSave,
+    persistSessionMeta,
     disposeSession,
+    sweepOrphanTables,
     dispose,
     messages,
     analysisActions,

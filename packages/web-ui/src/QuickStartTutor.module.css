@@ -11,30 +11,30 @@
  * 5-step quick-start tutor styles: topbar trigger, map overlay panel, and per-step micro demos.
  */
 
-/* ===== Topbar trigger ===== */
+/* ===== Topbar trigger (borderless ghost progress pill) ===== */
 .tutorTrigger {
   position: relative;
   appearance: none;
   height: 26px;
-  padding: 0 8px 0 6px;
+  padding: 0 9px 0 6px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border-radius: 6px;
-  border: 1px solid var(--dm-brand-cyan-border);
-  background: var(--dm-brand-cyan-soft);
-  color: var(--dm-brand-cyan);
+  border-radius: 999px;
+  border: 0;
+  background: color-mix(in srgb, var(--dm-brand-cyan) 10%, transparent);
+  color: var(--dm-text-body, var(--dm-text));
   font: inherit;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
 }
 
 .tutorTrigger:hover {
-  background: var(--dm-brand-cyan-soft-hover, var(--dm-brand-cyan-soft));
-  filter: brightness(1.04);
+  background: color-mix(in srgb, var(--dm-brand-cyan) 18%, transparent);
+  color: var(--dm-text-strong);
 }
 
 .tutorTrigger:active {
@@ -43,20 +43,17 @@
 
 .tutorTriggerActive,
 .tutorTriggerActive:hover {
-  border-color: var(--dm-brand-cyan);
   background: var(--dm-brand-cyan);
   color: var(--dm-brand-cyan-ink);
 }
 
 .tutorTriggerAllDone {
-  border-color: var(--dm-brand-gold-border);
-  background: var(--dm-brand-gold-soft);
+  background: color-mix(in srgb, var(--dm-brand-gold) 14%, transparent);
   color: var(--dm-brand-gold);
 }
 
 .tutorTriggerAllDone.tutorTriggerActive,
 .tutorTriggerAllDone.tutorTriggerActive:hover {
-  border-color: var(--dm-brand-gold);
   background: var(--dm-brand-gold);
   color: #0b1220;
 }
@@ -65,7 +62,7 @@
   content: '';
   position: absolute;
   inset: -3px;
-  border-radius: 8px;
+  border-radius: 999px;
   border: 1.5px solid var(--dm-brand-cyan);
   opacity: 0;
   pointer-events: none;

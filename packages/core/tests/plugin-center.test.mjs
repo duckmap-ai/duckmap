@@ -286,15 +286,137 @@ export function createExtension() {
     assert.equal((await fetch(`${srv.url}/webgis/ext/mock/data?session=sess-plug`)).status, 403)
     assert.equal(srv.app.tools.has('mock_licensed_echo'), false)
 
-    // 6. Re-installing same loaded ID marks needsRestart=true cleanly
+    // 6. Overwrite-upgrade same loaded ID with v2.0.0 .tgz: disk registry updates to v2 + needsRestart=true,
+    //    but the in-process backend is still v1 so served frontend assets MUST stay on v1 until restart (no version tearing).
+    const stageV2 = join(dir, 'stage-plugin-v2')
+    mkdirSync(join(stageV2, 'backend'), { recursive: true })
+    mkdirSync(join(stageV2, 'frontend'), { recursive: true })
+    writeFileSync(
+      join(stageV2, 'duckmap-plugin.json'),
+      JSON.stringify(
+        {
+          manifestVersion: 1,
+          id: 'mock-licensed-plugin',
+          version: '2.0.0',
+          name: { zh: '测试授权插件', en: 'Mock Licensed Plugin' },
+          accessMode: 'licensed',
+          compatibility: { apiVersion: 1 },
+          entries: {
+            backend: './backend/index.mjs',
+            frontend: './frontend/index.mjs',
+          },
+          permissions: ['duckdb'],
+          ui: {
+            menuEntries: [{ id: 'open-mock', slotId: 'mock-panel', label: { zh: '测试面板', en: 'Mock Panel' } }],
+            activationSlotId: 'mock-activation',
+          },
+        },
+        null,
+        2,
+      ),
+    )
+    writeFileSync(
+      join(stageV2, 'backend/index.mjs'),
+      `
+import { existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+export function createExtension() {
+  const H = globalThis.__DUCKMAP_CORE_SDK__.extHelpers
+  let ctxRef = null
+  let flagFile = ''
+  return {
+    id: 'mock-licensed-plugin',
+    version: '2.0.0',
+    async init(ctx) {
+      ctxRef = ctx
+      flagFile = join(ctx.pluginDataDir, 'activated.flag')
+      if (existsSync(flagFile)) {
+        return { status: 'ready', badgeText: 'ACTIVE', message: { level: 'info', title: 'Mock plugin v2 unlocked' } }
+      }
+      return {
+        status: 'activation_required',
+        activationSlotId: 'mock-activation',
+        message: { level: 'warning', title: 'Activation key required', actionKind: 'activate' },
+      }
+    },
+    registerPublicRoutes() {
+      return [
+        H.route('POST', '/webgis/ext/mock/activate', (req, res) => {
+          return void (async () => {
+            const raw = await H.readBody(req, 4096)
+            const body = JSON.parse(raw || '{}')
+            if (body.secret !== 'ok') return void H.jsonError(res, 400, 'invalid secret', 'BAD_SECRET')
+            writeFileSync(flagFile, '1', 'utf8')
+            const next = await ctxRef.refreshStatus()
+            H.json(res, { ok: true, status: next.status })
+          })()
+        }),
+      ]
+    },
+    registerRoutes() {
+      return [
+        H.route('GET', '/webgis/ext/mock/data', (_req, res) => {
+          H.json(res, { ok: true, rows: 42 })
+        }),
+        H.route('GET', '/webgis/ext/mock/v2-only', (_req, res) => {
+          H.json(res, { ok: true, version: '2.0.0' })
+        }),
+      ]
+    },
+    registerTools() {
+      return []
+    },
+  }
+}
+`,
+    )
+    writeFileSync(
+      join(stageV2, 'frontend/index.mjs'),
+      `// v2-frontend\nexport function createUiExtensions() { return [{ id: 'mock-v2-ui' }] }\n`,
+    )
+    const tgzV2Buf = packDirToTgz(stageV2, join(dir, 'mock-licensed-2.0.0.tgz'))
+
     const upgradeResp = await fetch(`${srv.url}/webgis/plugins/install`, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
-      body: tgzBuf,
+      body: tgzV2Buf,
     })
+    assert.equal(upgradeResp.status, 200)
     const upgraded = await upgradeResp.json()
     assert.equal(upgraded.ok, true)
     assert.equal(upgraded.plugin.needsRestart, true)
+    assert.equal(upgraded.plugin.version, '2.0.0')
+    assert.equal(upgraded.plugin.frontendEntryUrl, '/webgis/ext-ui/mock-licensed-plugin/frontend/index.mjs')
+
+    // 6b. Before restart: served frontend asset is still v1.0.0 (matches the in-memory v1 backend routes)
+    const preRestartUi = await fetch(`${srv.url}/webgis/ext-ui/mock-licensed-plugin/frontend/index.mjs`)
+    assert.equal(preRestartUi.status, 200)
+    const preRestartUiText = await preRestartUi.text()
+    assert.match(preRestartUiText, /createUiExtensions/)
+    assert.doesNotMatch(preRestartUiText, /v2-frontend/)
+
+    // 6c. Restart with a fresh server instance on the same dataDir -> v2.0.0 frontend + v2-only backend route are live
+    await srv.close().catch(() => {})
+    const srv2 = await startStandaloneDuckMapServer({
+      host: '127.0.0.1',
+      port: 0,
+      runtime: createStandaloneRuntime({ dataDir: dir, workdir: dir }),
+      strictSessionId: 'sess-plug',
+      sessionDehydrateMs: 0,
+    })
+    try {
+      const postRestartUi = await fetch(`${srv2.url}/webgis/ext-ui/mock-licensed-plugin/frontend/index.mjs`)
+      assert.equal(postRestartUi.status, 200)
+      const postRestartUiText = await postRestartUi.text()
+      assert.match(postRestartUiText, /v2-frontend/)
+
+      const v2OnlyRoute = await fetch(`${srv2.url}/webgis/ext/mock/v2-only?session=sess-plug`)
+      assert.equal(v2OnlyRoute.status, 200)
+      assert.equal((await v2OnlyRoute.json()).version, '2.0.0')
+    } finally {
+      await srv2.close().catch(() => {})
+    }
   } finally {
     await srv.close()
     rmSync(dir, { recursive: true, force: true })

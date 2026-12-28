@@ -45,6 +45,12 @@ export interface MapLegendOverlayProps {
   collapsed: boolean
   onCornerChange: (corner: LegendCorner) => void
   onCollapsedChange: (collapsed: boolean) => void
+  /** 面板标题 / 折叠胶囊文字 / region aria-label；缺省回退 legend.title。 / Panel/pill title and region aria-label; defaults to legend.title. */
+  title?: string
+  /** 是否显示四角切换按钮（对比双图例传 false 固定锚点）。 / Whether to show the corner switch button (false keeps a fixed anchor). */
+  allowCornerSwitch?: boolean
+  /** 追加到根节点的额外类名。 / Extra class appended to the root node. */
+  className?: string
   /** 右侧样式抽屉打开（320px）时避让。 / Avoid the right style drawer (320px) when open. */
   styleDrawerOpen?: boolean
   /** 底部抽屉打开时避让状态条/抽屉。 / Avoid the bottom drawer when open. */
@@ -207,6 +213,9 @@ export function MapLegendOverlay(props: MapLegendOverlayProps): JSX.Element | nu
     styleDrawerOpen = false,
     bottomDrawerOpen = false,
     layerPanelOpen = false,
+    title,
+    allowCornerSwitch = true,
+    className,
     activeEntryIds,
     onEntryClick,
   } = props
@@ -215,6 +224,7 @@ export function MapLegendOverlay(props: MapLegendOverlayProps): JSX.Element | nu
   const entryCount = rows.reduce((n, row) => n + (row.kind === 'entry' ? 1 : 0), 0)
   const cornerLabel = legendCornerLabel(corner, t)
   const nextCorner = LEGEND_CORNERS[(LEGEND_CORNERS.indexOf(corner) + 1) % LEGEND_CORNERS.length]!
+  const resolvedTitle = title ?? t('legend.title')
   const rootClass = [
     styles.mapLegendOverlay,
     collapsed ? styles.mapLegendCollapsed : '',
@@ -222,6 +232,7 @@ export function MapLegendOverlay(props: MapLegendOverlayProps): JSX.Element | nu
     corner === 'bottom-right' ? styles.mapLegendBottomRight : '',
     corner === 'bottom-left' ? styles.mapLegendBottomLeft : '',
     corner === 'top-left' ? styles.mapLegendTopLeft : '',
+    className ?? '',
   ].filter(Boolean).join(' ')
 
   return (
@@ -232,7 +243,7 @@ export function MapLegendOverlay(props: MapLegendOverlayProps): JSX.Element | nu
       data-bottom-drawer={bottomDrawerOpen ? 'true' : 'false'}
       data-layer-panel={layerPanelOpen ? 'true' : 'false'}
       role="region"
-      aria-label={t('legend.title')}
+      aria-label={resolvedTitle}
     >
       {collapsed ? (
         <button
@@ -247,26 +258,28 @@ export function MapLegendOverlay(props: MapLegendOverlayProps): JSX.Element | nu
             <rect x="1" y="5" width="7" height="2" rx="1" fill="currentColor" opacity="0.55" />
             <rect x="1" y="8.5" width="9" height="2" rx="1" fill="currentColor" opacity="0.55" />
           </svg>
-          <span className={styles.legendPillTitle}>{t('legend.title')}</span>
+          <span className={styles.legendPillTitle}>{resolvedTitle}</span>
           <span className={styles.legendCountBadge}>{entryCount}</span>
         </button>
       ) : (
         <div className={styles.legendPanel}>
           <div className={styles.legendHead}>
-            <span className={styles.legendHeadTitle}>{t('legend.title')}</span>
+            <span className={styles.legendHeadTitle}>{resolvedTitle}</span>
             <span className={styles.legendHeadActions}>
-              <button
-                type="button"
-                className={styles.legendIconBtn}
-                onClick={() => onCornerChange(nextCorner)}
-                title={t('legend.cornerLabel', { corner: cornerLabel })}
-                aria-label={t('legend.corner')}
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="1" y="1" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-                  <rect x="2.5" y="2.5" width="4" height="4" rx="0.8" fill="currentColor" />
-                </svg>
-              </button>
+              {allowCornerSwitch && (
+                <button
+                  type="button"
+                  className={styles.legendIconBtn}
+                  onClick={() => onCornerChange(nextCorner)}
+                  title={t('legend.cornerLabel', { corner: cornerLabel })}
+                  aria-label={t('legend.corner')}
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <rect x="1" y="1" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                    <rect x="2.5" y="2.5" width="4" height="4" rx="0.8" fill="currentColor" />
+                  </svg>
+                </button>
+              )}
               <button
                 type="button"
                 className={styles.legendIconBtn}

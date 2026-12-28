@@ -156,7 +156,7 @@ export const studioApi = {
     request<{ ok: boolean }>(sessionId, '/mounts/remove', { method: 'POST', body: { mountId } }),
   mountsRefresh: (sessionId: string | undefined, mountId: string, context?: StudioRequestContext) =>
     request<{ ok: boolean; mount: CatalogExternalItem }>(sessionId, '/mounts/refresh', { method: 'POST', body: withContext({ mountId }, context) }),
-  databasesAttach: (sessionId: string | undefined, body: { path: string; cwdHint?: string }, context?: StudioRequestContext) =>
+  databasesAttach: (sessionId: string | undefined, body: { path?: string; url?: string; alias?: string; cwdHint?: string }, context?: StudioRequestContext) =>
     request<import('./types.js').AttachDatabaseResponse>(sessionId, '/databases/attach', { method: 'POST', body: withContext(body, context) }),
   databasesDetach: (sessionId: string | undefined, alias: string, context?: StudioRequestContext) =>
     request<{ ok: boolean; databases: import('./types.js').CatalogAttachedDatabase[] }>(sessionId, '/databases/detach', { method: 'POST', body: withContext({ alias }, context) }),

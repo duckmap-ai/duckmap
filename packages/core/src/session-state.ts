@@ -274,6 +274,10 @@ export interface WebgisState {
   projectFormat?: ProjectExportFormat | null
   /** 工作空间自动保存实时状态（saved 仅当已真实落盘到工作区 maps/；external/no-workspace/unsaved 如实提示未入工作区）。 */
   autoSave?: WorkspaceAutoSaveState | null
+  /** 最近一次本会话加载/写入 `projectPath` 时观测到的磁盘 mtimeMs（跨进程防静默覆写基线）。 */
+  projectFileMtimeMs?: number | null
+  /** 最近一次本会话加载/写入 `projectPath` 时观测到的磁盘字节大小（与 mtimeMs 联合比对）。 */
+  projectFileSize?: number | null
   /** Phase 2 声明式业务状态与渲染绑定（`metadata.duckmap.{state, bindings, ui}` 保活往返）。 */
   projectDocState?: Pick<DuckMapProjectMeta, 'state' | 'bindings' | 'ui'> | null
   /** 本地打开 `.dmapkg` 时解压出的临时数据目录（随项目状态切换清理）。 */
@@ -308,6 +312,7 @@ export function emptyWebgisState(): WebgisState {
   return {
     dataset: null, navigate: null, pick: null, screenshots: new Map(), capture: null, captureError: null, lastClientPollAt: null,
     exportRequest: null, exportImage: null, exportError: null, referencePrompt: null,
+    projectFileMtimeMs: null, projectFileSize: null,
     basemapRequest: null, basemapResult: null, basemapError: null,
     basemap: null, selectionTokens: new Map(),
     htmlPanes: [], htmlPaneFocusId: null, htmlPanesSeq: 0,

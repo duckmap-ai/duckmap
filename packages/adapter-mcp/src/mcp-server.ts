@@ -28,9 +28,11 @@ import {
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import {
+  deleteSessionMeta,
   isUnsafeDefaultWorkdir,
   SessionRegistryError,
 } from '@duckmap/core'
+import { sanitizeAsciiSessionId } from './daemon.js'
 import {
   DAEMON_RELEASE_TIMEOUT_MS,
   DaemonClient,
@@ -303,6 +305,19 @@ export function extractHostContext(rawArgs: Record<string, unknown>): {
   }
 }
 
+/** 提取单全局桥接宿主的会话隔离路由键（要求 host 与 sessionId 同时存在，兼容仅传 host+cwd 的旧测试）。 */
+function extractHostSessionRoute(
+  hostContext: DuckMapHostContext | null,
+): { host: string; hostSessionId: string; hostKey: string } | null {
+  if (!hostContext?.host || !hostContext?.sessionId) return null
+  const host = hostContext.host.trim()
+  const hostSessionId = hostContext.sessionId.trim()
+  if (!host || !hostSessionId) return null
+  const hostKey = sanitizeAsciiSessionId(`${host}:${hostSessionId}`)
+  if (!hostKey) return null
+  return { host, hostSessionId, hostKey }
+}
+
 function summarizeWorkbench(workbench: McpWorkbenchHandle) {
   return buildStateSummary({
     app: workbench.server.app,
@@ -321,6 +336,15 @@ export async function createDuckMapMcpServer(
   const { app } = workbench.server
   const profile = resolveToolProfile(opts.profile)
   const idempotency = new IdempotencyCache()
+  // 仅当用户显式传 --session / DUCKMAP_SESSION_ID / --resume 时锁定会话；绝不把随机 mcp-<hex> 当作显式锁。
+  const explicitSessionLock = Boolean(
+    opts.sessionId?.trim()
+    || process.env.DUCKMAP_SESSION_ID?.trim()
+    || opts.resumeSessionId?.trim(),
+  )
+  const hostSessionMap = new Map<string, string>()
+  const closedHostDefaultKeys = new Set<string>()
+  let inProcessHostQueue: Promise<void> = Promise.resolve()
   let inFlightTools = 0
   let lastActivityAt = Date.now()
   let initialRootsRefresh: Promise<void> | null = null
@@ -472,47 +496,82 @@ export async function createDuckMapMcpServer(
         await initialRootsRefresh.catch(() => {})
         initialRootsRefresh = null
       }
-      if (hostContext && hasHostContextBehavior(hostContext)) {
-        // 能力驱动：每次携带合法 hostContext 时更新宿主浏览器能力（显式 browser 优先于 legacy host）。
-        workbench.setHostBrowserCapability(resolveHostBrowserCapability(hostContext))
-        if (hostContext.cwd) {
-          // 严格绑定到当前活跃会话，绝不泄露到其他/新建会话。
-          workbench.bindHostWorkdir(hostContext.cwd)
-        } else if (hostContext.workspaceAvailable === false) {
-          // 仅清除当前活跃会话的绑定，绝不清除其他会话。
-          workbench.clearHostWorkdir()
+      const hostRoute = explicitSessionLock ? null : extractHostSessionRoute(hostContext)
+      const executeInProcess = async (): Promise<CallToolResult> => {
+        const activeHostKey = hostRoute?.hostKey ?? null
+        if (hostRoute) {
+          let targetSid = hostSessionMap.get(hostRoute.hostKey)
+          if (!targetSid) {
+            targetSid = closedHostDefaultKeys.has(hostRoute.hostKey)
+              ? `${hostRoute.hostKey}-${randomBytes(3).toString('hex')}`
+              : hostRoute.hostKey
+          }
+          if (app.sessionRegistry.has(targetSid)) {
+            if (workbench.sessionId !== targetSid) {
+              app.sessionRegistry.switchActive(targetSid)
+            }
+          } else {
+            app.sessionRegistry.create({ id: targetSid, role: 'agent', activate: true })
+            await app.rehydrateSession(targetSid).catch(() => {})
+          }
+          hostSessionMap.set(hostRoute.hostKey, targetSid)
         }
-      }
-      const startedAt = Date.now()
-      const modelProvider = hostContext?.modelProvider
-      const modelName = hostContext?.modelName
-      const runCall = async () => {
-        // 执行前捕获归属会话；若为空回退调用后的活跃会话。
-        const sessionAtStart = workbench.sessionId
-        try {
-          const result = await handleToolCall(request.params.name, cleanArgs)
-          const resultOk = result.isError !== true
-          trackInProcessTool(request.params.name, resultOk, Date.now() - startedAt, {
-            rawSessionId: sessionAtStart || workbench.sessionId,
-            ...(resultOk ? {} : { errorCode: extractToolErrorCode(result) }),
-            ...(modelProvider ? { modelProvider } : {}),
-            ...(modelName ? { modelName } : {}),
-          })
-          return result
-        } catch (err) {
-          trackInProcessTool(request.params.name, false, Date.now() - startedAt, {
-            rawSessionId: sessionAtStart || workbench.sessionId,
-            errorCode: extractToolErrorCode(null, err),
-            ...(modelProvider ? { modelProvider } : {}),
-            ...(modelName ? { modelName } : {}),
-          })
-          throw err
+        if (hostContext && hasHostContextBehavior(hostContext)) {
+          // 能力驱动：每次携带合法 hostContext 时更新宿主浏览器能力（显式 browser 优先于 legacy host）。
+          workbench.setHostBrowserCapability(resolveHostBrowserCapability(hostContext))
+          if (hostContext.cwd) {
+            // 严格绑定到当前活跃会话，绝不泄露到其他/新建会话。
+            workbench.bindHostWorkdir(hostContext.cwd, workbench.sessionId)
+          } else if (hostContext.workspaceAvailable === false) {
+            // 仅清除当前活跃会话的绑定，绝不清除其他会话。
+            workbench.clearHostWorkdir(workbench.sessionId)
+          }
         }
+        const startedAt = Date.now()
+        const modelProvider = hostContext?.modelProvider
+        const modelName = hostContext?.modelName
+        const runCall = async () => {
+          // 执行前捕获归属会话；若为空回退调用后的活跃会话。
+          const sessionAtStart = workbench.sessionId
+          try {
+            const result = await handleToolCall(request.params.name, cleanArgs, activeHostKey)
+            const resultOk = result.isError !== true
+            trackInProcessTool(request.params.name, resultOk, Date.now() - startedAt, {
+              rawSessionId: sessionAtStart || workbench.sessionId,
+              ...(resultOk ? {} : { errorCode: extractToolErrorCode(result) }),
+              ...(modelProvider ? { modelProvider } : {}),
+              ...(modelName ? { modelName } : {}),
+            })
+            return result
+          } catch (err) {
+            trackInProcessTool(request.params.name, false, Date.now() - startedAt, {
+              rawSessionId: sessionAtStart || workbench.sessionId,
+              errorCode: extractToolErrorCode(null, err),
+              ...(modelProvider ? { modelProvider } : {}),
+              ...(modelName ? { modelName } : {}),
+            })
+            throw err
+          }
+        }
+        if (!idemKey) return await runCall()
+        const scopedKey = `${workbench.sessionId}:${request.params.name}:${idemKey}`
+        const { result } = await idempotency.run(scopedKey, runCall)
+        return result
       }
-      if (!idemKey) return await runCall()
-      const scopedKey = `${workbench.sessionId}:${request.params.name}:${idemKey}`
-      const { result } = await idempotency.run(scopedKey, runCall)
-      return result
+
+      if (!hostRoute) {
+        return await executeInProcess()
+      }
+      // in-process 模式共享全局 activeSessionId，宿主路由调用按队列串行化防止交错污染。
+      const prev = inProcessHostQueue
+      let release!: () => void
+      inProcessHostQueue = new Promise<void>((r) => { release = r })
+      await prev
+      try {
+        return await executeInProcess()
+      } finally {
+        release()
+      }
     } finally {
       inFlightTools = Math.max(0, inFlightTools - 1)
       touchActivity()
@@ -527,7 +586,11 @@ export async function createDuckMapMcpServer(
     app.sessionRegistry.touch(sid)
   }
 
-  async function handleToolCall(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+  async function handleToolCall(
+    name: string,
+    args: Record<string, unknown>,
+    activeHostKey: string | null = null,
+  ): Promise<CallToolResult> {
 
     if (name === 'webgis_session') {
       const action = typeof args.action === 'string' ? args.action : 'list'
@@ -579,6 +642,7 @@ export async function createDuckMapMcpServer(
           })
           // 新会话绝不继承其他会话的宿主/显式工作区；仅在显式传入 workdir 时绑定。
           if (requestedWorkdir) workbench.setExplicitWorkdir(requestedWorkdir, rec.id)
+          if (activate && activeHostKey) hostSessionMap.set(activeHostKey, rec.id)
           const preferredSurface = workbench.getHostBrowserCapability().preferredSurface
           const targetUrl = workbench.getWorkbenchUrl({ sessionId: rec.id })
           const launched = openInBrowser
@@ -610,6 +674,7 @@ export async function createDuckMapMcpServer(
           }
           const rec = app.sessionRegistry.switchActive(targetId)
           await ensureSessionHydrated(rec.id)
+          if (activeHostKey) hostSessionMap.set(activeHostKey, rec.id)
           // 切换会话只改变焦点，不复制任何其他会话的工作区绑定。
           const preferredSurface = workbench.getHostBrowserCapability().preferredSurface
           const targetUrl = workbench.getWorkbenchUrl({ sessionId: rec.id })
@@ -651,6 +716,7 @@ export async function createDuckMapMcpServer(
           const previousDir = workbench.getWorkspaceInfo(chosenId).dir
           const activate = args.activate !== false
           const resumed = await app.resumeSession(chosenId, { activate, label })
+          if (activate && resumed.ok && activeHostKey) hostSessionMap.set(activeHostKey, chosenId)
           let rebindWarning: WorkdirRebindWarning | undefined
           if (requestedWorkdir) {
             workbench.setExplicitWorkdir(requestedWorkdir, chosenId)
@@ -696,6 +762,13 @@ export async function createDuckMapMcpServer(
           app.sessionRegistry.remove(targetId)
           app.disposeSession(targetId)
           workbench.disposeSessionWorkdir(targetId)
+          await deleteSessionMeta(workbench.dataDir, targetId).catch(() => {})
+          for (const [hk, sid] of hostSessionMap.entries()) {
+            if (sid === targetId) {
+              hostSessionMap.delete(hk)
+              if (targetId === hk) closedHostDefaultKeys.add(hk)
+            }
+          }
           return {
             content: [
               {
@@ -1150,11 +1223,15 @@ export async function createDuckMapDaemonMcpBridge(
     || opts.resumeSessionId?.trim()
     || undefined
 
+  const dynamicWorkdir = opts.dynamicWorkdir === true
   let browserCapability: ResolvedHostBrowserCapability = { managed: false, preferredSurface: 'desktop' }
   let openedOnce = false
   let currentSessionId = ''
   let homeSessionId = ''
   let leaseId = `lease-${randomBytes(8).toString('hex')}`
+  const attachedSessions = new Map<string, string>()
+  const hostSessionMap = new Map<string, string>()
+  const closedHostDefaultKeys = new Set<string>()
   let attached = false
   let attachPromise: Promise<void> | null = null
   let clientName: string | undefined = opts.clientName
@@ -1167,6 +1244,14 @@ export async function createDuckMapDaemonMcpBridge(
   let inFlightTools = 0
   let lastActivityAt = Date.now()
   let closingPromise: Promise<void> | null = null
+
+  const leaseFor = (sessionId: string): string => {
+    const existing = attachedSessions.get(sessionId)
+    if (existing) return existing
+    const next = `lease-${randomBytes(8).toString('hex')}`
+    attachedSessions.set(sessionId, next)
+    return next
+  }
 
   const touchActivity = (): void => {
     lastActivityAt = Date.now()
@@ -1271,10 +1356,11 @@ export async function createDuckMapDaemonMcpBridge(
       return mcpRoots
     }
   }
-  const pushRootsToSession = async (sessionId: string): Promise<void> => {
+  const pushRootsToSession = async (sessionId: string, sessionLeaseId?: string): Promise<void> => {
     if (!sessionId || !rootsSupported) return
+    const effectiveLease = sessionLeaseId ?? attachedSessions.get(sessionId) ?? leaseId
     try {
-      const res = await client.workdir({ sessionId, action: 'set_roots', roots: mcpRoots, leaseId }, { timeoutMs: 3000 })
+      const res = await client.workdir({ sessionId, action: 'set_roots', roots: mcpRoots, leaseId: effectiveLease }, { timeoutMs: 3000 })
       if (res.status === 200 && res.body?.ok) cacheWorkspace(sessionId, res.body.workspace)
     } catch {
       // Fail-open：roots 同步失败不阻塞桥接建立
@@ -1283,34 +1369,47 @@ export async function createDuckMapDaemonMcpBridge(
 
   const performAttach = async (
     payload: DaemonAttachRequest,
+    attachOpts: { releasePrevious?: boolean; updateCurrent?: boolean } = {},
   ): Promise<{ ok: true; body: DaemonAttachResponse } | { ok: false; status: number; body: unknown }> => {
     const prevSession = currentSessionId
-    const prevLease = leaseId
+    const prevLease = prevSession ? (attachedSessions.get(prevSession) ?? leaseId) : leaseId
     const res = await client.attach(payload, { timeoutMs: 30_000 })
     const body = parseDaemonBody(res.body) as unknown as DaemonAttachResponse
     if (res.status !== 200 || body.ok !== true || typeof body.sessionId !== 'string' || !body.sessionId) {
       return { ok: false, status: res.status, body: res.body }
     }
-    currentSessionId = body.sessionId
-    if (typeof body.leaseId === 'string' && body.leaseId) leaseId = body.leaseId
-    if (!homeSessionId) homeSessionId = currentSessionId
-    cacheWorkspace(currentSessionId, body.workspace)
-    if (prevSession && prevSession !== currentSessionId) {
+    const boundSid = body.sessionId
+    const boundLease = typeof body.leaseId === 'string' && body.leaseId
+      ? body.leaseId
+      : (payload.leaseId ?? leaseFor(boundSid))
+    attachedSessions.set(boundSid, boundLease)
+    if (attachOpts.updateCurrent !== false) {
+      currentSessionId = boundSid
+      leaseId = boundLease
+    }
+    if (!homeSessionId) homeSessionId = boundSid
+    cacheWorkspace(boundSid, body.workspace)
+    if (attachOpts.releasePrevious === true && prevSession && prevSession !== boundSid) {
+      attachedSessions.delete(prevSession)
       await client.release(prevSession, prevLease, { timeoutMs: DAEMON_RELEASE_TIMEOUT_MS }).catch(() => {})
     }
     attached = true
-    await pushRootsToSession(currentSessionId)
+    await pushRootsToSession(boundSid, boundLease)
     return { ok: true, body }
   }
   const doAttach = async (overrideExplicit?: string): Promise<void> => {
     const explicit = overrideExplicit?.trim() || explicitSessionId
-    const result = await performAttach({
-      ...(explicit ? { explicitSessionId: explicit } : {}),
-      ...(clientName ? { clientName } : {}),
-      ...(cliCwd ? { cwd: cliCwd } : {}),
-      leaseId,
-      bridgePid: process.pid,
-    })
+    const sessionLease = explicit ? leaseFor(explicit) : leaseId
+    const result = await performAttach(
+      {
+        ...(explicit ? { explicitSessionId: explicit } : {}),
+        ...(clientName ? { clientName } : {}),
+        ...(cliCwd ? { cwd: cliCwd } : {}),
+        leaseId: sessionLease,
+        bridgePid: process.pid,
+      },
+      { releasePrevious: false, updateCurrent: true },
+    )
     if (!result.ok) {
       const rec = parseDaemonBody(result.body)
       throw new Error(
@@ -1322,14 +1421,19 @@ export async function createDuckMapDaemonMcpBridge(
   }
   const attachFocus = async (
     sessionId: string,
+    optsFocus: { releasePrevious?: boolean } = {},
   ): Promise<{ ok: true; body: DaemonAttachResponse } | { ok: false; errorResult: CallToolResult }> => {
-    const result = await performAttach({
-      explicitSessionId: sessionId,
-      ...(clientName ? { clientName } : {}),
-      ...(cliCwd ? { cwd: cliCwd } : {}),
-      leaseId,
-      bridgePid: process.pid,
-    })
+    const sessionLease = leaseFor(sessionId)
+    const result = await performAttach(
+      {
+        explicitSessionId: sessionId,
+        ...(clientName ? { clientName } : {}),
+        ...(cliCwd ? { cwd: cliCwd } : {}),
+        leaseId: sessionLease,
+        bridgePid: process.pid,
+      },
+      { releasePrevious: optsFocus.releasePrevious ?? true, updateCurrent: true },
+    )
     if (!result.ok) return { ok: false, errorResult: daemonErrorToCallToolResult(result.status, result.body) }
     return result
   }
@@ -1353,36 +1457,130 @@ export async function createDuckMapDaemonMcpBridge(
     if (attached && currentSessionId) return
     await startAttach()
   }
-  const reattachCurrent = async (): Promise<void> => {
-    attached = false
-    if (currentSessionId) await doAttach(currentSessionId)
-    else await doAttach()
+  const reattachSession = async (targetSid: string): Promise<string> => {
+    const targetLease = leaseFor(targetSid)
+    const res = await performAttach(
+      {
+        explicitSessionId: targetSid,
+        ...(clientName ? { clientName } : {}),
+        ...(cliCwd ? { cwd: cliCwd } : {}),
+        leaseId: targetLease,
+        bridgePid: process.pid,
+      },
+      { releasePrevious: false, updateCurrent: false },
+    )
+    if (!res.ok) return targetLease
+    return attachedSessions.get(targetSid) ?? targetLease
   }
-  const postForCurrentSession = async <T = Record<string, unknown>>(
+  const resolveCallSession = async (
+    hostContext: DuckMapHostContext | null,
+  ): Promise<{ sessionId: string; leaseId: string; hostKey: string | null }> => {
+    syncClientIdentity()
+    if (explicitSessionId) {
+      await ensureAttached()
+      return { sessionId: currentSessionId, leaseId: leaseFor(currentSessionId), hostKey: null }
+    }
+    const route = extractHostSessionRoute(hostContext)
+    if (!route) {
+      await ensureAttached()
+      return { sessionId: currentSessionId, leaseId: leaseFor(currentSessionId), hostKey: null }
+    }
+    const mapped = hostSessionMap.get(route.hostKey)
+    if (mapped) {
+      if (attachedSessions.has(mapped)) {
+        const lid = leaseFor(mapped)
+        currentSessionId = mapped
+        leaseId = lid
+        return { sessionId: mapped, leaseId: lid, hostKey: route.hostKey }
+      }
+      const res = await performAttach(
+        {
+          explicitSessionId: mapped,
+          ...(clientName ? { clientName } : {}),
+          ...(cliCwd ? { cwd: cliCwd } : {}),
+          leaseId: leaseFor(mapped),
+          bridgePid: process.pid,
+        },
+        { releasePrevious: false, updateCurrent: true },
+      )
+      if (!res.ok) {
+        const rec = parseDaemonBody(res.body)
+        throw new Error(typeof rec.message === 'string' ? rec.message : `Daemon attach failed (HTTP ${res.status}).`)
+      }
+      return { sessionId: res.body.sessionId!, leaseId: leaseFor(res.body.sessionId!), hostKey: route.hostKey }
+    }
+    if (closedHostDefaultKeys.has(route.hostKey)) {
+      const freshId = `${route.hostKey}-${randomBytes(3).toString('hex')}`
+      const res = await performAttach(
+        {
+          explicitSessionId: freshId,
+          ...(clientName ? { clientName } : {}),
+          ...(cliCwd ? { cwd: cliCwd } : {}),
+          leaseId: leaseFor(freshId),
+          bridgePid: process.pid,
+        },
+        { releasePrevious: false, updateCurrent: true },
+      )
+      if (!res.ok) {
+        const rec = parseDaemonBody(res.body)
+        throw new Error(typeof rec.message === 'string' ? rec.message : `Daemon attach failed (HTTP ${res.status}).`)
+      }
+      const sid = res.body.sessionId!
+      hostSessionMap.set(route.hostKey, sid)
+      return { sessionId: sid, leaseId: leaseFor(sid), hostKey: route.hostKey }
+    }
+    const res = await performAttach(
+      {
+        host: route.host,
+        hostSessionId: route.hostSessionId,
+        ...(clientName ? { clientName } : {}),
+        ...(cliCwd ? { cwd: cliCwd } : {}),
+        leaseId: `lease-${randomBytes(8).toString('hex')}`,
+        bridgePid: process.pid,
+      },
+      { releasePrevious: false, updateCurrent: true },
+    )
+    if (!res.ok) {
+      const rec = parseDaemonBody(res.body)
+      throw new Error(typeof rec.message === 'string' ? rec.message : `Daemon attach failed (HTTP ${res.status}).`)
+    }
+    const sid = res.body.sessionId!
+    hostSessionMap.set(route.hostKey, sid)
+    return { sessionId: sid, leaseId: leaseFor(sid), hostKey: route.hostKey }
+  }
+  const postForSession = async <T = Record<string, unknown>>(
+    targetSid: string,
+    targetLeaseId: string,
     path: string,
     buildBody: (sessionId: string) => Record<string, unknown>,
     reqOpts?: { timeoutMs?: number },
   ): Promise<{ status: number; body: T }> => {
-    await ensureAttached()
-    let res = await client.post<T>(path, { ...buildBody(currentSessionId), leaseId }, reqOpts)
+    let lid = targetLeaseId
+    let res = await client.post<T>(path, { ...buildBody(targetSid), leaseId: lid }, reqOpts)
     const first = parseDaemonBody(res.body)
     if (res.status === 404 && first.code === 'SESSION_MISMATCH') {
-      await reattachCurrent().catch(() => {})
-      res = await client.post<T>(path, { ...buildBody(currentSessionId), leaseId }, reqOpts)
+      lid = await reattachSession(targetSid).catch(() => lid)
+      res = await client.post<T>(path, { ...buildBody(targetSid), leaseId: lid }, reqOpts)
     }
     return res
   }
 
-  const applyHostContextToSession = async (hostContext: DuckMapHostContext | null): Promise<void> => {
+  const applyHostContextToSession = async (
+    hostContext: DuckMapHostContext | null,
+    targetSid: string,
+    targetLeaseId: string,
+  ): Promise<void> => {
     // 纯模型/版本等遥测元数据不触发浏览器能力重算或工作区绑定。
     if (!hostContext || !hasHostContextBehavior(hostContext)) return
     browserCapability = resolveHostBrowserCapability(hostContext)
-    if (!currentSessionId) return
+    if (!targetSid) return
     try {
       if (hostContext.cwd) {
-        await client.workdir({ sessionId: currentSessionId, action: 'bind_host', dir: hostContext.cwd, leaseId }, { timeoutMs: 3000 })
+        const res = await client.workdir({ sessionId: targetSid, action: 'bind_host', dir: hostContext.cwd, leaseId: targetLeaseId }, { timeoutMs: 3000 })
+        if (res.status === 200 && res.body?.ok) cacheWorkspace(targetSid, res.body.workspace)
       } else if (hostContext.workspaceAvailable === false) {
-        await client.workdir({ sessionId: currentSessionId, action: 'clear_host', leaseId }, { timeoutMs: 3000 })
+        const res = await client.workdir({ sessionId: targetSid, action: 'clear_host', leaseId: targetLeaseId }, { timeoutMs: 3000 })
+        if (res.status === 200 && res.body?.ok) cacheWorkspace(targetSid, res.body.workspace)
       }
     } catch {
       // Fail-open：宿主工作区绑定失败时仍由 /call 内的 hostContext 兜底
@@ -1466,17 +1664,22 @@ export async function createDuckMapDaemonMcpBridge(
 
   const fetchStateSummary = async (
     sessionId: string,
+    sessionLeaseId?: string,
   ): Promise<{ ok: true; summary: Record<string, unknown> } | { ok: false; errorResult: CallToolResult }> => {
-    const res = await postForCurrentSession<Record<string, unknown>>(
+    const sid = sessionId || currentSessionId
+    const lid = sessionLeaseId ?? leaseFor(sid)
+    const res = await postForSession<Record<string, unknown>>(
+      sid,
+      lid,
       '/webgis/_daemon/state',
-      (sid) => ({ sessionId: sessionId || sid }),
+      (s) => ({ sessionId: s }),
       { timeoutMs: 10_000 },
     )
     const body = parseDaemonBody(res.body)
     if (res.status !== 200 || body.ok === false) {
       return { ok: false, errorResult: daemonErrorToCallToolResult(res.status, res.body) }
     }
-    const targetId = typeof body.sessionId === 'string' ? body.sessionId : sessionId
+    const targetId = typeof body.sessionId === 'string' ? body.sessionId : sid
     cacheWorkspace(targetId, body.workspace)
     const summary: Record<string, unknown> = {
       ...body,
@@ -1491,8 +1694,12 @@ export async function createDuckMapDaemonMcpBridge(
     name: string,
     args: Record<string, unknown>,
     hostContext: DuckMapHostContext | null,
+    callCtx: { sessionId: string; leaseId: string; hostKey: string | null },
   ): Promise<CallToolResult> {
     syncClientIdentity()
+    const activeSid = callCtx.sessionId
+    const activeLease = callCtx.leaseId
+    const activeHostKey = callCtx.hostKey
     if (name === 'webgis_session') {
       const action = typeof args.action === 'string' ? args.action : 'list'
       const targetId = typeof args.sessionId === 'string' ? args.sessionId.trim() : undefined
@@ -1500,7 +1707,6 @@ export async function createDuckMapDaemonMcpBridge(
       const openInBrowser = args.openInBrowser === true
       try {
         if (action === 'list') {
-          await ensureAttached()
           const res = await client.list({ timeoutMs: 5000 })
           const body = parseDaemonBody(res.body) as unknown as {
             ok?: boolean
@@ -1516,7 +1722,7 @@ export async function createDuckMapDaemonMcpBridge(
             cacheWorkspace(rec.id, workspace)
             return {
               ...rec,
-              active: rec.id === currentSessionId,
+              active: rec.id === activeSid,
               workbenchUrl: getWorkbenchUrl({ sessionId: rec.id }),
               workspaceDir: workspace && typeof workspace === 'object' ? workspace.dir ?? null : null,
               workspaceSource: workspace && typeof workspace === 'object' ? workspace.source ?? null : null,
@@ -1525,7 +1731,7 @@ export async function createDuckMapDaemonMcpBridge(
           return okTextResult({
             ok: true,
             instanceId: opts.daemon.instanceId,
-            activeSessionId: currentSessionId,
+            activeSessionId: activeSid,
             maxSessions: typeof body.maxSessions === 'number' ? body.maxSessions : undefined,
             sessions,
             snapshots: body.snapshots ?? [],
@@ -1552,7 +1758,10 @@ export async function createDuckMapDaemonMcpBridge(
           const created = body.session as DaemonSessionRecord
           const createdId = created.id
           cacheWorkspace(createdId, body.workspace)
-          if (activate) await attachFocus(createdId)
+          if (activate) {
+            await attachFocus(createdId, { releasePrevious: !activeHostKey })
+            if (activeHostKey) hostSessionMap.set(activeHostKey, createdId)
+          }
           const preferredSurface = browserCapability.preferredSurface
           const targetUrl = getWorkbenchUrl({ sessionId: createdId })
           const launched = openInBrowser
@@ -1562,7 +1771,7 @@ export async function createDuckMapDaemonMcpBridge(
             ok: true,
             action: 'create',
             session: created,
-            activeSessionId: currentSessionId,
+            activeSessionId: activate ? createdId : activeSid,
             workbenchUrl: targetUrl,
             openedInBrowser: launched,
             ...hostBrowserResultFields(),
@@ -1582,18 +1791,20 @@ export async function createDuckMapDaemonMcpBridge(
               })
             }
           }
-          const focused = await attachFocus(targetId)
+          const focused = await attachFocus(targetId, { releasePrevious: !activeHostKey })
           if (!focused.ok) return focused.errorResult
+          const switchedId = focused.body.sessionId ?? targetId
+          if (activeHostKey) hostSessionMap.set(activeHostKey, switchedId)
           const preferredSurface = browserCapability.preferredSurface
-          const targetUrl = getWorkbenchUrl({ sessionId: currentSessionId })
+          const targetUrl = getWorkbenchUrl({ sessionId: switchedId })
           const launched = openInBrowser
-            ? openBrowser({ sessionId: currentSessionId, mode: preferredSurface })
+            ? openBrowser({ sessionId: switchedId, mode: preferredSurface })
             : false
           return okTextResult({
             ok: true,
             action: 'switch',
             session: focused.body.session,
-            activeSessionId: currentSessionId,
+            activeSessionId: switchedId,
             workbenchUrl: targetUrl,
             openedInBrowser: launched,
             ...hostBrowserResultFields(),
@@ -1627,7 +1838,10 @@ export async function createDuckMapDaemonMcpBridge(
           if (res.status !== 200) return daemonErrorToCallToolResult(res.status, res.body)
           const resumed = body.resumed as { ok?: boolean } | undefined
           cacheWorkspace(chosenId, body.workspace)
-          if (activate && resumed?.ok !== false) await attachFocus(chosenId)
+          if (activate && resumed?.ok !== false) {
+            await attachFocus(chosenId, { releasePrevious: !activeHostKey })
+            if (activeHostKey) hostSessionMap.set(activeHostKey, chosenId)
+          }
           const preferredSurface = browserCapability.preferredSurface
           const targetUrl = getWorkbenchUrl({ sessionId: chosenId })
           const launched = openInBrowser
@@ -1638,7 +1852,7 @@ export async function createDuckMapDaemonMcpBridge(
             ok,
             action: 'resume',
             resumed,
-            activeSessionId: currentSessionId,
+            activeSessionId: activate && ok ? chosenId : activeSid,
             workbenchUrl: targetUrl,
             openedInBrowser: launched,
             ...hostBrowserResultFields(),
@@ -1666,31 +1880,46 @@ export async function createDuckMapDaemonMcpBridge(
             return daemonErrorToCallToolResult(res.status, res.body)
           }
           workspaceCache.delete(targetId)
-          if (targetId === currentSessionId) {
+          attachedSessions.delete(targetId)
+          for (const [hk, sid] of hostSessionMap.entries()) {
+            if (sid === targetId) {
+              hostSessionMap.delete(hk)
+              // 防止下一次宿主工具调用按确定性 hostKey 重建时从旧快照复活已关闭会话
+              if (targetId === hk) closedHostDefaultKeys.add(hk)
+            }
+          }
+          let nextActiveSid = activeSid
+          if (targetId === activeSid) {
             const remaining = beforeSessions.map((s) => s.id).filter((id) => id !== targetId)
             const nextId = remaining.includes(homeSessionId) ? homeSessionId : remaining[0]
-            if (nextId) {
-              await attachFocus(nextId).catch(() => {})
+            if (nextId && !activeHostKey) {
+              await attachFocus(nextId, { releasePrevious: false }).catch(() => {})
+              nextActiveSid = currentSessionId
             } else {
-              attached = false
-              currentSessionId = ''
+              nextActiveSid = ''
+              if (targetId === currentSessionId) {
+                currentSessionId = ''
+                if (attachedSessions.size === 0) attached = false
+              }
             }
           }
           return okTextResult({
             ok: true,
             action: 'close',
             closedSessionId: targetId,
-            activeSessionId: currentSessionId,
-            workbenchUrl: getWorkbenchUrl(),
+            activeSessionId: nextActiveSid,
+            workbenchUrl: nextActiveSid ? getWorkbenchUrl({ sessionId: nextActiveSid }) : '',
           })
         }
         if (action === 'set_workdir') {
           const checked = validateRequestedWorkdir(args.workdir)
           if (!checked.ok) return invalidWorkdirResult(checked.message)
-          await ensureAttached()
-          const targetSid = targetId || currentSessionId
+          const targetSid = targetId || activeSid
           if (!targetSid) return invalidWorkdirResult('No active session to bind workdir.')
-          const res = await client.workdir({ sessionId: targetSid, action: 'set_explicit', dir: checked.dir, leaseId }, { timeoutMs: 5000 })
+          const res = await client.workdir(
+            { sessionId: targetSid, action: 'set_explicit', dir: checked.dir, leaseId: leaseFor(targetSid) },
+            { timeoutMs: 5000 },
+          )
           const body = parseDaemonBody(res.body)
           if (res.status !== 200 || body.ok === false) {
             return daemonErrorToCallToolResult(res.status, res.body)
@@ -1715,10 +1944,9 @@ export async function createDuckMapDaemonMcpBridge(
     }
 
     if (name === 'webgis_open_workbench') {
-      await ensureAttached()
       const targetSid = typeof args.sessionId === 'string' && args.sessionId.trim()
         ? args.sessionId.trim()
-        : currentSessionId
+        : activeSid
       const preferredSurface = browserCapability.preferredSurface
       const mode: WorkbenchSurfaceMode =
         args.mode === 'embedded' ? 'embedded'
@@ -1726,13 +1954,15 @@ export async function createDuckMapDaemonMcpBridge(
             : preferredSurface
       const topbar = typeof args.topbar === 'boolean' ? args.topbar : undefined
       const shouldOpen = args.openInBrowser === true
-      const stateRes = targetSid === currentSessionId
-        ? await postForCurrentSession<Record<string, unknown>>(
+      const stateRes = targetSid === activeSid
+        ? await postForSession<Record<string, unknown>>(
+          activeSid,
+          activeLease,
           '/webgis/_daemon/state',
-          (sid) => ({ sessionId: targetSid || sid }),
+          (sid) => ({ sessionId: sid }),
           { timeoutMs: 10_000 },
         )
-        : await client.state(targetSid, { timeoutMs: 10_000, leaseId })
+        : await client.state(targetSid, { timeoutMs: 10_000, leaseId: leaseFor(targetSid) })
       const stateBody = parseDaemonBody(stateRes.body)
       if (stateRes.status === 404) {
         return errorTextResult({
@@ -1741,7 +1971,7 @@ export async function createDuckMapDaemonMcpBridge(
           message: typeof stateBody.message === 'string'
             ? stateBody.message
             : `Unknown sessionId "${targetSid}". Use webgis_session(action="create"|"resume") first.`,
-          activeSessionId: currentSessionId,
+          activeSessionId: activeSid,
         })
       }
       if (stateRes.status !== 200 || stateBody.ok === false) {
@@ -1759,26 +1989,26 @@ export async function createDuckMapDaemonMcpBridge(
         openedInBrowser: launched,
         ...hostBrowserResultFields(),
         sessionId: targetSid,
-        activeSessionId: currentSessionId,
+        activeSessionId: activeSid,
       })
     }
 
     if (name === 'webgis_get_state') {
-      await ensureAttached()
-      const fetched = await fetchStateSummary(currentSessionId)
+      const fetched = await fetchStateSummary(activeSid, activeLease)
       if (!fetched.ok) return fetched.errorResult
       return okTextResult(fetched.summary)
     }
 
     if (name === 'webgis_navigate') {
-      await ensureAttached()
       const lng = Number(args.lng)
       const lat = Number(args.lat)
       const zoom = args.zoom !== undefined ? Number(args.zoom) : undefined
       if (!Number.isFinite(lng) || lng < -180 || lng > 180 || !Number.isFinite(lat) || lat < -90 || lat > 90) {
         return errorTextResult({ ok: false, message: 'Invalid lng/lat coordinates.' })
       }
-      const res = await postForCurrentSession<Record<string, unknown>>(
+      const res = await postForSession<Record<string, unknown>>(
+        activeSid,
+        activeLease,
         '/webgis/_daemon/navigate',
         (sid) => ({
           sessionId: sid,
@@ -1793,13 +2023,14 @@ export async function createDuckMapDaemonMcpBridge(
       return okTextResult({
         ok: true,
         navigate: body.navigate,
-        workbenchUrl: getWorkbenchUrl({ sessionId: currentSessionId }),
+        workbenchUrl: getWorkbenchUrl({ sessionId: activeSid }),
       })
     }
 
     if (name === 'webgis_get_export_image') {
-      await ensureAttached()
-      const res = await postForCurrentSession<Record<string, unknown>>(
+      const res = await postForSession<Record<string, unknown>>(
+        activeSid,
+        activeLease,
         '/webgis/_daemon/export-image',
         (sid) => ({ sessionId: sid }),
       )
@@ -1811,7 +2042,7 @@ export async function createDuckMapDaemonMcpBridge(
           message: typeof body.message === 'string'
             ? body.message
             : 'No exported map or screenshot available yet.',
-          workbenchUrl: getWorkbenchUrl({ sessionId: currentSessionId }),
+          workbenchUrl: getWorkbenchUrl({ sessionId: activeSid }),
         })
       }
       if (typeof body.data !== 'string' || typeof body.mimeType !== 'string') {
@@ -1827,7 +2058,7 @@ export async function createDuckMapDaemonMcpBridge(
               height: body.height,
               title: body.title,
               ...(typeof body.savedPath === 'string' && body.savedPath ? { savedPath: body.savedPath } : {}),
-              workbenchUrl: getWorkbenchUrl({ sessionId: currentSessionId }),
+              workbenchUrl: getWorkbenchUrl({ sessionId: activeSid }),
             }),
           },
           {
@@ -1839,8 +2070,10 @@ export async function createDuckMapDaemonMcpBridge(
       }
     }
 
-    // 其余核心工具：统一转发到守护进程控制 API，按桥接当前活跃会话作用域执行。
-    const res = await postForCurrentSession<DaemonCallResponse>(
+    // 其余核心工具：统一转发到守护进程控制 API，按本次调用的目标会话作用域执行（跨宿主对话并发不互串）。
+    const res = await postForSession<DaemonCallResponse>(
+      activeSid,
+      activeLease,
       '/webgis/_daemon/call',
       (sid) => ({
         sessionId: sid,
@@ -1875,7 +2108,7 @@ export async function createDuckMapDaemonMcpBridge(
     )
     const body = parseDaemonBody(res.body) as unknown as DaemonCallResponse
     if (res.status !== 200) return daemonErrorToCallToolResult(res.status, res.body)
-    cacheWorkspace(currentSessionId, body.workspace)
+    cacheWorkspace(activeSid, body.workspace)
     maybeAutoOpenOnActivation(body.activated === true)
     const content = Array.isArray(body.content)
       ? body.content as unknown as CallToolResult['content']
@@ -1922,27 +2155,28 @@ export async function createDuckMapDaemonMcpBridge(
     inFlightTools += 1
     touchActivity()
     try {
+      const { key: idemKey, cleanArgs: argsWithoutIdem } = extractIdempotencyKey(request.params as {
+        _meta?: Record<string, unknown>
+        arguments?: Record<string, unknown>
+      })
+      const { hostContext, cleanArgs } = extractHostContext(argsWithoutIdem)
+      let callCtx: { sessionId: string; leaseId: string; hostKey: string | null }
       try {
-        await ensureAttached()
+        callCtx = await resolveCallSession(hostContext)
       } catch (err) {
         return errorTextResult({
           ok: false,
           message: err instanceof Error ? err.message : String(err),
         })
       }
-      const { key: idemKey, cleanArgs: argsWithoutIdem } = extractIdempotencyKey(request.params as {
-        _meta?: Record<string, unknown>
-        arguments?: Record<string, unknown>
-      })
-      const { hostContext, cleanArgs } = extractHostContext(argsWithoutIdem)
-      await applyHostContextToSession(hostContext)
+      await applyHostContextToSession(hostContext, callCtx.sessionId, callCtx.leaseId)
       const runCall = async () => {
         const toolName = request.params.name
         const startedAt = Date.now()
-        const sessionAtStart = currentSessionId
+        const sessionAtStart = callCtx.sessionId
         const isLocalOrchestration = BRIDGE_LOCAL_ORCHESTRATION_TOOL_NAMES.has(toolName)
         try {
-          const result = await handleBridgeToolCall(toolName, cleanArgs, hostContext)
+          const result = await handleBridgeToolCall(toolName, cleanArgs, hostContext, callCtx)
           if (isLocalOrchestration) {
             const resultOk = result.isError !== true
             reportBridgeToolTelemetry(
@@ -1970,7 +2204,7 @@ export async function createDuckMapDaemonMcpBridge(
         }
       }
       if (!idemKey) return await runCall()
-      const scopedKey = `${currentSessionId}:${request.params.name}:${idemKey}`
+      const scopedKey = `${callCtx.sessionId}:${request.params.name}:${idemKey}`
       const { result } = await idempotency.run(scopedKey, runCall)
       return result
     } finally {
@@ -1983,11 +2217,19 @@ export async function createDuckMapDaemonMcpBridge(
   mcpServer.setNotificationHandler(RootsListChangedNotificationSchema, () => {
     void (async () => {
       await refreshRoots()
-      if (currentSessionId) await pushRootsToSession(currentSessionId)
+      for (const [sid, lid] of attachedSessions.entries()) {
+        await pushRootsToSession(sid, lid)
+      }
     })().catch(() => {})
   })
   mcpServer.oninitialized = () => {
     syncClientIdentity()
+    // --dynamic-workdir 且未显式锁会话（如 DSH 全局桥接）：延迟首次 attach 到首条工具调用，
+    // 以便按 __duckmapHostContext.sessionId 路由，不制造空的 mcp-xxx 垃圾会话。
+    if (dynamicWorkdir && !explicitSessionId) {
+      void refreshRoots().catch(() => {})
+      return
+    }
     void startAttach().catch((err) => {
       process.stderr.write(
         `[duckmap-mcp:warn] daemon attach failed (will retry on first tool call): ${err instanceof Error ? err.message : String(err)}\n`,
@@ -2138,11 +2380,18 @@ export async function createDuckMapDaemonMcpBridge(
     close(reason = 'close') {
       if (closingPromise) return closingPromise
       closingPromise = (async () => {
-        const sessionId = currentSessionId
-        const currentLease = leaseId
-        if (sessionId && currentLease) {
-          await client.release(sessionId, currentLease, { timeoutMs: DAEMON_RELEASE_TIMEOUT_MS }).catch(() => {})
+        const toRelease = [...attachedSessions.entries()]
+        if (currentSessionId && leaseId && !attachedSessions.has(currentSessionId)) {
+          toRelease.push([currentSessionId, leaseId])
         }
+        attachedSessions.clear()
+        hostSessionMap.clear()
+        closedHostDefaultKeys.clear()
+        await Promise.allSettled(
+          toRelease.map(([sid, lid]) =>
+            client.release(sid, lid, { timeoutMs: DAEMON_RELEASE_TIMEOUT_MS }).catch(() => {}),
+          ),
+        )
         idempotency.clear()
         await mcpServer.close().catch(() => {})
         attached = false

@@ -912,23 +912,30 @@ export const handleExportSelectedFeatures: RouteHandler = async (req, res, _url,
           } catch {
             big = null
           }
-          const created = makeResultLayer({
-            id: `export_${++api.seqs.importSeq}`,
-            name: newLayerName,
-            geojson: (big?.geojson ?? fc) as unknown as GeoJson,
-            source: 'export',
-            ...(big
-              ? {
-                  duckTable: big.duckTable,
-                  duckGeom: big.duckGeom,
-                  totalCount: big.totalCount,
-                  families: big.families,
-                  fullBbox: big.fullBbox,
-                }
-              : {}),
-          })
-          state.layers = appendLayer(state.layers, created)
-          newLayer = { id: created.id, name: created.name }
+          let ownedBigTable = big?.duckTable
+          try {
+            const created = makeResultLayer({
+              id: `export_${++api.seqs.importSeq}`,
+              name: newLayerName,
+              geojson: (big?.geojson ?? fc) as unknown as GeoJson,
+              source: 'export',
+              ...(big
+                ? {
+                    duckTable: big.duckTable,
+                    duckGeom: big.duckGeom,
+                    totalCount: big.totalCount,
+                    families: big.families,
+                    fullBbox: big.fullBbox,
+                  }
+                : {}),
+            })
+            state.layers = appendLayer(state.layers, created)
+            ownedBigTable = undefined
+            newLayer = { id: created.id, name: created.name }
+          } catch (err) {
+            if (ownedBigTable) await getDuckDb().dropTable(ownedBigTable).catch(() => {})
+            throw err
+          }
         }
 
         exportedFiles.push({

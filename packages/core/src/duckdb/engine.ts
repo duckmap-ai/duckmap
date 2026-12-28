@@ -12,7 +12,16 @@
  * DuckDB host engine (lazy `:memory:` initialization + connection/table creation/query/Arrow IPC/sampling).
  * Split from `src/duckdb.ts`; see `./types.js` for types and `./geometry.js` for geometry & row conversion.
  */
-import type { DuckColumn, DuckDbOptions, DuckDbRow, VectorMetaInfo, VectorTableInfo } from './types.js'
+import type {
+  DuckColumn,
+  DuckDbOptions,
+  DuckDbRow,
+  DuckMemoryStats,
+  OrphanSweepOptions,
+  OrphanSweepResult,
+  VectorMetaInfo,
+  VectorTableInfo,
+} from './types.js'
 import { DUCK_RID, detectGeomColumn, detectGeomFormat, quoteIdent, type SourceCrsInfo } from './geometry.js'
 import { cleanupStReadOgcFid, sanitizeGeoJsonForStRead } from './st-read-sanitize.js'
 import { DuckDBInstance, DuckDBBlobValue, type DuckDBConnection } from '@duckdb/node-api'
@@ -38,6 +47,35 @@ import type { Feature, FeatureCollection } from 'geojson'
 interface TableRef {
   rows: number
   lastUsed: number
+  createdAt: number
+}
+
+const DEFAULT_MEMORY_HIGH_WATERMARK_RATIO = 0.75
+const DEFAULT_MEMORY_TARGET_RATIO = 0.6
+const DEFAULT_ORPHAN_GRACE_MS = 30_000
+const ENGINE_MANAGED_TABLE_RE = /^duckdb_\d+$/
+
+/**
+ * 解析 DuckDB 内存文本（如 '42.0 MiB'、'1.8 GiB'、'0 bytes'、'2GB'、'512MB'）为字节数。
+ * Parse DuckDB memory strings (e.g. '42.0 MiB', '1.8 GiB', '0 bytes', '2GB', '512MB') into bytes.
+ */
+export function parseMemoryBytes(text: string): number | null {
+  if (typeof text !== 'string') return null
+  const m = text.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*(bytes?|b|kib|kb|k|mib|mb|m|gib|gb|g|tib|tb|t)$/i)
+  if (!m) return null
+  const val = Number(m[1])
+  if (!Number.isFinite(val) || val < 0) return null
+  const unit = m[2]!.toLowerCase()
+  let mult = 1
+  if (unit === 'kib') mult = 1024
+  else if (unit === 'mib') mult = 1024 ** 2
+  else if (unit === 'gib') mult = 1024 ** 3
+  else if (unit === 'tib') mult = 1024 ** 4
+  else if (unit === 'kb' || unit === 'k') mult = 1000
+  else if (unit === 'mb' || unit === 'm') mult = 1000 ** 2
+  else if (unit === 'gb' || unit === 'g') mult = 1000 ** 3
+  else if (unit === 'tb' || unit === 't') mult = 1000 ** 4
+  return Math.round(val * mult)
 }
 
 
@@ -68,6 +106,8 @@ export class DuckDbEngine {
   private readonly inflight = new Set<Promise<unknown>>()
   private readonly activeTimers = new Set<ReturnType<typeof setTimeout>>()
   private readonly tables = new Map<string, TableRef>()
+  /** 未登记但匹配引擎命名模式的内存表首次发现时间（用于在途建表宽限期保护）。 / First-seen timestamps for untracked engine-named tables to protect in-flight builds during grace windows. */
+  private readonly untrackedFirstSeen = new Map<string, number>()
   /** SQL Console 等长生命周期引用方对内存表的 pin（防止 LRU 驱逐）。 / Pins from long-lived holders (e.g. SQL Console) preventing LRU eviction. */
   private readonly pins = new Map<string, Set<string>>()
   private seq = 0
@@ -84,15 +124,24 @@ export class DuckDbEngine {
   private h3FailedAt = 0
   private httpfsLoaded = false
   private httpfsFailedAt = 0
+  private httpfsPromise: Promise<boolean> | null = null
   /** Node Neo 尚未提供 Arrow IPC 导出；调用方会回退到 JS 行路径。 / Node Neo does not yet expose Arrow IPC export; callers fall back to the JS row path. */
   private arrowLoaded = false
   private arrowTried = false
 
   constructor(opts: DuckDbOptions = {}) {
+    const rawHigh = opts.memoryHighWatermarkRatio ?? DEFAULT_MEMORY_HIGH_WATERMARK_RATIO
+    const memoryHighWatermarkRatio = Number.isFinite(rawHigh) ? Math.max(0, Math.min(1, rawHigh)) : DEFAULT_MEMORY_HIGH_WATERMARK_RATIO
+    const rawTarget = opts.memoryTargetRatio ?? DEFAULT_MEMORY_TARGET_RATIO
+    const memoryTargetRatio = Number.isFinite(rawTarget)
+      ? Math.max(0, Math.min(memoryHighWatermarkRatio, rawTarget))
+      : Math.min(memoryHighWatermarkRatio, DEFAULT_MEMORY_TARGET_RATIO)
     this.opts = {
       papaparseThreshold: opts.papaparseThreshold ?? 50000,
       maxTotalRows: opts.maxTotalRows ?? 20_000_000,
       memoryLimit: opts.memoryLimit ?? '2GB',
+      memoryHighWatermarkRatio,
+      memoryTargetRatio,
       timeoutMs: opts.timeoutMs ?? 30_000,
     }
     this.extensionDirectory = typeof opts.extensionDirectory === 'string' && opts.extensionDirectory.trim()
@@ -275,28 +324,46 @@ export class DuckDbEngine {
   }
 
   /**
-   * 惰性加载 `httpfs` 扩展（用于远程 S3/R2/OSS/HTTPS GeoParquet Range 读取）。
-   * Lazily load the DuckDB `httpfs` extension (for remote S3/R2/OSS/HTTPS GeoParquet range reads).
+   * 惰性加载 `httpfs` 扩展（并发去重，加载成功后强制启用 TLS 证书校验）。
+   * Lazily load the DuckDB `httpfs` extension (deduplicated; enforces TLS certificate verification on load).
    */
   async ensureHttpfs(): Promise<boolean> {
     if (this.httpfsLoaded) return true
     if (this.httpfsFailedAt && Date.now() - this.httpfsFailedAt < SPATIAL_RETRY_MS) return false
-    await this.init()
+    if (this.httpfsPromise) return this.httpfsPromise
+    const p = (async (): Promise<boolean> => {
+      await this.init()
+      const hardenTls = async (): Promise<void> => {
+        try {
+          await this.exec('SET GLOBAL enable_server_cert_verification = true')
+        } catch {
+          try { await this.exec('SET enable_server_cert_verification = true') } catch { /* ignore */ }
+        }
+      }
+      try {
+        await this.exec('LOAD httpfs')
+        await hardenTls()
+        this.httpfsLoaded = true
+        this.httpfsFailedAt = 0
+        return true
+      } catch { /* 本地缓存未命中，尝试联网安装 / not cached locally; try installing */ }
+      try {
+        await this.execLong('INSTALL httpfs', 120_000)
+        await this.exec('LOAD httpfs')
+        await hardenTls()
+        this.httpfsLoaded = true
+        this.httpfsFailedAt = 0
+        return true
+      } catch {
+        this.httpfsFailedAt = Date.now()
+        return false
+      }
+    })()
+    this.httpfsPromise = p
     try {
-      await this.exec('LOAD httpfs')
-      this.httpfsLoaded = true
-      this.httpfsFailedAt = 0
-      return true
-    } catch { /* 本地缓存未命中，尝试联网安装 / not cached locally; try installing */ }
-    try {
-      await this.execLong('INSTALL httpfs', 120_000)
-      await this.exec('LOAD httpfs')
-      this.httpfsLoaded = true
-      this.httpfsFailedAt = 0
-      return true
-    } catch {
-      this.httpfsFailedAt = Date.now()
-      return false
+      return await p
+    } finally {
+      if (this.httpfsPromise === p) this.httpfsPromise = null
     }
   }
 
@@ -510,7 +577,17 @@ export class DuckDbEngine {
 
   /** 登记由外部扩展创建的视图（不占内存配额，便于随图层清理）。 */
   trackExternalView(name: string, estimatedRows = 0): void {
-    this.tables.set(name, { rows: Math.max(0, Math.min(estimatedRows, 1)), lastUsed: Date.now() })
+    const now = Date.now()
+    this.untrackedFirstSeen.delete(name)
+    this.tables.set(name, { rows: Math.max(0, Math.min(estimatedRows, 1)), lastUsed: now, createdAt: now })
+  }
+
+  /** 记录受管内存表元数据并清理未追踪标记。 */
+  private trackTable(name: string, rows: number): void {
+    const now = Date.now()
+    const prev = this.tables.get(name)
+    this.untrackedFirstSeen.delete(name)
+    this.tables.set(name, { rows, lastUsed: now, createdAt: prev?.createdAt ?? now })
   }
 
   /** 带指定超时（ms）的无结果语句；大表建表/灌表（read_csv/ST_Read/子集 CTAS）用长超时防误掐。 / Execute a result-less statement with a custom timeout (ms); large table ingestion uses a longer timeout to avoid premature cancellation. */
@@ -538,10 +615,15 @@ export class DuckDbEngine {
     // Prepend stable row ID `__rid` (source file row order via `row_number`, immutable for table lifetime):
     // used by Arrow geometry click-picking to look up attributes (DuckDB has no `rowid()` pseudo-column); `__rid` is treated as reserved.
     await this.execTimed(`CREATE TABLE ${table} AS SELECT row_number() OVER () - 1 AS ${DUCK_RID}, * FROM read_csv(${sqlString(csvPath)}, header=true, auto_detect=true, sample_size=-1, union_by_name=true)`, INGEST_TIMEOUT_MS)
-    const info = await this.tableInfo(table)
-    this.tables.set(table, { rows: info.count, lastUsed: Date.now() })
-    await this.evictLru()
-    return info
+    try {
+      const info = await this.tableInfo(table)
+      this.trackTable(table, info.count)
+      await this.evictLru(table)
+      return info
+    } catch (err) {
+      await this.dropTable(table).catch(() => {})
+      throw err
+    }
   }
 
   /**
@@ -565,19 +647,24 @@ export class DuckDbEngine {
     } finally {
       try { rmSync(path, { force: true }) } catch { /* 清理失败忽略 / Ignore cleanup errors */ }
     }
-    const rawDesc = await this.describe(table)
-    await cleanupStReadOgcFid(
-      (s) => this.exec(s),
-      table,
-      sanitized.ogcFidOriginalName,
-      rawDesc.map((c) => c.name),
-    )
-    const desc = await this.describe(table)
-    const geomColumn = desc.find((c) => c.type.startsWith('GEOMETRY'))?.name ?? null
-    const info = await this.tableInfo(table)
-    this.tables.set(table, { rows: info.count, lastUsed: Date.now() })
-    await this.evictLru()
-    return { count: info.count, columns: desc.map((c) => c.name), geomColumn }
+    try {
+      const rawDesc = await this.describe(table)
+      await cleanupStReadOgcFid(
+        (s) => this.exec(s),
+        table,
+        sanitized.ogcFidOriginalName,
+        rawDesc.map((c) => c.name),
+      )
+      const desc = await this.describe(table)
+      const geomColumn = desc.find((c) => c.type.startsWith('GEOMETRY'))?.name ?? null
+      const info = await this.tableInfo(table)
+      this.trackTable(table, info.count)
+      await this.evictLru(table)
+      return { count: info.count, columns: desc.map((c) => c.name), geomColumn }
+    } catch (err) {
+      await this.dropTable(table).catch(() => {})
+      throw err
+    }
   }
 
   /**
@@ -589,10 +676,15 @@ export class DuckDbEngine {
       `CREATE TABLE ${table} AS SELECT row_number() OVER () - 1 AS ${DUCK_RID}, * FROM read_parquet(${sqlString(path)})`,
       INGEST_TIMEOUT_MS,
     )
-    const info = await this.tableInfo(table)
-    this.tables.set(table, { rows: info.count, lastUsed: Date.now() })
-    await this.evictLru()
-    return info
+    try {
+      const info = await this.tableInfo(table)
+      this.trackTable(table, info.count)
+      await this.evictLru(table)
+      return info
+    } catch (err) {
+      await this.dropTable(table).catch(() => {})
+      throw err
+    }
   }
 
   /**
@@ -608,8 +700,8 @@ export class DuckDbEngine {
       ...columns.map((c) => `${quoteIdent(c.name)} ${c.type}`),
     ].join(', ')
     await this.execTimed(`CREATE TABLE ${table} (${defs})`, INGEST_TIMEOUT_MS)
-    this.tables.set(table, { rows: 0, lastUsed: Date.now() })
-    await this.evictLru()
+    this.trackTable(table, 0)
+    await this.evictLru(table)
   }
 
   /** 向 WKB 表批量插入行（参数化多行 INSERT，每批控制在 4000 个占位符内）。 / Batch-insert rows into a WKB table (parameterized multi-row INSERT capped at 4000 placeholders per batch). */
@@ -647,7 +739,7 @@ export class DuckDbEngine {
       ref.lastUsed = Date.now()
       this.tables.set(table, ref)
     }
-    await this.evictLru()
+    await this.evictLru(table)
   }
 
   /**
@@ -764,18 +856,23 @@ export class DuckDbEngine {
       }
     }
 
-    const info = await this.tableInfo(table)
-    this.tables.set(table, { rows: info.count, lastUsed: Date.now() })
-    await this.evictLru()
-    const desc = await this.describe(table)
-    const geomName = detectGeomColumn(desc)
-    const geomCol = geomName ? desc.find((c) => c.name === geomName) ?? null : null
-    const geomFormat = geomCol ? detectGeomFormat(geomCol) : null
-    return {
-      count: info.count,
-      columns: desc.map((c) => c.name),
-      geomCol: geomCol ? geomCol.name : null,
-      geomFormat,
+    try {
+      const info = await this.tableInfo(table)
+      this.trackTable(table, info.count)
+      await this.evictLru(table)
+      const desc = await this.describe(table)
+      const geomName = detectGeomColumn(desc)
+      const geomCol = geomName ? desc.find((c) => c.name === geomName) ?? null : null
+      const geomFormat = geomCol ? detectGeomFormat(geomCol) : null
+      return {
+        count: info.count,
+        columns: desc.map((c) => c.name),
+        geomCol: geomCol ? geomCol.name : null,
+        geomFormat,
+      }
+    } catch (err) {
+      await this.dropTable(table).catch(() => {})
+      throw err
     }
   }
 
@@ -798,10 +895,15 @@ export class DuckDbEngine {
    */
   async createFilterTable(newTable: string, baseTable: string, whereClause: string): Promise<number> {
     await this.execTimed(`CREATE TABLE ${newTable} AS SELECT * FROM ${baseTable} ${whereClause}`, INGEST_TIMEOUT_MS)
-    const info = await this.tableInfo(newTable)
-    this.tables.set(newTable, { rows: info.count, lastUsed: Date.now() })
-    await this.evictLru()
-    return info.count
+    try {
+      const info = await this.tableInfo(newTable)
+      this.trackTable(newTable, info.count)
+      await this.evictLru(newTable)
+      return info.count
+    } catch (err) {
+      await this.dropTable(newTable).catch(() => {})
+      throw err
+    }
   }
 
   /** 表的信息：总行数 + 列名（DESCRIBE）。 / Table metadata: total row count + column names (via DESCRIBE). */
@@ -880,19 +982,24 @@ export class DuckDbEngine {
     return this.run(`SELECT * FROM ${table} ${suffix}`, params)
   }
 
-  /** 删除表或零拷贝视图并释放内存。表/视图不存在或引擎关闭中时静默。 / Drop table or zero-copy view and free memory; no-op if absent or closing. */
+  /**
+   * 删除表或零拷贝视图并释放内存（仅接受未加引号的单段标识符）。表/视图不存在或引擎关闭中时静默。
+   * Drop table or zero-copy view and free memory (accepts unquoted single-part identifiers only); no-op if absent or closing.
+   */
   async dropTable(table: string): Promise<void> {
     this.tables.delete(table)
+    this.untrackedFirstSeen.delete(table)
     this.pins.delete(table)
     if (this.closing || !this.conn) return
+    const ident = quoteIdent(table)
     try {
-      await this.exec(`DROP VIEW IF EXISTS ${table}`)
+      await this.exec(`DROP VIEW IF EXISTS ${ident}`)
     } catch {
       // 目标可能是表而非视图，忽略 / target may be a table rather than a view
     }
     if (this.closing || !this.conn) return
     try {
-      await this.exec(`DROP TABLE IF EXISTS ${table}`)
+      await this.exec(`DROP TABLE IF EXISTS ${ident}`)
     } catch {
       // 表可能已被清/不存在，忽略。 / Table may already be dropped or absent; ignore.
     }
@@ -916,6 +1023,7 @@ export class DuckDbEngine {
       for (const t of this.activeTimers) clearTimeout(t)
       this.activeTimers.clear()
       this.tables.clear()
+      this.untrackedFirstSeen.clear()
       this.pins.clear()
       const conn = this.conn
       const db = this.db
@@ -939,18 +1047,162 @@ export class DuckDbEngine {
     }
   }
 
-  /** LRU：总行数超上限时按最久未用优先 DROP，直到达标。 / LRU eviction: drop least-recently-used tables first when total row count exceeds `maxTotalRows`. */
-  private async evictLru(): Promise<void> {
+  /** 查询当前 DuckDB `:memory:` 实例的内存占用与上限。未初始化或关闭中返回 null。 */
+  async getMemoryStats(): Promise<DuckMemoryStats | null> {
+    if (this.closing || !this.conn) return null
+    try {
+      const rows = await this.run('SELECT memory_usage, memory_limit FROM pragma_database_size()')
+      const row = rows[0]
+      const usageText = typeof row?.memory_usage === 'string' ? row.memory_usage : undefined
+      const limitText = typeof row?.memory_limit === 'string' ? row.memory_limit : undefined
+      const usageBytes = usageText ? parseMemoryBytes(usageText) : null
+      const limitBytes = (limitText ? parseMemoryBytes(limitText) : null) ?? parseMemoryBytes(this.opts.memoryLimit)
+      if (usageBytes === null || limitBytes === null || limitBytes <= 0) return null
+      return {
+        usageBytes,
+        limitBytes,
+        ratio: usageBytes / limitBytes,
+        ...(usageText ? { usageText } : {}),
+        ...(limitText ? { limitText } : {}),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 孤儿表自动回收器：比对 `:memory:` 实际用户表/视图与活跃引用集合，清理未被引用、未 pin 且超过宽限期的受管内存表。
+   * 仅回收引擎受管对象（已登记在 `tables` 或匹配 `duckdb_N` 命名模式），绝不误删用户自建表。
+   */
+  async sweepOrphanTables(opts: OrphanSweepOptions): Promise<OrphanSweepResult> {
+    const empty: OrphanSweepResult = {
+      scanned: 0,
+      swept: [],
+      skippedActive: 0,
+      skippedPinned: 0,
+      skippedGrace: 0,
+      skippedUnmanaged: 0,
+    }
+    if (this.closing || !this.conn) return empty
+    const graceMs = Math.max(0, Math.floor(opts.graceMs ?? DEFAULT_ORPHAN_GRACE_MS))
+    const dryRun = opts.dryRun === true
+
+    const liveSet = new Set<string>()
+    try {
+      const tblRows = await this.run(
+        "SELECT table_name AS name FROM duckdb_tables() WHERE database_name = 'memory' AND internal = false",
+      )
+      for (const r of tblRows) {
+        if (typeof r.name === 'string' && r.name) liveSet.add(r.name)
+      }
+      const viewRows = await this.run(
+        "SELECT view_name AS name FROM duckdb_views() WHERE database_name = 'memory' AND internal = false",
+      )
+      for (const r of viewRows) {
+        if (typeof r.name === 'string' && r.name) liveSet.add(r.name)
+      }
+    } catch {
+      return empty
+    }
+
+    // 同步清理已不存在的记账条目
+    for (const tracked of [...this.tables.keys()]) {
+      if (!liveSet.has(tracked)) this.tables.delete(tracked)
+    }
+    for (const seen of [...this.untrackedFirstSeen.keys()]) {
+      if (!liveSet.has(seen)) this.untrackedFirstSeen.delete(seen)
+    }
+
+    const now = Date.now()
+    const swept: string[] = []
+    let skippedActive = 0
+    let skippedPinned = 0
+    let skippedGrace = 0
+    let skippedUnmanaged = 0
+
+    for (const name of liveSet) {
+      const ref = this.tables.get(name)
+      const managed = ref !== undefined || ENGINE_MANAGED_TABLE_RE.test(name)
+      if (!managed) {
+        skippedUnmanaged += 1
+        continue
+      }
+      if (opts.activeTables.has(name)) {
+        skippedActive += 1
+        continue
+      }
+      if (this.isPinned(name)) {
+        skippedPinned += 1
+        continue
+      }
+      if (graceMs > 0) {
+        if (ref) {
+          if (now - ref.createdAt < graceMs || now - ref.lastUsed < graceMs) {
+            skippedGrace += 1
+            continue
+          }
+        } else {
+          const firstSeen = this.untrackedFirstSeen.get(name)
+          if (firstSeen === undefined) {
+            this.untrackedFirstSeen.set(name, now)
+            skippedGrace += 1
+            continue
+          }
+          if (now - firstSeen < graceMs) {
+            skippedGrace += 1
+            continue
+          }
+        }
+      }
+      swept.push(name)
+      if (!dryRun) {
+        await this.dropTable(name).catch(() => {})
+      }
+    }
+
+    return {
+      scanned: liveSet.size,
+      swept,
+      skippedActive,
+      skippedPinned,
+      skippedGrace,
+      skippedUnmanaged,
+    }
+  }
+
+  /**
+   * 混合 LRU 驱逐（总行数上限 + 真实内存水位双驱动）：
+   * 1) 总行数超出 `maxTotalRows` 时按最久未用优先 DROP；
+   * 2) DuckDB 实际内存占用超过 `memoryHighWatermarkRatio` 时继续按最久未用 DROP，直至回落至 `memoryTargetRatio` 以下。
+   * 始终跳过被 pin 的表与当前正在构建的新表 `excludeTable`。
+   */
+  private async evictLru(excludeTable?: string): Promise<void> {
     let total = 0
     for (const ref of this.tables.values()) total += ref.rows
-    if (total <= this.opts.maxTotalRows) return
-    const order = [...this.tables.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)
-    for (const [name, ref] of order) {
-      if (total <= this.opts.maxTotalRows) break
-      // 被 pin 的表（如 SQL Console 正在查询的图层表）不参与 LRU 驱逐 / Pinned tables (e.g. referenced by SQL Console) are exempt from LRU eviction
-      if (this.isPinned(name)) continue
+    if (total > this.opts.maxTotalRows) {
+      const order = [...this.tables.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)
+      for (const [name, ref] of order) {
+        if (total <= this.opts.maxTotalRows) break
+        if (this.isPinned(name)) continue
+        await this.dropTable(name)
+        total -= ref.rows
+      }
+    }
+
+    if (this.opts.memoryHighWatermarkRatio <= 0 || this.closing || !this.conn) return
+    const memCandidates = [...this.tables.entries()]
+      .filter(([name]) => name !== excludeTable && !this.isPinned(name))
+      .sort((a, b) => a[1].lastUsed - b[1].lastUsed)
+    if (memCandidates.length === 0) return
+
+    let mem = await this.getMemoryStats()
+    if (!mem || mem.ratio <= this.opts.memoryHighWatermarkRatio) return
+    const targetBytes = mem.limitBytes * this.opts.memoryTargetRatio
+    for (const [name] of memCandidates) {
+      if (!mem || mem.usageBytes <= targetBytes) break
+      if (name === excludeTable || this.isPinned(name)) continue
       await this.dropTable(name)
-      total -= ref.rows
+      mem = await this.getMemoryStats()
     }
   }
 }

@@ -45,7 +45,55 @@ export interface DaemonDiscovery {
   startedAt: number
 }
 
-export type DaemonUnavailableCode = 'DAEMON_UNAVAILABLE' | 'DAEMON_SANDBOX' | 'DAEMON_TIMEOUT'
+export type DaemonUnavailableCode =
+  | 'DAEMON_UNAVAILABLE'
+  | 'DAEMON_SANDBOX'
+  | 'DAEMON_TIMEOUT'
+  | 'DAEMON_VERSION_MISMATCH'
+
+/**
+ * 轻量 SemVer 2.0.0 比较函数（支持 prerelease，如 `0.4.0-dev.0 < 0.4.0-rc.2 < 0.4.0 < 0.4.1`，忽略 `+build`）。
+ * 返回 `< 0` 表示 `a < b`，`0` 表示相等，`> 0` 表示 `a > b`。
+ */
+export function compareSemver(a: string, b: string): number {
+  const parse = (raw: string): { core: [number, number, number]; pre: string[] } | null => {
+    const cleaned = raw.trim().replace(/^v/i, '').split('+')[0] ?? ''
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(cleaned)
+    if (!match) return null
+    return {
+      core: [Number(match[1]), Number(match[2]), Number(match[3])],
+      pre: match[4] ? match[4].split('.') : [],
+    }
+  }
+  const pa = parse(a)
+  const pb = parse(b)
+  if (!pa || !pb) {
+    const sa = a.trim()
+    const sb = b.trim()
+    return sa === sb ? 0 : sa < sb ? -1 : 1
+  }
+  for (let i = 0; i < 3; i++) {
+    if (pa.core[i]! !== pb.core[i]!) return pa.core[i]! - pb.core[i]!
+  }
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0
+  if (pa.pre.length === 0) return 1
+  if (pb.pre.length === 0) return -1
+  const len = Math.max(pa.pre.length, pb.pre.length)
+  for (let i = 0; i < len; i++) {
+    const ia = pa.pre[i]
+    const ib = pb.pre[i]
+    if (ia === undefined) return -1
+    if (ib === undefined) return 1
+    if (ia === ib) continue
+    const na = /^\d+$/.test(ia) ? Number(ia) : null
+    const nb = /^\d+$/.test(ib) ? Number(ib) : null
+    if (na !== null && nb !== null) return na - nb
+    if (na !== null) return -1
+    if (nb !== null) return 1
+    return ia < ib ? -1 : 1
+  }
+  return 0
+}
 
 export class DaemonUnavailableError extends Error {
   readonly code: DaemonUnavailableCode
@@ -65,11 +113,17 @@ export interface DaemonHealthResponse {
   port: number
   startedAt: number
   activeSessions: number
+  activeLeases?: number
   inFlightCalls: number
   sseClients: number
   activeGeoJobs: number
   runningSql: number
 }
+
+export type DaemonProbeResult =
+  | { state: 'ok'; version: string; health: DaemonHealthResponse }
+  | { state: 'version-mismatch'; version: string; comparison: number; health: DaemonHealthResponse }
+  | { state: 'unhealthy' }
 
 export interface DaemonWorkspaceInfo {
   dir: string | null
@@ -286,32 +340,51 @@ export function daemonRequestHeaders(discovery: Pick<DaemonDiscovery, 'token'>):
   return { Authorization: `Bearer ${discovery.token}` }
 }
 
-/** 通过带 token 的 health 接口做完整存活校验（不信任 PID 存在性）。 */
-export async function probeDaemonHealth(
+/** 结构化健康探针：校验 instanceId / pid / port 与真实 health.version，区分同版本、版本不匹配与不可达。 */
+export async function probeDaemon(
   discovery: DaemonDiscovery,
   opts: { timeoutMs?: number; fetchImpl?: typeof fetch; expectedVersion?: string } = {},
-): Promise<boolean> {
+): Promise<DaemonProbeResult> {
   const fetchImpl = opts.fetchImpl ?? fetch
   const expectedVersion = opts.expectedVersion ?? DUCKMAP_MCP_VERSION
-  if (discovery.version !== expectedVersion) return false
   try {
     const res = await fetchImpl(`${daemonBaseUrl(discovery)}/webgis/_daemon/health`, {
       method: 'GET',
       headers: daemonRequestHeaders(discovery),
       signal: AbortSignal.timeout(opts.timeoutMs ?? DAEMON_HEALTH_TIMEOUT_MS),
     })
-    if (res.status !== 200) return false
+    if (res.status !== 200) return { state: 'unhealthy' }
     const body = (await res.json()) as Partial<DaemonHealthResponse>
-    return (
-      body?.ok === true
-      && body.instanceId === discovery.instanceId
-      && body.version === expectedVersion
-      && body.pid === discovery.pid
-      && body.port === discovery.port
-    )
+    if (
+      body?.ok !== true
+      || body.instanceId !== discovery.instanceId
+      || body.pid !== discovery.pid
+      || body.port !== discovery.port
+      || typeof body.version !== 'string'
+      || !body.version.trim()
+    ) {
+      return { state: 'unhealthy' }
+    }
+    const health = body as DaemonHealthResponse
+    const comparison = compareSemver(health.version, expectedVersion)
+    if (comparison === 0) {
+      return { state: 'ok', version: health.version, health }
+    }
+    return { state: 'version-mismatch', version: health.version, comparison, health }
   } catch {
-    return false
+    return { state: 'unhealthy' }
   }
+}
+
+/** 通过带 token 的 health 接口做完整存活校验（不信任 PID 存在性；仅同版本健康返回 true）。 */
+export async function probeDaemonHealth(
+  discovery: DaemonDiscovery,
+  opts: { timeoutMs?: number; fetchImpl?: typeof fetch; expectedVersion?: string } = {},
+): Promise<boolean> {
+  const expectedVersion = opts.expectedVersion ?? DUCKMAP_MCP_VERSION
+  if (discovery.version !== expectedVersion) return false
+  const probe = await probeDaemon(discovery, opts)
+  return probe.state === 'ok'
 }
 
 export interface DaemonClientOptions {
@@ -439,6 +512,11 @@ export class DaemonClient {
   reportToolTelemetry(payload: DaemonToolTelemetryRequest, opts?: { timeoutMs?: number }): Promise<DaemonResponse<{ ok?: boolean }>> {
     return this.post('/webgis/_daemon/tool-telemetry', payload, opts)
   }
+
+  /** 请求空闲守护进程优雅退出（用于高版本平滑接管首选端口；忙碌时返回 409 DAEMON_BUSY）。 */
+  shutdown(opts?: { timeoutMs?: number }): Promise<DaemonResponse<{ ok?: boolean; code?: string; message?: string }>> {
+    return this.post('/webgis/_daemon/shutdown', {}, opts)
+  }
 }
 
 // ---- Startup lock (atomic mkdir + stale recovery) ----
@@ -560,6 +638,10 @@ export interface EnsureDaemonOptions {
   daemonEntry?: string
   startTimeoutMs?: number
   lockStaleMs?: number
+  /** 可选期望版本号覆盖（测试版本矩阵用；默认当前 `DUCKMAP_MCP_VERSION`）。 */
+  expectedVersion?: string
+  /** 可选 fetch 实现注入（测试用）。 */
+  fetchImpl?: typeof fetch
 }
 
 export function resolveDaemonEntryPath(): string {
@@ -612,21 +694,40 @@ function spawnDaemonProcess(
 }
 
 /**
- * 确保共享本地守护进程可用：优先复用健康实例；否则在启动锁保护下拉起恰好 1 个 detached 守护进程并等待健康就绪。
+ * 确保共享本地守护进程可用：
+ * - 同版本健康实例：直接复用；
+ * - 更高版本实例在运行：严禁覆盖 `daemon.json` 或重复拉起，抛出 `DAEMON_VERSION_MISMATCH` 供 CLI 安全回退；
+ * - 更低版本实例在运行：持锁后先尝试优雅 `/shutdown` 接管首选端口；若旧实例忙碌（409）或不支持（404/405），
+ *   不强杀旧实例，在下一空闲端口拉起新守护进程并原子更新发现文件。
  */
 export async function ensureDaemonRunning(opts: EnsureDaemonOptions = {}): Promise<DaemonDiscovery> {
   const dataDir = resolveDaemonDataDir(opts.dataDir, opts.env ? { ...process.env, ...opts.env } : process.env)
+  const expectedVersion = opts.expectedVersion ?? DUCKMAP_MCP_VERSION
+  const fetchImpl = opts.fetchImpl ?? fetch
   const startTimeoutMs = opts.startTimeoutMs ?? DAEMON_START_TIMEOUT_MS
   const deadline = Date.now() + startTimeoutMs
 
-  const checkHealthy = async (): Promise<DaemonDiscovery | null> => {
+  const inspectExisting = async (): Promise<{ disc: DaemonDiscovery; probe: DaemonProbeResult } | null> => {
     const disc = await readDaemonDiscovery(dataDir)
-    if (!disc || disc.version !== DUCKMAP_MCP_VERSION) return null
-    return (await probeDaemonHealth(disc)) ? disc : null
+    if (!disc) return null
+    const probe = await probeDaemon(disc, { expectedVersion, fetchImpl })
+    return { disc, probe }
   }
 
-  const existing = await checkHealthy()
-  if (existing) return existing
+  const throwIfNewerDaemon = (probe: DaemonProbeResult): void => {
+    if (probe.state === 'version-mismatch' && probe.comparison > 0) {
+      throw new DaemonUnavailableError(
+        'DAEMON_VERSION_MISMATCH',
+        `running local daemon (v${probe.version}) is newer than this duckmap-mcp client (v${expectedVersion}); upgrade global duckmap-mcp (npm i -g duckmap-mcp@latest)`,
+      )
+    }
+  }
+
+  const existing = await inspectExisting()
+  if (existing) {
+    if (existing.probe.state === 'ok') return existing.disc
+    throwIfNewerDaemon(existing.probe)
+  }
 
   await ensureDaemonDataDir(dataDir)
   const lockPath = daemonLockPath(dataDir)
@@ -652,15 +753,41 @@ export async function ensureDaemonRunning(opts: EnsureDaemonOptions = {}): Promi
 
     if (ownerId) {
       try {
-        const again = await checkHealthy()
-        if (again) return again
+        const again = await inspectExisting()
+        if (again) {
+          if (again.probe.state === 'ok') return again.disc
+          throwIfNewerDaemon(again.probe)
+        }
         if (opts.spawn === false) {
           throw new DaemonUnavailableError('DAEMON_UNAVAILABLE', 'no healthy local daemon is running')
         }
+        // 高版本客户端遇到低版本存活 daemon：先尝试优雅关闭空闲旧实例以平滑接管首选端口。
+        if (again && again.probe.state === 'version-mismatch' && again.probe.comparison < 0) {
+          const oldClient = new DaemonClient(again.disc, { fetchImpl })
+          try {
+            const shut = await oldClient.shutdown({ timeoutMs: 1500 })
+            if (shut.status === 200 && shut.body?.ok === true) {
+              const waitExitUntil = Math.min(deadline, Date.now() + 2000)
+              while (Date.now() < waitExitUntil) {
+                const curDisc = await readDaemonDiscovery(dataDir)
+                if (!curDisc || curDisc.instanceId !== again.disc.instanceId) break
+                const stillUp = await probeDaemon(again.disc, {
+                  expectedVersion: again.probe.version,
+                  fetchImpl,
+                  timeoutMs: 300,
+                })
+                if (stillUp.state === 'unhealthy') break
+                await delay(80)
+              }
+            }
+          } catch {
+            // 旧实例忙碌、不支持 /shutdown 或超时：绝不强杀，继续在下一空闲端口拉起新实例
+          }
+        }
         const child = spawnDaemonProcess(dataDir, opts)
         while (Date.now() < deadline) {
-          const healthy = await checkHealthy()
-          if (healthy) return healthy
+          const current = await inspectExisting()
+          if (current?.probe.state === 'ok') return current.disc
           const failure = child.getFailure()
           if (failure) {
             lastReason = failure.message
@@ -678,8 +805,11 @@ export async function ensureDaemonRunning(opts: EnsureDaemonOptions = {}): Promi
     }
 
     // 另一个进程正在启动：等待其发布发现文件。
-    const healthy = await checkHealthy()
-    if (healthy) return healthy
+    const current = await inspectExisting()
+    if (current) {
+      if (current.probe.state === 'ok') return current.disc
+      throwIfNewerDaemon(current.probe)
+    }
     await delay(100)
   }
 

@@ -86,6 +86,7 @@ import { PluginErrorBoundary } from './plugins/host-sdk.js'
 import { PluginCenterModal } from './plugins/PluginCenterModal.js'
 import {
   dispatchPluginsChangedEvent,
+  resolvePluginText,
   useRuntimePlugins,
   type RuntimePluginMenuEntry,
   type RuntimePluginSummary,
@@ -196,6 +197,8 @@ interface CompareState {
   leftIds: string[]
   rightIds: string[]
   showBasemap: boolean
+  showLegend: boolean
+  exportLegend: boolean
   initialView: CompareInitialView
   /** P1 预留（P0 恒为默认值，不渲染对应 UI）。 / P1 placeholders (defaults in P0, no UI yet). */
   mode: CompareMode
@@ -337,11 +340,47 @@ export function MapView({
   const hostBridgeRef = useRef(hostBridge)
   hostBridgeRef.current = hostBridge
   const [layerCollapseSeq, setLayerCollapseSeq] = useState(0)
+  /** 退出对比时恢复图层面板展开的递增信号（经 expandRequestSeq 传给 LayerPanel）。 / Incrementing signal to re-expand the layer panel when leaving compare (passed to LayerPanel as expandRequestSeq). */
+  const [layerExpandSeq, setLayerExpandSeq] = useState(0)
+  /** 进入对比前图层面板是否处于展开态（退出对比时据此决定是否恢复）。 / Whether the layer panel was open before entering compare (drives restore on exit). */
+  const layerOpenBeforeCompareRef = useRef(false)
   const [webglLost, setWebglLost] = useState(false)
   const [sessionMismatch, setSessionMismatch] = useState<{
     activeSessionId: string | null
     instanceId: string | null
+    requestedSessionId?: string | null
+    resumableSnapshot?: boolean
+    resuming?: boolean
+    resumeError?: string | null
   } | null>(null)
+  /** 恢复旧会话磁盘快照（保活当前 URL 的 session/cwd 并整页重载，让页面无缝重新挂载图层与工作区）。 / Restore the stale session's disk snapshot (keeps URL session/cwd and reloads so layers & workspace remount seamlessly). */
+  const restoreRequestedSession = async (): Promise<void> => {
+    const target = sessionMismatch?.requestedSessionId
+    if (!target || sessionMismatch?.resuming) return
+    setSessionMismatch((prev) => (prev ? { ...prev, resuming: true, resumeError: null } : prev))
+    try {
+      const res = await apiFetch(sessionUrl(sessionRef.current || target, '/webgis/sessions'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'resume', sessionId: target, activate: false }),
+      })
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean
+        resumed?: { ok?: boolean; error?: string } | null
+        message?: string
+        error?: string
+      } | null
+      if (res.ok && body?.resumed?.ok !== false) {
+        if (typeof window !== 'undefined') window.location.reload()
+        return
+      }
+      const msg = body?.resumed?.error || body?.message || body?.error || t('workbench.sessionMismatchRestoreFailed')
+      setSessionMismatch((prev) => (prev ? { ...prev, resuming: false, resumeError: msg } : prev))
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : t('workbench.sessionMismatchRestoreFailed')
+      setSessionMismatch((prev) => (prev ? { ...prev, resuming: false, resumeError: msg } : prev))
+    }
+  }
   const selectionTotalRef = useRef(0)
   const reportViewportRef = useRef<(() => void) | null>(null)
   selectionTotalRef.current = mapSel.selection.totalSelected
@@ -354,7 +393,13 @@ export function MapView({
   const [sqlStudioInitialQuery, setSqlStudioInitialQuery] = useState<string | undefined>(undefined)
   const [sqlStudioFocus, setSqlStudioFocus] = useState<string | undefined>(undefined)
   /** 当前打开的通用扩展面板（由 hostBridge.uiExtensions 与插件中心动态加载的 map-panel 槽位共同提供）。 */
-  const [extensionPanel, setExtensionPanel] = useState<{ id: string; pluginId?: string; layerId?: string } | null>(null)
+  const [extensionPanel, setExtensionPanel] = useState<{
+    id: string
+    pluginId?: string
+    layerId?: string
+    minimized?: boolean
+    label?: string
+  } | null>(null)
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const [pluginCenterFocusId, setPluginCenterFocusId] = useState<string | null>(null)
   const runtimePluginsState = useRuntimePlugins(hostBridge?.apiBaseUrl ?? '', hostBridge?.hostKind)
@@ -373,6 +418,8 @@ export function MapView({
     ? (mapPanelExtensions.find((ext) => ext.id === extensionPanel.id) ?? null)
     : null
   const ActiveExtensionComponent = activeExtensionPanel?.component ?? null
+  /** 最小化恢复胶囊展示名称：优先宿主记录的入口本地化标签，回退扩展自身 label / title。 */
+  const extensionPanelLabel = extensionPanel?.label || activeExtensionPanel?.label || activeExtensionPanel?.title || ''
   /** 外部（停靠面板「在 SQL Console 编辑」等）请求 Studio 打开的文档与递增序号。 */
   const [openDocRequest, setOpenDocRequest] = useState<StudioOpenDocRequest | null>(null)
   const openDocSeqRef = useRef(0)
@@ -1785,6 +1832,7 @@ export function MapView({
     setBottomDrawerOpen(false)
     setCompareState(null)
     setCompareModalOpen(false)
+    layerOpenBeforeCompareRef.current = false
     clearMapSelState({ resetMode: true })
     const m = mapRef.current
     if (m) {
@@ -1804,6 +1852,7 @@ export function MapView({
     if (leftIds.length === 0 && rightIds.length === 0) {
       setCompareState(null)
       setCompareModalOpen(false)
+      restoreLayersAfterCompare()
       showFileEntryToast('fail', tRef.current('compare.bothEmpty'), 5000)
       return
     }
@@ -1818,6 +1867,9 @@ export function MapView({
     if (leftIds.length === 0 || rightIds.length === 0) return
     setCompareModalOpen(false)
     if (!compareState) {
+      // 进入对比时自动折叠图层面板；记录原展开态，退出时再恢复。 / Auto-collapse layers on entering compare; remember prior open state to restore on exit.
+      layerOpenBeforeCompareRef.current = layerPanelOpen
+      if (layerPanelOpen) setLayerCollapseSeq((n) => n + 1)
       if (measure.measuring || measure.measureDone) measure.end()
       mapSel.setMode('pan')
       setBottomDrawerOpen(false)
@@ -1844,6 +1896,8 @@ export function MapView({
         leftIds,
         rightIds,
         showBasemap: value.showBasemap,
+        showLegend: value.showLegend ?? false,
+        exportLegend: value.exportLegend ?? false,
         initialView,
         mode: value.mode ?? DEFAULT_COMPARE_CONFIG.mode,
         syncView: value.syncView ?? DEFAULT_COMPARE_CONFIG.syncView,
@@ -1857,6 +1911,8 @@ export function MapView({
         leftIds,
         rightIds,
         showBasemap: value.showBasemap,
+        showLegend: value.showLegend ?? compareState.showLegend,
+        exportLegend: value.exportLegend ?? compareState.exportLegend,
         mode: nextMode,
         syncView: effectiveCompareSyncView(nextMode, value.syncView ?? compareState.syncView),
         leftBaseMapId: value.leftBaseMapId !== undefined ? value.leftBaseMapId : compareState.leftBaseMapId,
@@ -1865,9 +1921,22 @@ export function MapView({
     }
   }
 
+  /** 打开对比选择弹窗（仅弹窗，不在此处折叠图层；实际折叠发生在应用选择进入对比时）。 / Open the compare selection modal (collapsing happens when the selection is applied, not on modal open). */
+  const openCompareModal = (): void => {
+    setCompareModalOpen(true)
+  }
+
+  /** 退出对比时恢复进入前展开的图层面板。 / Restore the layer panel that was open before entering compare. */
+  const restoreLayersAfterCompare = (): void => {
+    if (!layerOpenBeforeCompareRef.current) return
+    layerOpenBeforeCompareRef.current = false
+    setLayerExpandSeq((n) => n + 1)
+  }
+
   const exitCompare = (): void => {
     setCompareState(null)
     setCompareModalOpen(false)
+    restoreLayersAfterCompare()
     const map = mapRef.current
     if (map) {
       window.requestAnimationFrame(() => {
@@ -2787,6 +2856,8 @@ export function MapView({
                 code?: string
                 activeSessionId?: string | null
                 instanceId?: string | null
+                requestedSessionId?: string | null
+                resumableSnapshot?: boolean
               }
               if (errBody?.code === 'SESSION_MISMATCH') {
                 sessionTerminated = true
@@ -2795,6 +2866,10 @@ export function MapView({
                 setSessionMismatch({
                   activeSessionId: errBody.activeSessionId ?? null,
                   instanceId: errBody.instanceId ?? null,
+                  requestedSessionId: errBody.requestedSessionId ?? sessionRef.current ?? null,
+                  resumableSnapshot: Boolean(errBody.resumableSnapshot),
+                  resuming: false,
+                  resumeError: null,
                 })
                 return
               }
@@ -3238,15 +3313,11 @@ export function MapView({
           }}
         >
           <span style={{ fontWeight: 500 }}>{t('workbench.sessionMismatchTitle')}</span>
-          {sessionMismatch.activeSessionId && (
+          {sessionMismatch.resumableSnapshot && sessionMismatch.requestedSessionId && (
             <button
               type="button"
-              onClick={() => {
-                if (typeof window === 'undefined' || !sessionMismatch.activeSessionId) return
-                const u = new URL(window.location.href)
-                u.searchParams.set('session', sessionMismatch.activeSessionId)
-                window.location.assign(u.toString())
-              }}
+              disabled={Boolean(sessionMismatch.resuming)}
+              onClick={() => void restoreRequestedSession()}
               style={{
                 padding: '4px 10px',
                 borderRadius: 5,
@@ -3255,11 +3326,49 @@ export function MapView({
                 color: 'var(--dm-on-accent, #ffffff)',
                 fontWeight: 600,
                 fontSize: 12,
+                cursor: sessionMismatch.resuming ? 'default' : 'pointer',
+                opacity: sessionMismatch.resuming ? 0.7 : 1,
+              }}
+            >
+              {sessionMismatch.resuming
+                ? t('workbench.sessionMismatchRestoring')
+                : t('workbench.sessionMismatchRestore')}
+            </button>
+          )}
+          {sessionMismatch.activeSessionId && (
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window === 'undefined' || !sessionMismatch.activeSessionId) return
+                const u = new URL(window.location.href)
+                u.searchParams.set('session', sessionMismatch.activeSessionId)
+                u.searchParams.delete('cwd')
+                window.location.assign(u.toString())
+              }}
+              style={{
+                padding: '4px 10px',
+                borderRadius: 5,
+                border: sessionMismatch.resumableSnapshot && sessionMismatch.requestedSessionId
+                  ? '1px solid var(--dm-border)'
+                  : 'none',
+                background: sessionMismatch.resumableSnapshot && sessionMismatch.requestedSessionId
+                  ? 'transparent'
+                  : 'var(--dm-accent-bg)',
+                color: sessionMismatch.resumableSnapshot && sessionMismatch.requestedSessionId
+                  ? 'var(--dm-text-strong)'
+                  : 'var(--dm-on-accent, #ffffff)',
+                fontWeight: 600,
+                fontSize: 12,
                 cursor: 'pointer',
               }}
             >
               {t('workbench.sessionMismatchConnectActive')}
             </button>
+          )}
+          {sessionMismatch.resumeError && (
+            <span style={{ flexBasis: '100%', color: 'var(--dm-danger, #d33)', fontSize: 12 }}>
+              {sessionMismatch.resumeError}
+            </span>
           )}
         </div>
       )}
@@ -3280,6 +3389,9 @@ export function MapView({
           onEditSelection={() => setCompareModalOpen(true)}
           onExit={exitCompare}
           onToggleBasemap={(show) => setCompareState((prev) => (prev ? { ...prev, showBasemap: show } : prev))}
+          showLegend={compareState.showLegend}
+          exportLegend={Boolean(compareState.showLegend && compareState.exportLegend)}
+          onToggleLegend={(next) => setCompareState((prev) => (prev ? { ...prev, showLegend: next, exportLegend: next ? prev.exportLegend : false } : prev))}
           onCameraSync={syncMainMapCamera}
           mode={compareState.mode}
           syncView={compareState.syncView}
@@ -3293,6 +3405,7 @@ export function MapView({
           onChangeSyncView={(nextSync) => setCompareState((prev) => (prev ? { ...prev, syncView: effectiveCompareSyncView(prev.mode, nextSync) } : prev))}
           onChangeSideBaseMap={(side, id) => setCompareState((prev) => (prev ? (side === 'left' ? { ...prev, leftBaseMapId: id } : { ...prev, rightBaseMapId: id }) : prev))}
           onQuickExport={(action) => void runQuick(action)}
+          layerPanelOpen={layerPanelOpen}
         />
       )}
       {!compareState && (
@@ -3330,10 +3443,7 @@ export function MapView({
           setAttrSelectLayerId(bottomLayerId)
           setAttrSelectOpen(true)
         }}
-        onOpenCompare={() => {
-          setLayerCollapseSeq((n) => n + 1)
-          setCompareModalOpen(true)
-        }}
+        onOpenCompare={openCompareModal}
         onToggleMeasure={() => {
           setLayerCollapseSeq((n) => n + 1)
           if (measure.measuring || measure.measureDone) {
@@ -3568,7 +3678,13 @@ export function MapView({
           setRightDrawer(null)
           setMessagesOpen(false)
           if (surface?.exclusiveDrawers) setLayerCollapseSeq((n) => n + 1)
-          setExtensionPanel({ id: extensionId, layerId: opts?.layerId })
+          const ext = mapPanelExtensions.find((e) => e.id === extensionId)
+          setExtensionPanel({
+            id: extensionId,
+            layerId: opts?.layerId,
+            minimized: false,
+            label: ext?.label ?? ext?.title,
+          })
         }}
         runtimePlugins={runtimePluginsState.plugins}
         onOpenPluginEntry={(plugin: RuntimePluginSummary, entry: RuntimePluginMenuEntry) => {
@@ -3580,16 +3696,26 @@ export function MapView({
           setRightDrawer(null)
           setMessagesOpen(false)
           if (surface?.exclusiveDrawers) setLayerCollapseSeq((n) => n + 1)
-          setExtensionPanel({ id: entry.slotId, pluginId: plugin.id })
+          setExtensionPanel({
+            id: entry.slotId,
+            pluginId: plugin.id,
+            minimized: false,
+            label: resolvePluginText(entry.label, t('meta.lang') !== 'en', entry.id),
+          })
         }}
         onOpenPluginCenter={(focusPluginId) => {
           setPluginCenterFocusId(focusPluginId ?? null)
           setPluginCenterOpen(true)
         }}
         collapseRequestSeq={layerCollapseSeq}
+        expandRequestSeq={layerExpandSeq}
         preferCollapsed={surface?.preferCollapsedLayerPanel}
         onOpenChange={setLayerPanelOpen}
         compareActive={compareState !== null}
+        onOpenCompare={openCompareModal}
+        onExitCompare={exitCompare}
+        sqlStudioOpen={sqlStudioMode === 'half' || sqlStudioMode === 'full'}
+        onCloseSqlStudio={closeSqlStudio}
       />
       {ActiveExtensionComponent && extensionPanel && sessionId && (
         <PluginErrorBoundary
@@ -3605,6 +3731,8 @@ export function MapView({
             theme={hostBridge?.theme}
             defaultDrawerDock={surface?.defaultDrawerDock}
             initialLayerId={extensionPanel.layerId}
+            minimized={Boolean(extensionPanel.minimized)}
+            onMinimize={() => setExtensionPanel((prev) => (prev ? { ...prev, minimized: true } : prev))}
             setDeckOverlayLayers={handleSetExtensionOverlayLayers}
             onClose={() => setExtensionPanel(null)}
             onRefreshPlugins={runtimePluginsState.refresh}
@@ -3649,7 +3777,12 @@ export function MapView({
           setRightDrawer(null)
           setMessagesOpen(false)
           if (surface?.exclusiveDrawers) setLayerCollapseSeq((n) => n + 1)
-          setExtensionPanel({ id: entry.slotId, pluginId: plugin.id })
+          setExtensionPanel({
+            id: entry.slotId,
+            pluginId: plugin.id,
+            minimized: false,
+            label: resolvePluginText(entry.label, t('meta.lang') !== 'en', entry.id),
+          })
         }}
       />
       {tripsSnap && (
@@ -3682,6 +3815,8 @@ export function MapView({
         initialLeftIds={compareState?.leftIds}
         initialRightIds={compareState?.rightIds}
         initialShowBasemap={compareState?.showBasemap ?? true}
+        initialShowLegend={compareState?.showLegend ?? false}
+        initialExportLegend={compareState?.exportLegend ?? false}
         initialMode={compareState?.mode ?? DEFAULT_COMPARE_CONFIG.mode}
         initialSyncView={compareState?.syncView ?? DEFAULT_COMPARE_CONFIG.syncView}
         initialLeftBaseMapId={compareState?.leftBaseMapId ?? null}
@@ -3827,7 +3962,7 @@ export function MapView({
           onToast={(kind, msg, dur) => showFileEntryToast(kind, msg, dur ?? 3200)}
         />
       )}
-      {(sqlStudioMode === 'minimized' || (!hasIframeDock && hasIframePanel) || (rightDrawer?.minimized === true && activeDrawerLayer !== null)) && (
+      {(sqlStudioMode === 'minimized' || (!hasIframeDock && hasIframePanel) || (rightDrawer?.minimized === true && activeDrawerLayer !== null) || (extensionPanel?.minimized === true && activeExtensionPanel !== null)) && (
         <div
           className={`${styles.collapsedPillsStack}${
             !hasIframeDock && hasIframePanel && iframeSnap.dock === 'bottom'
@@ -3865,6 +4000,23 @@ export function MapView({
                 <circle cx="20" cy="3" r="1.5" fill="currentColor" stroke="none" />
               </svg>
               <span>{t('style.drawerTitle')}</span>
+            </button>
+          )}
+          {extensionPanel?.minimized === true && activeExtensionPanel && (
+            <button
+              type="button"
+              className={`${styles.iframeCollapsedPill} ${styles.collapsedPillItem}`}
+              onClick={() => setExtensionPanel((prev) => (prev ? { ...prev, minimized: false } : prev))}
+              title={t('plugins.expandPanelTip', { name: extensionPanelLabel })}
+              data-extension-restore-pill={extensionPanel.id}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              <span>{extensionPanelLabel}</span>
             </button>
           )}
           {!hasIframeDock && hasIframePanel && (

@@ -2592,41 +2592,48 @@ export async function materializeImportedRgisLayers(
         big = null
       }
     }
-    const layer = makeResultLayer({
-      id: allocId(),
-      name: item.name,
-      geojson: big?.geojson ?? item.geojson,
-      source: 'rgis',
-      color: item.color,
-      ...(big
-        ? {
-            duckTable: big.duckTable,
-            duckGeom: big.duckGeom,
-            totalCount: big.totalCount,
-            families: big.families,
-            fullBbox: big.fullBbox,
-          }
-        : {}),
-    })
-    layer.visible = item.visible
-    if (item.fillColor) layer.fillColor = item.fillColor
-    if (item.pointRadius != null) layer.pointRadius = item.pointRadius
-    if (item.pointStrokeWidth != null) layer.pointStrokeWidth = item.pointStrokeWidth
-    if (item.thematic) layer.thematic = item.thematic
-    if (item.visualStyle) layer.visualStyle = item.visualStyle
-    if (item.chartSymbol) layer.chartSymbol = item.chartSymbol
-    if (item.selectable === false) layer.selectable = false
-    if (item.showLegend === false) layer.showLegend = false
-    if (item.zoomRange) layer.zoomRange = item.zoomRange
-    // 查询条件为空或等于全选条件（1=1）时不保存，与缺省值一致 / Omit where filter when empty or equal to match-all (1=1)
-    const layerWhere = normalizeLayerWhere(item.where)
-    if (layerWhere) layer.where = layerWhere
-    if (item.reload) layer.reload = { ...item.reload }
-    if (item.opacity != null) layer.opacity = item.opacity
-    // 聚合显示：工程记录了开关就按记录还原（false 也要覆盖自动检测的默认值）；重合值一并还原 / Restore explicit cluster toggle (even false overrides auto-detection) and tolerance
-    if (typeof item.cluster === 'boolean') layer.cluster = item.cluster
-    if (item.clusterTolerance != null) layer.clusterTolerance = item.clusterTolerance
-    out.push(layer)
+    let ownedBigTable = big?.duckTable
+    try {
+      const layer = makeResultLayer({
+        id: allocId(),
+        name: item.name,
+        geojson: big?.geojson ?? item.geojson,
+        source: 'rgis',
+        color: item.color,
+        ...(big
+          ? {
+              duckTable: big.duckTable,
+              duckGeom: big.duckGeom,
+              totalCount: big.totalCount,
+              families: big.families,
+              fullBbox: big.fullBbox,
+            }
+          : {}),
+      })
+      layer.visible = item.visible
+      if (item.fillColor) layer.fillColor = item.fillColor
+      if (item.pointRadius != null) layer.pointRadius = item.pointRadius
+      if (item.pointStrokeWidth != null) layer.pointStrokeWidth = item.pointStrokeWidth
+      if (item.thematic) layer.thematic = item.thematic
+      if (item.visualStyle) layer.visualStyle = item.visualStyle
+      if (item.chartSymbol) layer.chartSymbol = item.chartSymbol
+      if (item.selectable === false) layer.selectable = false
+      if (item.showLegend === false) layer.showLegend = false
+      if (item.zoomRange) layer.zoomRange = item.zoomRange
+      // 查询条件为空或等于全选条件（1=1）时不保存，与缺省值一致 / Omit where filter when empty or equal to match-all (1=1)
+      const layerWhere = normalizeLayerWhere(item.where)
+      if (layerWhere) layer.where = layerWhere
+      if (item.reload) layer.reload = { ...item.reload }
+      if (item.opacity != null) layer.opacity = item.opacity
+      // 聚合显示：工程记录了开关就按记录还原（false 也要覆盖自动检测的默认值）；重合值一并还原 / Restore explicit cluster toggle (even false overrides auto-detection) and tolerance
+      if (typeof item.cluster === 'boolean') layer.cluster = item.cluster
+      if (item.clusterTolerance != null) layer.clusterTolerance = item.clusterTolerance
+      out.push(layer)
+      ownedBigTable = undefined
+    } catch (err) {
+      if (ownedBigTable) await getDuckDb().dropTable(ownedBigTable).catch(() => {})
+      throw err
+    }
   }
   return out
 }

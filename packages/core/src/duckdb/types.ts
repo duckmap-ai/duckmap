@@ -25,6 +25,10 @@ export interface DuckDbOptions {
   maxTotalRows?: number
   /** DuckDB 进程级内存上限（SET memory_limit）。默认 '2GB'。 / Process-wide DuckDB memory limit (SET memory_limit). Default '2GB'. */
   memoryLimit?: string
+  /** 内存水位 LRU 驱逐触发比例（0..1，默认 0.75；设为 0 关闭内存水位驱逐）。 / Memory high-watermark ratio (0..1, default 0.75; 0 disables memory-based LRU). */
+  memoryHighWatermarkRatio?: number
+  /** 内存水位 LRU 驱逐目标比例（0..1，默认 0.60）。 / Target memory ratio after memory-based LRU eviction (0..1, default 0.60). */
+  memoryTargetRatio?: number
   /** 单条查询超时（毫秒）。默认 30s。 / Timeout for a single query (milliseconds). Default 30s. */
   timeoutMs?: number
   /** DuckDB 扩展目录（离线分发：指向预置 spatial.duckdb_extension 的目录）。 / DuckDB extension directory (offline distribution: directory holding a pre-placed spatial extension). */
@@ -95,4 +99,33 @@ export interface ArrowBbox {
 export interface DuckGeomSource {
   coords?: { lon: string; lat: string }
   geom?: DuckGeomSpec
+}
+
+/** DuckDB 内存水位快照。 / Snapshot of DuckDB memory usage and limit. */
+export interface DuckMemoryStats {
+  usageBytes: number
+  limitBytes: number
+  ratio: number
+  usageText?: string
+  limitText?: string
+}
+
+/** 孤儿表回收器参数。 / Options for orphan table sweeping. */
+export interface OrphanSweepOptions {
+  /** 当前活跃会话图层与扩展仍在引用的表/视图名集合。 / Active table/view names referenced by live sessions or extensions. */
+  activeTables: ReadonlySet<string>
+  /** 宽限窗口（毫秒）：新建或刚活跃的表在窗口内不会被回收，默认 30000ms。 / Grace period (ms) protecting newly created/used tables, default 30000ms. */
+  graceMs?: number
+  /** 仅探测不实际 DROP。 / Inspect only without dropping. */
+  dryRun?: boolean
+}
+
+/** 孤儿表回收结果统计。 / Summary returned by an orphan table sweep. */
+export interface OrphanSweepResult {
+  scanned: number
+  swept: string[]
+  skippedActive: number
+  skippedPinned: number
+  skippedGrace: number
+  skippedUnmanaged: number
 }

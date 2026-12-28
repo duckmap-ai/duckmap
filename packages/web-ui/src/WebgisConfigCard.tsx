@@ -21,6 +21,51 @@ import { TelemetryConfigSection } from './telemetry/TelemetryConfigSection.js'
 import { RenderConfigSection } from './RenderConfigSection.js'
 import styles from './webgis.module.css'
 
+/**
+ * 5 步向导事件名与进度存储键（与 QuickStartTutor.tsx 导出的同名常量保持一致）。
+ * 这里刻意不直接 import QuickStartTutor，避免 DSH Shell 入口（DshConfigCard）把 gis 懒 chunk 的依赖打进主包。
+ *
+ * Tutor event names and localStorage key (kept in sync with the exports in QuickStartTutor.tsx).
+ * Intentionally not importing QuickStartTutor here so the DSH shell entry (DshConfigCard) never pulls
+ * gis lazy-chunk dependencies into the main bundle.
+ */
+const TUTOR_OPEN_EVENT = 'duckmap:open-quick-start-tutor'
+const TUTOR_PROGRESS_EVENT = 'duckmap:quick-start-tutor-progress'
+const TUTOR_PROGRESS_KEY = 'duckmap.quickStart.v1'
+const TUTOR_TOTAL_STEPS = 5
+
+interface TutorSummary {
+  completedCount: number
+  totalSteps: number
+  allDone: boolean
+}
+
+/** 读取当前 5 步向导进度摘要（与 QuickStartTutor.readQuickStartTutorSummary 语义一致）。 */
+function readTutorSummary(): TutorSummary {
+  let completedCount = 0
+  try {
+    if (typeof window === 'undefined') {
+      return { completedCount: 0, totalSteps: TUTOR_TOTAL_STEPS, allDone: false }
+    }
+    const raw = window.localStorage.getItem(TUTOR_PROGRESS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as { completed?: unknown }
+      if (Array.isArray(parsed.completed)) {
+        completedCount = new Set(
+          parsed.completed.filter(
+            (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < TUTOR_TOTAL_STEPS,
+          ),
+        ).size
+      }
+    }
+  } catch { /* ignore storage failures */ }
+  return {
+    completedCount,
+    totalSteps: TUTOR_TOTAL_STEPS,
+    allDone: completedCount === TUTOR_TOTAL_STEPS,
+  }
+}
+
 export interface WebgisConfigCardProps {
   t: WebgisT
   /**
@@ -69,6 +114,19 @@ export function WebgisConfigCard({
   const [toggling, setToggling] = useState(false)
   const [error, setError] = useState('')
   const [catalogVersion, setCatalogVersion] = useState(0)
+  const [tutorSummary, setTutorSummary] = useState<TutorSummary>(() => readTutorSummary())
+
+  // 同步向导进度（完成步骤、重置或跨标签页存储变更） / Sync tutor progress (completion, reset, or storage events)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const refresh = (): void => setTutorSummary(readTutorSummary())
+    window.addEventListener(TUTOR_PROGRESS_EVENT, refresh)
+    window.addEventListener('storage', refresh)
+    return () => {
+      window.removeEventListener(TUTOR_PROGRESS_EVENT, refresh)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [])
 
   useEffect(() => {
     if (!showEnableToggle) return
@@ -189,6 +247,26 @@ export function WebgisConfigCard({
       <DatabaseSourcesSection t={t} />
       {showVisionSection && <VisionConfigSection t={t} />}
       <TelemetryConfigSection t={t} />
+      <div className={styles.settingsTutorCard} data-settings-tutor="">
+        <div className={styles.settingsTutorText}>
+          <span className={styles.settingsTutorTitle}>{t('settings.tutorTitle')}</span>
+          <span className={styles.settingsTutorState}>
+            {tutorSummary.allDone
+              ? t('settings.tutorDone', { done: tutorSummary.completedCount, total: tutorSummary.totalSteps })
+              : t('settings.tutorProgress', { done: tutorSummary.completedCount, total: tutorSummary.totalSteps })}
+          </span>
+        </div>
+        <button
+          type="button"
+          className={styles.settingsTutorBtn}
+          onClick={() => {
+            onClose?.()
+            window.dispatchEvent(new CustomEvent(TUTOR_OPEN_EVENT))
+          }}
+        >
+          {tutorSummary.allDone ? t('settings.tutorReopenBtn') : t('settings.tutorOpenBtn')}
+        </button>
+      </div>
       <div className={styles.settingsAbout}>
         <span>{t('settings.author', { name: 'DuckMap' })}</span>
         <a href="https://github.com/duckmap-ai/duckmap/issues" target="_blank" rel="noopener noreferrer">

@@ -174,7 +174,8 @@ export interface BindProjectToWorkspaceResult {
   ok: true
   saved: boolean
   workDir: string | null
-  reason?: 'saved' | 'disabled' | 'no-layers' | 'no-workspace' | 'error'
+  reason?: 'saved' | 'disabled' | 'no-layers' | 'no-workspace' | 'conflict' | 'error'
+  code?: string
   projectPath?: string | null
   relativePath?: string
   mapName?: string | null
@@ -190,11 +191,14 @@ export interface AutoSaveWorkspaceMapOptions {
   messages?: SessionMessageStore
   baseTileUrl?: string
   now?: Date
+  /** 仅当自动保存由外部用户操作显式强制覆写时为 true；默认 false 启用跨进程乐观锁。 */
+  forceOverwrite?: boolean
 }
 
 export interface AutoSaveWorkspaceMapResult {
   saved: boolean
-  reason?: 'disabled' | 'no-layers' | 'no-workspace' | 'error'
+  reason?: 'disabled' | 'no-layers' | 'no-workspace' | 'conflict' | 'error'
+  code?: string
   /** 实际解析到的工作区目录（无工作区时为 null；供路由/前端区分“未绑定工作区”与保存失败）。 */
   workDir?: string | null
   /** 外部来源文件路径（若打开自工作区外部，仅作来源说明）。 */
@@ -206,6 +210,28 @@ export interface AutoSaveWorkspaceMapResult {
   layerCount?: number
   savedProject?: SavedDmapProject
   error?: string
+}
+
+/** 读取已落盘 `.dmap` 文件的 `(mtimeMs, size)` 作为跨进程防静默覆写基线。 */
+export async function readProjectFileBaseline(
+  filePath: string,
+): Promise<{ mtimeMs: number; size: number } | null> {
+  try {
+    const info = await stat(filePath)
+    if (!info.isFile()) return null
+    return { mtimeMs: info.mtimeMs, size: info.size }
+  } catch {
+    return null
+  }
+}
+
+/** 将磁盘基线同步写入会话状态。 */
+export function setProjectFileBaseline(
+  state: WebgisState,
+  baseline: { mtimeMs: number; size: number } | null,
+): void {
+  state.projectFileMtimeMs = baseline ? baseline.mtimeMs : null
+  state.projectFileSize = baseline ? baseline.size : null
 }
 
 /**
@@ -252,6 +278,42 @@ export async function autoSaveWorkspaceMap(
     }
 
     const relativePath = relative(workDir, targetPath).replace(/\\/g, '/')
+
+    // 跨进程防静默覆写乐观锁：仅当覆写既有绑定文件且已记录基线时，精确比对 (mtimeMs, size)。
+    // 目标文件已被外部删除（baseline 返回 null）时允许重建；文件发生变化则绝不静默覆盖。
+    if (
+      boundPath
+      && boundInsideCurrentWorkspace
+      && !opts.forceOverwrite
+      && typeof state.projectFileMtimeMs === 'number'
+      && typeof state.projectFileSize === 'number'
+    ) {
+      const currentDisk = await readProjectFileBaseline(targetPath)
+      if (
+        currentDisk
+        && (currentDisk.mtimeMs !== state.projectFileMtimeMs || currentDisk.size !== state.projectFileSize)
+      ) {
+        const msg = `地图文件 ${relativePath} 已被其他进程或外部编辑器修改，已暂停自动保存以防覆写；请重新打开或另存为新地图`
+        state.autoSave = {
+          status: 'error',
+          error: msg,
+          relativePath,
+          conflict: true,
+          ...(state.autoSave?.updatedAt ? { updatedAt: state.autoSave.updatedAt } : {}),
+        }
+        return {
+          saved: false,
+          reason: 'conflict',
+          code: 'PROJECT_FILE_CONFLICT',
+          workDir,
+          projectPath: targetPath,
+          relativePath,
+          mapName: mapStem,
+          error: msg,
+        }
+      }
+    }
+
     state.autoSave = {
       status: 'saving',
       relativePath,
@@ -288,6 +350,8 @@ export async function autoSaveWorkspaceMap(
       await saveMessagesSidecar(opts.messages, opts.sessionId, targetPath, { projectName: mapStem }).catch(() => {})
     }
 
+    const nextBaseline = await readProjectFileBaseline(targetPath)
+    setProjectFileBaseline(state, nextBaseline)
     state.projectPath = targetPath
     state.projectFormat = 'dmap'
     state.mapName = mapStem
@@ -446,6 +510,7 @@ export async function renameWorkspaceMap(
   }
 
   const relativePath = relative(absWorkDir, newPath).replace(/\\/g, '/')
+  setProjectFileBaseline(state, await readProjectFileBaseline(newPath))
   state.projectPath = newPath
   state.projectFormat = 'dmap'
   state.mapName = cleanName

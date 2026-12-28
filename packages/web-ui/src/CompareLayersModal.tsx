@@ -27,6 +27,8 @@ export interface CompareSelectionValue {
   leftIds: string[]
   rightIds: string[]
   showBasemap: boolean
+  showLegend?: boolean
+  exportLegend?: boolean
   mode?: CompareMode
   syncView?: boolean
   leftBaseMapId?: string | null
@@ -39,6 +41,8 @@ export interface CompareLayersModalProps {
   initialLeftIds?: string[]
   initialRightIds?: string[]
   initialShowBasemap?: boolean
+  initialShowLegend?: boolean
+  initialExportLegend?: boolean
   initialMode?: CompareMode
   initialSyncView?: boolean
   initialLeftBaseMapId?: string | null
@@ -69,6 +73,8 @@ export function CompareLayersModal({
   initialLeftIds,
   initialRightIds,
   initialShowBasemap = true,
+  initialShowLegend = false,
+  initialExportLegend = false,
   initialMode = 'swipe',
   initialSyncView = true,
   initialLeftBaseMapId = null,
@@ -85,6 +91,8 @@ export function CompareLayersModal({
   const [left, setLeft] = useState<Set<string>>(new Set())
   const [right, setRight] = useState<Set<string>>(new Set())
   const [showBasemap, setShowBasemap] = useState(true)
+  const [showLegend, setShowLegend] = useState(initialShowLegend)
+  const [exportLegend, setExportLegend] = useState(initialExportLegend)
   const [mode, setMode] = useState<CompareMode>(initialMode)
   const [syncView, setSyncView] = useState(initialSyncView)
   const [leftBaseMapId, setLeftBaseMapId] = useState<string | null>(initialLeftBaseMapId)
@@ -101,6 +109,8 @@ export function CompareLayersModal({
     wasOpenRef.current = true
     setError('')
     setShowBasemap(initialShowBasemap)
+    setShowLegend(initialShowLegend)
+    setExportLegend(initialExportLegend)
     setMode(initialMode)
     setSyncView(effectiveCompareSyncView(initialMode, initialSyncView))
     setLeftBaseMapId(initialLeftBaseMapId ?? null)
@@ -124,6 +134,8 @@ export function CompareLayersModal({
     initialLeftIds,
     initialRightIds,
     initialShowBasemap,
+    initialShowLegend,
+    initialExportLegend,
     initialMode,
     initialSyncView,
     initialLeftBaseMapId,
@@ -183,6 +195,8 @@ export function CompareLayersModal({
       leftIds: layers.filter((l) => left.has(l.id)).map((l) => l.id),
       rightIds: layers.filter((l) => right.has(l.id)).map((l) => l.id),
       showBasemap,
+      showLegend,
+      exportLegend: showLegend && exportLegend,
       mode,
       syncView: effectiveCompareSyncView(mode, syncView),
       leftBaseMapId,
@@ -236,20 +250,30 @@ export function CompareLayersModal({
               {t?.('compare.modeSideBySide') ?? (isEn ? 'Side by Side' : '并排双屏')}
             </button>
           </div>
-          <label
-            className={`${styles.compareBasemapCheck}${mode === 'swipe' ? ` ${styles.compareOptionMuted}` : ''}`}
-            title={mode === 'swipe'
-              ? (t?.('compare.syncViewSwipeLocked') ?? (isEn ? 'Swipe mode always keeps both views synchronized' : '卷帘模式下左右视图始终保持同步'))
-              : (t?.('compare.syncViewTip') ?? (isEn ? 'Synchronize pan, zoom and rotation across both panes' : '同步左右两侧地图的平移、缩放与旋转'))}
-          >
-            <input
-              type="checkbox"
-              checked={effectiveSync}
-              disabled={mode === 'swipe'}
-              onChange={(e) => setSyncView(e.target.checked)}
-            />
-            <span>{t?.('compare.syncView') ?? (isEn ? 'Sync view' : '联动视图')}</span>
-          </label>
+          <div className={styles.compareModalModeChecks}>
+            <label className={styles.compareBasemapCheck}>
+              <input
+                type="checkbox"
+                checked={showBasemap}
+                onChange={(e) => setShowBasemap(e.target.checked)}
+              />
+              <span>{t?.('compare.basemapLabel') ?? (isEn ? 'Basemap' : '底图')}</span>
+            </label>
+            <label
+              className={`${styles.compareBasemapCheck}${mode === 'swipe' ? ` ${styles.compareOptionMuted}` : ''}`}
+              title={mode === 'swipe'
+                ? (t?.('compare.syncViewSwipeLocked') ?? (isEn ? 'Swipe mode always keeps both views synchronized' : '卷帘模式下左右视图始终保持同步'))
+                : (t?.('compare.syncViewTip') ?? (isEn ? 'Synchronize pan, zoom and rotation across both panes' : '同步左右两侧地图的平移、缩放与旋转'))}
+            >
+              <input
+                type="checkbox"
+                checked={effectiveSync}
+                disabled={mode === 'swipe'}
+                onChange={(e) => setSyncView(e.target.checked)}
+              />
+              <span>{t?.('compare.syncView') ?? (isEn ? 'Sync view' : '联动视图')}</span>
+            </label>
+          </div>
         </div>
 
         {eligibleCount === 0 ? (
@@ -344,14 +368,34 @@ export function CompareLayersModal({
         )}
 
         <div className={styles.compareModalOptions}>
-          <label className={styles.compareBasemapCheck}>
-            <input
-              type="checkbox"
-              checked={showBasemap}
-              onChange={(e) => setShowBasemap(e.target.checked)}
-            />
-            <span>{t?.('compare.showBasemap') ?? (isEn ? 'Show basemap' : '显示底图')}</span>
-          </label>
+          <div className={styles.compareModalOptionsChecks}>
+            <label className={styles.compareBasemapCheck}>
+              <input
+                type="checkbox"
+                checked={showLegend}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setShowLegend(next)
+                  if (!next) setExportLegend(false)
+                }}
+              />
+              <span>{t?.('compare.legendLabel') ?? (isEn ? 'Legend' : '图例')}</span>
+            </label>
+            <label
+              className={`${styles.compareBasemapCheck}${!showLegend ? ` ${styles.compareOptionMuted}` : ''}`}
+              title={showLegend
+                ? (t?.('compare.exportLegendTip') ?? (isEn ? 'Include both compare legends in the exported PNG and clipboard image' : '导出 PNG 或复制到剪贴板时一并导出左右两侧图例'))
+                : (t?.('compare.exportLegendNeedLegend') ?? (isEn ? 'Enable Legend first to export legends' : '请先勾选「图例」后再导出图例'))}
+            >
+              <input
+                type="checkbox"
+                checked={showLegend && exportLegend}
+                disabled={!showLegend}
+                onChange={(e) => setExportLegend(e.target.checked)}
+              />
+              <span>{t?.('compare.exportLegend') ?? (isEn ? 'Legend Export' : '导出图例')}</span>
+            </label>
+          </div>
           <button type="button" className={styles.compareBtn} onClick={swap}>
             ⇄ {t?.('compare.swapSides') ?? (isEn ? 'Swap sides' : '左右互换')}
           </button>

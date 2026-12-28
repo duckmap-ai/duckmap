@@ -17,7 +17,7 @@
  * - 合规硬锁：开启 Air-Gapped 模式或 `DUCKMAP_DISABLE_SNAPSHOTS=1` 时严禁自动落盘。
  */
 import { existsSync } from 'node:fs'
-import { readdir, rm, stat } from 'node:fs/promises'
+import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   parseDmapProjectFromPath,
@@ -26,6 +26,7 @@ import {
   type ParsedDmapProject,
 } from './dmap-project.js'
 import { writeFileAtomic } from './fs-atomic.js'
+import { isUnsafeDefaultWorkdir } from './host-workdir.js'
 import type { WebgisState } from './session-state.js'
 
 export const DEFAULT_SNAPSHOT_MAX_BYTES = 5 * 1024 * 1024
@@ -66,8 +67,121 @@ export function getSessionSnapshotsDir(dataDir: string): string {
   return join(dataDir, 'sessions')
 }
 
+export type PersistedWorkDirSource = 'session-explicit' | 'host-session-workdir'
+
+/** 会话级轻量侧车元数据（`~/.duckmap/sessions/<sanitized>.meta.json`），独立于 `.dmap` 分享协议。 */
+export interface SessionMetaV1 {
+  schemaVersion: 1
+  sessionId: string
+  workdir?: string | null
+  workdirSource?: PersistedWorkDirSource | null
+  projectPath?: string | null
+  projectFormat?: 'dmap' | null
+  mapName?: string | null
+  projectFileMtimeMs?: number | null
+  projectFileSize?: number | null
+  updatedAt: number
+}
+
 export function getSessionSnapshotPath(dataDir: string, sessionId: string): string {
   return join(getSessionSnapshotsDir(dataDir), `${sanitizeSnapshotSessionId(sessionId)}.dmap`)
+}
+
+export function getSessionMetaPath(dataDir: string, sessionId: string): string {
+  return join(getSessionSnapshotsDir(dataDir), `${sanitizeSnapshotSessionId(sessionId)}.meta.json`)
+}
+
+/** 持久化会话侧车元数据（仅写入可信的 explicit/host 工作区与工程基线，严守 air-gapped 策略，0600 原子写）。 */
+export async function saveSessionMeta(
+  dataDir: string,
+  meta: Omit<SessionMetaV1, 'schemaVersion' | 'updatedAt'> & { updatedAt?: number },
+  opts: { airGapped?: boolean } = {},
+): Promise<boolean> {
+  if (isSnapshotsDisabled(opts)) return false
+  const sid = meta.sessionId?.trim()
+  if (!sid || sid === 'anon') return false
+  const rawWorkdir = typeof meta.workdir === 'string' && meta.workdir.trim() ? meta.workdir.trim() : null
+  const validSource: PersistedWorkDirSource | null =
+    meta.workdirSource === 'session-explicit' || meta.workdirSource === 'host-session-workdir'
+      ? meta.workdirSource
+      : null
+  const safeWorkdir = rawWorkdir && validSource && !isUnsafeDefaultWorkdir(rawWorkdir) ? rawWorkdir : null
+  const projectPath = typeof meta.projectPath === 'string' && meta.projectPath.trim() ? meta.projectPath.trim() : null
+  const mapName = typeof meta.mapName === 'string' && meta.mapName.trim() ? meta.mapName.trim() : null
+  const projectFileMtimeMs = typeof meta.projectFileMtimeMs === 'number' && Number.isFinite(meta.projectFileMtimeMs)
+    ? meta.projectFileMtimeMs
+    : null
+  const projectFileSize = typeof meta.projectFileSize === 'number' && Number.isFinite(meta.projectFileSize) && meta.projectFileSize >= 0
+    ? meta.projectFileSize
+    : null
+  if (!safeWorkdir && !projectPath) return false
+
+  const payload: SessionMetaV1 = {
+    schemaVersion: 1,
+    sessionId: sid,
+    workdir: safeWorkdir,
+    workdirSource: safeWorkdir ? validSource : null,
+    projectPath,
+    projectFormat: projectPath ? 'dmap' : null,
+    mapName,
+    projectFileMtimeMs: projectPath ? projectFileMtimeMs : null,
+    projectFileSize: projectPath ? projectFileSize : null,
+    updatedAt: typeof meta.updatedAt === 'number' && Number.isFinite(meta.updatedAt) ? meta.updatedAt : Date.now(),
+  }
+  try {
+    await writeFileAtomic(getSessionMetaPath(dataDir, sid), JSON.stringify(payload, null, 2), { mode: 0o600 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 读取会话侧车元数据，严格校验 `schemaVersion === 1` 与原始 `sessionId` 精确匹配（防 stem 碰撞）。 */
+export async function loadSessionMeta(
+  dataDir: string,
+  sessionId: string,
+): Promise<SessionMetaV1 | null> {
+  const sid = sessionId?.trim()
+  if (!sid || sid === 'anon') return null
+  const filePath = getSessionMetaPath(dataDir, sid)
+  if (!existsSync(filePath)) return null
+  try {
+    const raw = await readFile(filePath, 'utf8')
+    const parsed = JSON.parse(raw) as Partial<SessionMetaV1> | null
+    if (!parsed || typeof parsed !== 'object') return null
+    if (parsed.schemaVersion !== 1) return null
+    if (parsed.sessionId !== sid) return null
+    return {
+      schemaVersion: 1,
+      sessionId: sid,
+      workdir: typeof parsed.workdir === 'string' && parsed.workdir.trim() ? parsed.workdir.trim() : null,
+      workdirSource: parsed.workdirSource === 'session-explicit' || parsed.workdirSource === 'host-session-workdir'
+        ? parsed.workdirSource
+        : null,
+      projectPath: typeof parsed.projectPath === 'string' && parsed.projectPath.trim() ? parsed.projectPath.trim() : null,
+      projectFormat: parsed.projectFormat === 'dmap' ? 'dmap' : null,
+      mapName: typeof parsed.mapName === 'string' && parsed.mapName.trim() ? parsed.mapName.trim() : null,
+      projectFileMtimeMs: typeof parsed.projectFileMtimeMs === 'number' && Number.isFinite(parsed.projectFileMtimeMs)
+        ? parsed.projectFileMtimeMs
+        : null,
+      projectFileSize: typeof parsed.projectFileSize === 'number' && Number.isFinite(parsed.projectFileSize) && parsed.projectFileSize >= 0
+        ? parsed.projectFileSize
+        : null,
+      updatedAt: typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 删除指定会话的侧车元数据文件。 */
+export async function deleteSessionMeta(dataDir: string, sessionId: string): Promise<boolean> {
+  const sid = sessionId?.trim()
+  if (!sid) return false
+  const filePath = getSessionMetaPath(dataDir, sid)
+  if (!existsSync(filePath)) return false
+  await rm(filePath, { force: true }).catch(() => {})
+  return true
 }
 
 export function isSnapshotsDisabled(opts?: { airGapped?: boolean }): boolean {
@@ -244,7 +358,25 @@ export async function pruneSessionSnapshots(
     const overflow = maxCount > 0 && i >= maxCount
     if (expired || overflow) {
       await rm(item.path, { force: true }).catch(() => {})
+      await rm(join(getSessionSnapshotsDir(dataDir), `${item.sessionId}.meta.json`), { force: true }).catch(() => {})
       removed.push(item.sessionId)
+    }
+  }
+  // 顺带清理过期的孤儿 .meta.json（如从未创建图层的空会话元数据）
+  const dir = getSessionSnapshotsDir(dataDir)
+  if (maxAgeMs > 0 && existsSync(dir)) {
+    try {
+      const entries = await readdir(dir)
+      for (const fileName of entries) {
+        if (!fileName.endsWith('.meta.json')) continue
+        const fullPath = join(dir, fileName)
+        const st = await stat(fullPath).catch(() => null)
+        if (st && st.isFile() && now - st.mtimeMs > maxAgeMs) {
+          await rm(fullPath, { force: true }).catch(() => {})
+        }
+      }
+    } catch {
+      // ignore
     }
   }
   return removed

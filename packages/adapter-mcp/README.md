@@ -10,6 +10,15 @@ Connect **Claude Code**, **Claude Desktop**, **Codex CLI**, **Cursor**, **Windsu
 
 ---
 
+## Recommended Multi-Agent Setup (One Global CLI, Shared Local Daemon)
+
+When using multiple MCP hosts on the same machine (Claude Code, Cursor, Codex CLI, Antigravity, DSH, etc.), install **one global `duckmap-mcp` CLI** and point every host's MCP config at it:
+
+1. Check whether `duckmap-mcp` is already installed locally (`which duckmap-mcp`).
+2. If present and up to date, register that local CLI directly in the new host — do **not** install duplicate copies into project directories.
+3. To upgrade across all hosts at once, upgrade the single global installation.
+4. All same-version stdio bridges share one local daemon (`127.0.0.1:18920`, discovery file `~/.duckmap/daemon.json`) with per-session isolation. If a newer client starts while an idle older daemon is running, it gracefully takes over; if an older client encounters a newer daemon, it falls back to `--no-daemon` without overwriting `daemon.json`.
+
 ## Quick Setup (Local Monorepo Build)
 
 Requires Node.js `^24.15.0 || >=26.13.1`. First build the workspace:
@@ -77,10 +86,11 @@ Save the file. WorkBuddy treats any change to `command`, `args`, `env`, or `cwd`
 
 DuckMap resolves each session's workspace independently, in this order:
 
-1. **`webgis_session(action="set_workdir", workdir="/abs/path")`** — explicit per-session binding (highest priority).
-2. **Host context** injected with tool calls (e.g. DSH workspace bridge).
+1. **`webgis_session(action="set_workdir", workdir="/abs/path")`** — explicit per-session binding (highest priority; persisted across restarts in `~/.duckmap/sessions/<id>.meta.json`).
+2. **Host context** injected with tool calls (e.g. DSH workspace bridge; also isolates per-conversation canvases when `host` + `sessionId` are provided, and persists across restarts).
 3. **MCP `roots/list`** — automatic for Roots-capable clients (Claude Code, Cursor, Windsurf, etc.); refreshed on `notifications/roots/list_changed`.
 4. **`--workdir <dir>`** — optional static fallback. Required only for hosts that do not expose MCP Roots or a project directory (for example Claude Desktop).
+5. **Validated client hint (`x-webgis-cwd` / `?cwd=`)** — lowest-priority fallback for workbench HTTP requests when no server-side binding exists (must be an existing, safe local directory; never overrides server bindings or gets persisted).
 
 Maps are saved under `<workdir>/maps/`. When no workspace is bound, DuckMap stays unbound and never writes into `/`, `~`, `~/.duckmap`, or host-internal directories:
 

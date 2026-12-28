@@ -31,6 +31,27 @@ const RING_CIRC = 2 * Math.PI * 6.5
 const TUTOR_PROGRESS_KEY = 'duckmap.quickStart.v1'
 const TUTOR_SAMPLE_KEY_PREFIX = 'duckmap.quickStart.sample.'
 
+/** 设置抽屉「打开向导 / 重新查看」触发向导浮层的事件名。 / Event name dispatched from Settings to open the tutor overlay. */
+export const TUTOR_OPEN_EVENT = 'duckmap:open-quick-start-tutor'
+/** 向导进度变更事件名（供设置抽屉等外部界面同步进度显示）。 / Event name broadcast when tutor progress changes. */
+export const TUTOR_PROGRESS_EVENT = 'duckmap:quick-start-tutor-progress'
+
+export interface QuickStartTutorSummary {
+  completedCount: number
+  totalSteps: number
+  allDone: boolean
+}
+
+/** 读取当前 5 步向导进度摘要（无存储或异常时回退为 0/5）。 / Read the current 5-step tutor progress summary (falls back to 0/5). */
+export function readQuickStartTutorSummary(): QuickStartTutorSummary {
+  const completed = readProgress().completed
+  return {
+    completedCount: completed.length,
+    totalSteps: TOTAL_STEPS,
+    allDone: completed.length === TOTAL_STEPS,
+  }
+}
+
 type PaletteKey = 'cyan' | 'gold' | 'coral'
 const PALETTE_KEYS: readonly PaletteKey[] = ['cyan', 'gold', 'coral']
 const PALETTES: Record<PaletteKey, readonly string[]> = {
@@ -42,6 +63,20 @@ const PALETTE_LABEL_KEYS: Record<PaletteKey, WebgisKey> = {
   cyan: 'tutor.palette.cyan',
   gold: 'tutor.palette.gold',
   coral: 'tutor.palette.coral',
+}
+
+/** 第 4 步换色目标：跳过瓦片/栅格等不可换色底图，优先可见矢量图层，再退回任意非 3D Tiles 图层或首个图层 / Pick a palette target: prefer visible vector layers, skipping tile/raster layers, then fall back to any non-tile3d layer or the first layer. */
+function pickPaletteTargetLayer(list: readonly LayerSummary[]): LayerSummary | null {
+  if (list.length === 0) return null
+  const isNonStylableBase = (layer: LayerSummary): boolean =>
+    layer.mode === 'tile' || layer.mode === 'tile3d' || layer.mode === 'raster'
+    || Boolean(layer.tile3d || layer.raster || layer.tile)
+  const vectorLayers = list.filter((layer) => !isNonStylableBase(layer))
+  const visibleVector = vectorLayers.find((layer) => layer.visible)
+  if (visibleVector) return visibleVector
+  if (vectorLayers.length > 0) return vectorLayers[0]!
+  const nonTile3D = list.find((layer) => layer.mode !== 'tile3d' && !layer.tile3d)
+  return nonTile3D ?? list[0] ?? null
 }
 
 /** 示例网点（WGS-84，上海核心区 14 个点）。 / Sample stores (WGS-84, 14 points around Shanghai). */
@@ -138,6 +173,7 @@ interface TutorProgress {
 
 function readProgress(): TutorProgress {
   try {
+    if (typeof window === 'undefined') return { completed: [], dontAutoOpen: false }
     const raw = window.localStorage.getItem(TUTOR_PROGRESS_KEY)
     if (!raw) return { completed: [], dontAutoOpen: false }
     const parsed = JSON.parse(raw) as { completed?: unknown; dontAutoOpen?: unknown }
@@ -222,6 +258,28 @@ export function QuickStartTutor({
     writeProgress({ completed: [...completed].sort((a, b) => a - b), dontAutoOpen })
   }, [completed, dontAutoOpen])
 
+  // 进度变更时向外部界面（如设置抽屉）广播摘要 / Broadcast progress summary whenever completed steps change
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const detail: QuickStartTutorSummary = {
+      completedCount: completed.size,
+      totalSteps: TOTAL_STEPS,
+      allDone: completed.size === TOTAL_STEPS,
+    }
+    window.dispatchEvent(new CustomEvent<QuickStartTutorSummary>(TUTOR_PROGRESS_EVENT, { detail }))
+  }, [completed])
+
+  // 设置抽屉点击「打开向导 / 重新查看」时打开向导浮层 / Open the tutor overlay when requested from Settings
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onOpenRequest = (): void => {
+      setOpen(true)
+      setPulseNav(false)
+    }
+    window.addEventListener(TUTOR_OPEN_EVENT, onOpenRequest)
+    return () => window.removeEventListener(TUTOR_OPEN_EVENT, onOpenRequest)
+  }, [])
+
   useEffect(() => {
     setStep(0)
     setSampleLayerId(readSampleLayerId(sessionId))
@@ -254,7 +312,7 @@ export function QuickStartTutor({
     if (typeof document === 'undefined' || !open) return
     const selectors: string[] = []
     if (step === 0) selectors.push('[data-map-menu-action="add"]', '[data-layer-panel]')
-    else if (step === 1) selectors.push('[data-map-menu-action="analysis"]')
+    else if (step === 1) selectors.push('[data-map-menu-action="analysis"]', '[data-map-menu-action="sql"]')
     else if (step === 3) selectors.push('[data-layer-panel]')
     else if (step === 4) selectors.push('[data-map-menu-action="export"]', '[data-workbench-autosave]')
     if (selectors.length === 0) return
@@ -294,12 +352,13 @@ export function QuickStartTutor({
     copyTimerRef.current = window.setTimeout(() => setCopiedPrompt(false), 1400)
   }
 
-  const loadSample = async (): Promise<void> => {
+  /** 载入示例网点：已存在时直接复用；返回图层 id 供第 4 步空地图自动上色复用，导入失败返回 null。 / Load the sample stores; reuses an existing sample layer and returns its id for Step 4 auto-color, or null when the import fails. */
+  const loadSample = async (): Promise<string | null> => {
     if (sampleLayer) {
       if (sampleLayer.bbox) onFitBbox?.(sampleLayer.bbox)
       markCompleted(0)
       showFileEntryToast('ok', t('tutor.step1.toast'), 3200)
-      return
+      return sampleLayer.id
     }
     const features = SAMPLE_POINTS.map(([lng, lat, name, core], index) => ({
       type: 'Feature' as const,
@@ -327,7 +386,7 @@ export function QuickStartTutor({
       } | null
       if (!res.ok || !body?.ok) {
         showFileEntryToast('fail', t('tutor.toast.importFailed', { reason: body?.message || `HTTP ${res.status}` }), 5000)
-        return
+        return null
       }
       const firstId = typeof body.layerId === 'string' ? body.layerId : body.layers?.[0]?.id
       if (typeof firstId === 'string' && firstId) {
@@ -340,13 +399,24 @@ export function QuickStartTutor({
       onRefreshState?.()
       markCompleted(0)
       showFileEntryToast('ok', t('tutor.step1.toast'), 3400)
+      return typeof firstId === 'string' && firstId ? firstId : null
     } catch (err) {
       showFileEntryToast('fail', t('tutor.toast.importFailed', { reason: err instanceof Error ? err.message : String(err) }), 5000)
+      return null
     }
   }
 
   const applyPalette = async (key: PaletteKey): Promise<void> => {
-    const targetId = sampleLayer?.id ?? sampleLayerId
+    // 解除对第 1 步的强依赖：示例图层 → 当前可用矢量图层 → 空地图自动载入示例后上色 / No hard dependency on Step 1: sample layer -> stylable layer -> auto-load sample on an empty map
+    let targetId: string | null = sampleLayer?.id ?? null
+    if (!targetId) {
+      if (layers.length === 0) {
+        targetId = await loadSample()
+        if (!targetId) return
+      } else {
+        targetId = pickPaletteTargetLayer(layers)?.id ?? null
+      }
+    }
     if (!targetId) {
       showFileEntryToast('info', t('tutor.step4.needData'), 3600)
       return
@@ -476,6 +546,8 @@ export function QuickStartTutor({
   }
 
   const allDone = completed.size === TOTAL_STEPS
+  // 全部完成后从顶栏隐藏入口（收敛进设置抽屉），仅未完成时占用顶栏最右侧 / Once all steps are done the topbar trigger hides (entry lives in Settings)
+  const showTopbarTrigger = !allDone
   const stepDef = STEP_DEFS[step]!
   const stepDone = completed.has(step)
   const ringOffset = RING_CIRC * (1 - completed.size / TOTAL_STEPS)
@@ -600,7 +672,7 @@ export function QuickStartTutor({
 
   return (
     <>
-      {tutorSlot && createPortal(trigger, tutorSlot)}
+      {tutorSlot && showTopbarTrigger ? createPortal(trigger, tutorSlot) : null}
 
       {open && step === 1 && completed.has(1) && mapWidth >= 980 && (
         <div className={styles.chatBubble} aria-hidden="true">

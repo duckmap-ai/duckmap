@@ -51,6 +51,14 @@ import {
 import { saveExportBlob } from './save-adapter.js'
 import type { WebgisKey, WebgisT } from './webgis-i18n.js'
 import { useWorkbenchTopbarSlot } from './workbench/topbar-slot.js'
+import {
+  AddMenuIcon,
+  AnalysisMenuIcon,
+  CompareMenuIcon,
+  ExportMenuIcon,
+  PluginsMenuIcon,
+  SqlMenuIcon,
+} from './icons/TopbarIcons.js'
 
 /** DrawToolbar（draw 懒 chunk）的 props（镜像自 DrawToolbar.tsx 实际签名）。 / Props of DrawToolbar (draw lazy chunk), mirroring the actual signature in DrawToolbar.tsx. */
 interface DrawToolbarProps {
@@ -245,20 +253,10 @@ function QuickExportIcon(): JSX.Element {
   )
 }
 
-/** 工作台顶栏地图菜单的地图定位图标。 / Map pin icon for the workbench topbar map menu. */
-function MapPinMiniIcon(): JSX.Element {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z" />
-      <circle cx="12" cy="10" r="2.4" />
-    </svg>
-  )
-}
-
 /**
  * 图层面板：列出所有图层（dataset / result_* / db_* / import_*），支持显隐、右键菜单
  * （查看属性 / 导出 geojson|csv|shp / 删除）与文件导入（shp/zip/csv/geojson）。
- * 保存菜单与顶栏快捷按钮提供快速下载 PNG / 复制 PNG / 排版出图；画布图例与出图图例共用 showLegend 语义；
+ * 导出菜单（顶栏「导出 ▾」）提供快速下载 PNG / 复制 PNG / 排版出图 / 打包 .dmapkg；画布图例与出图图例共用 showLegend 语义；
  * 头部【出图】打开出图弹窗（MapView 持有，也可由 AI 工具 webgis_export_map 触发）；
  * 【创建】按钮按需展开绘图工具条（面板下方），创建要素保存为新图层。
  * 面板可收起为一个可拖动的悬浮图标；操作走 host 路由，变更由 MapView 的 1s 轮询回显。
@@ -309,6 +307,14 @@ export function LayerPanel(props: {
   onRefreshState?: () => void
   /** 打开 SQL Console（可带图层 id 聚焦/预选）。 / Open SQL Console (optionally focused on a layer id). */
   onOpenSqlStudio?: (layerId?: string) => void
+  /** 顶栏直达 SQL 开关是否处于打开态。 / Whether the topbar SQL console toggle is active. */
+  sqlStudioOpen?: boolean
+  /** 关闭 SQL Console（顶栏 SQL 开关再次点击）。 / Close SQL Console (second click on the topbar SQL toggle). */
+  onCloseSqlStudio?: () => void
+  /** 打开对比图层选择弹窗（顶栏「对比」与面板内「调整图层」共用）。 / Open the compare layer selection modal. */
+  onOpenCompare?: () => void
+  /** 退出当前对比模式（顶栏「对比」激活态再次点击）。 / Exit the active compare mode. */
+  onExitCompare?: () => void
   /** 打开外部扩展面板（由通用 UI 扩展槽声明；核心不感知具体实现）。 */
   onOpenExtensionPanel?: (extensionId: string, opts?: { layerId?: string }) => void
   /** 运行时已安装插件清单（驱动主菜单栏「插件 ▾」下拉）。 */
@@ -319,6 +325,8 @@ export function LayerPanel(props: {
   onOpenPluginCenter?: (focusPluginId?: string) => void
   /** 内嵌或窄屏下当右侧抽屉打开时递增，触发左侧图层面板自动折叠防压盖。 */
   collapseRequestSeq?: number
+  /** 退出对比后递增，请求自动展开图层面板（还原进入对比前的展开态）。 */
+  expandRequestSeq?: number
   /** 内嵌/窄屏形态建议默认折叠图层面板，保留画布空间。 */
   preferCollapsed?: boolean
   /** 面板展开/收起状态变化（供画布图例避让等上层浮层使用）。 / Panel open/collapsed state changes (for overlay avoidance). */
@@ -342,6 +350,7 @@ export function LayerPanel(props: {
   const openRef = useRef(open)
   openRef.current = open
   const lastCollapseSeqRef = useRef(props.collapseRequestSeq ?? 0)
+  const lastExpandSeqRef = useRef(props.expandRequestSeq ?? 0)
   const prevSessionIdRef = useRef(props.sessionId)
   const prevLayerCountRef = useRef(props.layers.length)
   /** 是否因地图容器过窄而触发了自动收起（拉宽到足够容纳时自动恢复展开；用户手动切换立即清零）。 / Whether auto-collapse was triggered because the map container is too narrow (auto-restores once widened enough; any manual toggle clears it immediately). */
@@ -369,6 +378,12 @@ export function LayerPanel(props: {
   const [workspaceWorkDir, setWorkspaceWorkDir] = useState<string | null>(null)
   const [workspaceMapsDir, setWorkspaceMapsDir] = useState<string | null>(null)
   const [workspaceLoaded, setWorkspaceLoaded] = useState(false)
+  /** 运行时是否支持从工作台显式绑定工作区目录（宿主强托管工作区时为 false）。 / Whether runtime supports binding a workspace directory from the workbench. */
+  const [canBindWorkdir, setCanBindWorkdir] = useState(false)
+  const [bindWorkdirOpen, setBindWorkdirOpen] = useState(false)
+  const [bindWorkdirValue, setBindWorkdirValue] = useState('')
+  const [bindWorkdirError, setBindWorkdirError] = useState<string | null>(null)
+  const [bindWorkdirBusy, setBindWorkdirBusy] = useState(false)
   /** 「添加」下拉菜单及「在线服务 / 数据库源」弹框状态。 */
   const [addMenuPos, setAddMenuPos] = useState<{ x: number; y: number } | null>(null)
   const [onlineModalOpen, setOnlineModalOpen] = useState(false)
@@ -481,6 +496,18 @@ export function LayerPanel(props: {
       closePanelSmooth()
     }
   }, [props.collapseRequestSeq])
+
+  // 退出地图对比：若进入对比前图层面板处于展开态，则自动恢复展开 / Exit compare: restore the expanded layer panel if it was open before compare
+  useEffect(() => {
+    const seq = props.expandRequestSeq ?? 0
+    if (seq <= lastExpandSeqRef.current) return
+    lastExpandSeqRef.current = seq
+    const mw = props.mapWidth ?? 0
+    manualOpenAtNarrowRef.current = mw > 0 && mw < minExpandMapW
+    autoCollapsedByWidthRef.current = false
+    cancelPanelClose()
+    setOpen(true)
+  }, [props.expandRequestSeq, props.mapWidth, minExpandMapW])
 
   // 地图容器宽度动态变化防压盖：窄时自动收起（或先左移钳制），拉宽至足够容纳后自动恢复展开。 / Handle live map-container width changes against overlap: collapse when narrow (or clamp left first), and auto-expand once widened enough.
   const prevMapWidthRef = useRef(props.mapWidth ?? 0)
@@ -882,6 +909,7 @@ export function LayerPanel(props: {
     workDir?: string | null
     mapsDir?: string | null
     workspaceAvailable?: boolean
+    canBindWorkdir?: boolean
     maps?: WorkspaceMapSummary[]
   } | null | undefined): void => {
     if (!body) return
@@ -891,6 +919,7 @@ export function LayerPanel(props: {
     } else if ('workspaceAvailable' in body) {
       setWorkspaceLoaded(true)
     }
+    if ('canBindWorkdir' in body) setCanBindWorkdir(Boolean(body.canBindWorkdir))
     if ('mapsDir' in body) setWorkspaceMapsDir(body.mapsDir ?? null)
     if (Array.isArray(body.maps)) setWorkspaceMaps(body.maps)
   }
@@ -908,6 +937,7 @@ export function LayerPanel(props: {
         workDir?: string | null
         mapsDir?: string | null
         workspaceAvailable?: boolean
+        canBindWorkdir?: boolean
         maps?: WorkspaceMapSummary[]
       } | null
       if (res.ok && body?.ok) {
@@ -917,6 +947,54 @@ export function LayerPanel(props: {
       // 忽略列表拉取失败
     } finally {
       setWorkspaceMapsLoading(false)
+    }
+  }
+
+  /** 打开「绑定工作区目录」弹窗。 / Open the "Bind Workspace Directory" dialog. */
+  const openBindWorkdirModal = (): void => {
+    setSwitcherPos(null)
+    setBindWorkdirValue(workspaceWorkDir ?? '')
+    setBindWorkdirError(null)
+    setBindWorkdirOpen(true)
+  }
+
+  /** 提交绑定工作区目录（POST /webgis/workspace-maps { action: 'bind_workdir', dir }）。 / Bind the session workspace directory. */
+  const submitBindWorkdir = async (): Promise<void> => {
+    const dir = bindWorkdirValue.trim()
+    if (!dir || bindWorkdirBusy) return
+    setBindWorkdirBusy(true)
+    setBindWorkdirError(null)
+    try {
+      await flushStylePersistence()
+      const res = await apiFetch(sessionUrl(props.sessionId, '/webgis/workspace-maps'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'bind_workdir', dir }),
+      })
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean
+        code?: string
+        message?: string
+        error?: string
+        workDir?: string | null
+        mapsDir?: string | null
+        workspaceAvailable?: boolean
+        canBindWorkdir?: boolean
+        maps?: WorkspaceMapSummary[]
+      } | null
+      if (!res.ok || !body?.ok) {
+        setBindWorkdirError(body?.message || body?.error || props.t('project.bindWorkdirFailed'))
+        return
+      }
+      syncWorkspaceMeta(body)
+      setBindWorkdirOpen(false)
+      setBindWorkdirValue('')
+      showFileEntryToast('ok', props.t('project.bindWorkdirSuccess', { path: body.workDir || dir }), 4000)
+      props.onRefreshState?.()
+    } catch (err) {
+      setBindWorkdirError(err instanceof Error && err.message ? err.message : props.t('project.bindWorkdirFailed'))
+    } finally {
+      setBindWorkdirBusy(false)
     }
   }
 
@@ -948,6 +1026,7 @@ export function LayerPanel(props: {
         workDir?: string | null
         mapsDir?: string | null
         workspaceAvailable?: boolean
+        canBindWorkdir?: boolean
         maps?: WorkspaceMapSummary[]
       } | null
       if (!res.ok || !body?.ok) {
@@ -957,7 +1036,11 @@ export function LayerPanel(props: {
       syncWorkspaceMeta(body)
       if (!body.saved) {
         if (body.reason === 'no-workspace') {
-          showFileEntryToast('info', props.t('project.autoSaveNoWorkspaceToast'), 4200)
+          if (body.canBindWorkdir) {
+            openBindWorkdirModal()
+          } else {
+            showFileEntryToast('info', props.t('project.autoSaveNoWorkspaceToast'), 4200)
+          }
         } else if (body.reason === 'no-layers') {
           showFileEntryToast('ok', props.t('project.autoSaveFlushEmpty'), 3200)
         } else if (body.reason === 'disabled') {
@@ -1589,6 +1672,16 @@ export function LayerPanel(props: {
   const autoSaveStatus: WorkspaceAutoSaveStatus | null = hasLayers
     ? (props.autoSave?.status && props.autoSave.status !== 'idle' ? props.autoSave.status : 'unsaved')
     : null
+  // 页面首次显示「无工作区」胶囊时立即拉取一次工作区元信息，及时拿到 canBindWorkdir 与正确 hover 提示（只自动探测一次）。
+  // Probe workspace metadata once when the "no workspace" pill first appears so canBindWorkdir and the tooltip are ready before the first click.
+  const initialWorkspaceMetaProbedRef = useRef(false)
+  useEffect(() => {
+    if (autoSaveStatus === 'no-workspace' && !workspaceLoaded && !workspaceMapsLoading) {
+      if (initialWorkspaceMetaProbedRef.current) return
+      initialWorkspaceMetaProbedRef.current = true
+      void refreshWorkspaceMaps()
+    }
+  }, [autoSaveStatus, workspaceLoaded, workspaceMapsLoading])
   const autoSavePath = props.autoSave?.relativePath
   const autoSaveExternalPath = props.autoSave?.externalPath
   const autoSaveLabel = autoSaveStatus === 'saved'
@@ -1615,9 +1708,11 @@ export function LayerPanel(props: {
           : autoSaveStatus === 'external'
             ? props.t('project.autoSaveExternalTip', { path: autoSaveExternalPath || '' })
             : autoSaveStatus === 'no-workspace'
-              ? (autoSaveExternalPath
-                  ? props.t('project.autoSaveExternalNoWorkspaceTip', { path: autoSaveExternalPath })
-                  : props.t('project.autoSaveNoWorkspaceTip'))
+              ? (canBindWorkdir
+                  ? props.t('project.autoSaveNoWorkspaceBindTip')
+                  : (autoSaveExternalPath
+                      ? props.t('project.autoSaveExternalNoWorkspaceTip', { path: autoSaveExternalPath })
+                      : props.t('project.autoSaveNoWorkspaceTip')))
               : props.t('project.autoSaveIdleTip')
   const mapSwitcherTitle = autoSaveStatus === 'saved' && autoSavePath
     ? props.t('project.autoSaveTip', { path: autoSavePath })
@@ -1657,9 +1752,28 @@ export function LayerPanel(props: {
     ? Math.max(180, props.mapWidth - effPos.x - PANEL_RIGHT_SAFE)
     : undefined
 
-  // 地图一级菜单（地图切换 / 自动保存 / 添加 / 分析 / 导出）：优先 Portal 到工作台顶栏，
+  // 已启用的插件菜单项（按 order 排序）：无任何菜单项时顶栏「插件中心」一键直达弹窗 / Visible plugin menu entries (sorted); none -> Plugins opens Plugin Center directly
+  const visiblePluginMenuItems: Array<{ plugin: RuntimePluginSummary; entry: RuntimePluginMenuEntry }> = []
+  for (const plugin of props.runtimePlugins ?? []) {
+    if (!plugin.enabled) continue
+    for (const entry of plugin.menuEntries) {
+      visiblePluginMenuItems.push({ plugin, entry })
+    }
+  }
+  visiblePluginMenuItems.sort((a, b) => (a.entry.order ?? 0) - (b.entry.order ?? 0) || a.entry.id.localeCompare(b.entry.id))
+  const hasPluginMenuItems = visiblePluginMenuItems.length > 0
+  const closeHeaderMenus = (): void => {
+    setSwitcherPos(null)
+    setAddMenuPos(null)
+    setExportMenuPos(null)
+    setSaveMenuPos(null)
+    setPluginMenuPos(null)
+  }
+  const isQuietSaveState = autoSaveStatus === 'saved' || autoSaveStatus === 'saving'
+
+  // 地图一级菜单（文档切换 / 保存态 / 添加 / SQL / 对比 / 导出 / 插件中心）：优先 Portal 到工作台顶栏，
   // 顶栏被显式关闭时降级为图层模块上方的独立工具条（保持与图层列表分离）。
-  // Map-level menu (map switcher / auto-save / Add / Analysis / Export): portaled into the workbench
+  // Map-level menu (document switcher / save state / Add / SQL / Compare / Export / Plugins): portaled into the workbench
   // topbar; falls back to a standalone toolbar above the layer module when the topbar is explicitly off.
   const mapMenuControls = (
     <div className={styles.mapMenuGroup} role="toolbar" aria-label={props.t('layer.layersLabel')}>
@@ -1670,141 +1784,173 @@ export function LayerPanel(props: {
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           clickIfNotDragged(() => {
-            setAddMenuPos(null)
-            setExportMenuPos(null)
-            setSaveMenuPos(null)
-            setSwitcherPos((prev) => {
-              if (prev) return null
-              void refreshWorkspaceMaps()
-              return { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }
-            })
+            const opening = !switcherPos
+            closeHeaderMenus()
+            if (!opening) return
+            void refreshWorkspaceMaps()
+            setSwitcherPos({ x: Math.round(rect.left), y: Math.round(rect.bottom + 6) })
           })
         }}
         title={mapSwitcherTitle}
       >
-        <span className={styles.mapMenuPin} aria-hidden="true"><MapPinMiniIcon /></span>
         <span className={styles.layerPanelTitleName}>{props.mapName || props.t('layer.unsavedMap')}</span>
         <span className={styles.layerMapSwitcherChevron} aria-hidden="true">▾</span>
       </button>
       {hasLayers && autoSaveStatus && autoSaveLabel && (
         <button
           type="button"
-          className={`${styles.autoSavePill}${
-            autoSaveStatus === 'error'
-              ? ` ${styles.autoSavePillError}`
-              : autoSaveStatus === 'unsaved' || autoSaveStatus === 'external' || autoSaveStatus === 'no-workspace'
-                ? ` ${styles.autoSavePillWarn}`
-                : ''
-          }`}
+          className={
+            isQuietSaveState
+              ? styles.autoSaveQuiet
+              : `${styles.autoSavePill}${autoSaveStatus === 'error' ? ` ${styles.autoSavePillError}` : ` ${styles.autoSavePillWarn}`}`
+          }
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => void flushWorkspaceAutoSaveNow()}
+          onClick={() => {
+            if (autoSaveStatus === 'no-workspace' && canBindWorkdir) {
+              openBindWorkdirModal()
+              return
+            }
+            void flushWorkspaceAutoSaveNow()
+          }}
           title={autoSaveTitle}
           data-workbench-autosave=""
         >
-          <span className={styles.autoSavePillDot} aria-hidden="true" />
+          <span className={isQuietSaveState ? styles.autoSaveQuietDot : styles.autoSavePillDot} aria-hidden="true" />
           <span className={styles.autoSavePillLabel}>{autoSaveLabel}</span>
         </button>
       )}
       <span className={styles.mapMenuDivider} aria-hidden="true" />
       <button
         type="button"
-        className={styles.mapMenuIconBtn}
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation()
-          clickIfNotDragged(() => {
-            setSwitcherPos(null)
-            setAddMenuPos(null)
-            setExportMenuPos(null)
-            setSaveMenuPos(null)
-            props.onQuickExport?.()
-          })
-        }}
-        disabled={!props.onQuickExport}
-        title={props.t('export.quickDownloadTip', { shortcut: quickExportShortcutLabel() })}
-        aria-label={props.t('export.quickDownload')}
-      >
-        <QuickExportIcon />
-      </button>
-      <button
-        type="button"
         className={`${styles.mapMenuTrigger}${drawingOpen ? ` ${styles.mapMenuTriggerActive}` : ''}`}
         data-map-menu-action="add"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(addMenuPos)}
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           clickIfNotDragged(() => {
-            setSwitcherPos(null)
-            setExportMenuPos(null)
-            setSaveMenuPos(null)
-            setAddMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+            const opening = !addMenuPos
+            closeHeaderMenus()
+            if (opening) setAddMenuPos({ x: Math.round(rect.left), y: Math.round(rect.bottom + 6) })
           })
         }}
         disabled={busy}
         title={props.t('layer.addMenuTitle')}
         onPointerDown={(e) => e.stopPropagation()}
       >
+        <AddMenuIcon className={styles.mapMenuIcon} />
         <span>{busy ? props.t('layer.importBusy') : props.t('layer.addBtn')}</span>
         <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
       </button>
+      {layerPanelMenuExtensions.length === 0 ? (
+        <button
+          type="button"
+          className={`${styles.mapMenuTrigger}${props.sqlStudioOpen ? ` ${styles.mapMenuTriggerActive}` : ''}`}
+          data-map-menu-action="sql"
+          aria-pressed={Boolean(props.sqlStudioOpen)}
+          title={props.t('layer.sqlMenuTitle')}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            clickIfNotDragged(() => {
+              closeHeaderMenus()
+              if (props.sqlStudioOpen) props.onCloseSqlStudio?.()
+              else props.onOpenSqlStudio?.()
+            })
+          }}
+        >
+          <SqlMenuIcon className={styles.mapMenuIcon} />
+          <span>{props.t('layer.sqlBtn')}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={`${styles.mapMenuTrigger}${exportMenuPos ? ` ${styles.mapMenuTriggerActive}` : ''}`}
+          data-map-menu-action="analysis"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(exportMenuPos)}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect()
+            clickIfNotDragged(() => {
+              const opening = !exportMenuPos
+              closeHeaderMenus()
+              if (opening) setExportMenuPos({ x: Math.round(rect.left), y: Math.round(rect.bottom + 6) })
+            })
+          }}
+          title={props.t('layer.analysisMenuTitle')}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <AnalysisMenuIcon className={styles.mapMenuIcon} />
+          <span>{props.t('layer.analysisBtn')}</span>
+          <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
+        </button>
+      )}
       <button
         type="button"
-        className={styles.mapMenuTrigger}
-        data-map-menu-action="analysis"
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect()
+        className={`${styles.mapMenuTrigger}${props.compareActive ? ` ${styles.mapMenuTriggerActive}` : ''}`}
+        data-map-menu-action="compare"
+        aria-pressed={Boolean(props.compareActive)}
+        onClick={() => {
           clickIfNotDragged(() => {
-            setSwitcherPos(null)
-            setAddMenuPos(null)
-            setSaveMenuPos(null)
-            setExportMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+            closeHeaderMenus()
+            if (props.compareActive) props.onExitCompare?.()
+            else props.onOpenCompare?.()
           })
         }}
-        title={props.t('layer.analysisMenuTitle')}
+        title={props.compareActive ? props.t('compare.exitTip') : props.t('compare.toolbarTip')}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <span>{props.t('layer.analysisBtn')}</span>
-        <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
+        <CompareMenuIcon className={styles.mapMenuIcon} />
+        <span>{props.t('layer.compareBtn')}</span>
       </button>
       <button
         type="button"
-        className={styles.mapMenuTrigger}
+        className={`${styles.mapMenuTrigger}${saveMenuPos ? ` ${styles.mapMenuTriggerActive}` : ''}`}
         data-map-menu-action="export"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(saveMenuPos)}
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           clickIfNotDragged(() => {
-            setSwitcherPos(null)
-            setAddMenuPos(null)
-            setExportMenuPos(null)
-            setPluginMenuPos(null)
-            setSaveMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+            const opening = !saveMenuPos
+            closeHeaderMenus()
+            if (opening) setSaveMenuPos({ x: Math.round(rect.left), y: Math.round(rect.bottom + 6) })
           })
         }}
         disabled={busy}
         title={props.t('project.saveMenuTitle')}
         onPointerDown={(e) => e.stopPropagation()}
       >
+        <ExportMenuIcon className={styles.mapMenuIcon} />
         <span>{props.t('project.saveBtn')}</span>
         <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
       </button>
       <button
         type="button"
-        className={styles.mapMenuTrigger}
+        className={`${styles.mapMenuTrigger}${pluginMenuPos ? ` ${styles.mapMenuTriggerActive}` : ''}`}
         data-map-menu-action="plugins"
+        aria-haspopup={hasPluginMenuItems ? 'menu' : 'dialog'}
+        aria-expanded={hasPluginMenuItems ? Boolean(pluginMenuPos) : undefined}
         onClick={(e) => {
+          if (!hasPluginMenuItems) {
+            clickIfNotDragged(() => {
+              closeHeaderMenus()
+              props.onOpenPluginCenter?.()
+            })
+            return
+          }
           const rect = e.currentTarget.getBoundingClientRect()
           clickIfNotDragged(() => {
-            setSwitcherPos(null)
-            setAddMenuPos(null)
-            setExportMenuPos(null)
-            setSaveMenuPos(null)
-            setPluginMenuPos((prev) => (prev ? null : { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }))
+            const opening = !pluginMenuPos
+            closeHeaderMenus()
+            if (opening) setPluginMenuPos({ x: Math.round(rect.left), y: Math.round(rect.bottom + 6) })
           })
         }}
         title={props.t('plugins.menuTitle')}
         onPointerDown={(e) => e.stopPropagation()}
       >
+        <PluginsMenuIcon className={styles.mapMenuIcon} />
         <span>{props.t('plugins.menuBtn')}</span>
-        <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>
+        {hasPluginMenuItems && <span className={styles.mapMenuCaret} aria-hidden="true">▾</span>}
       </button>
     </div>
   )
@@ -1908,8 +2054,15 @@ export function LayerPanel(props: {
             )}
           </div>
           {props.compareActive && (
-            <div className={styles.layerCompareBanner} role="status" data-compare-banner="">
-              {props.t('layer.compareBanner')}
+            <div className={styles.layerCompareBanner} role="status" data-compare-banner="" title={props.t('layer.compareBanner')}>
+              <span className={styles.layerCompareBannerText}>{props.t('layer.compareBannerShort')}</span>
+              <button
+                type="button"
+                className={styles.layerCompareBannerLink}
+                onClick={() => props.onOpenCompare?.()}
+              >
+                {props.t('layer.compareAdjustLink')}
+              </button>
             </div>
           )}
           <div
@@ -2204,7 +2357,18 @@ export function LayerPanel(props: {
             {workspaceMapsLoading ? (
               <div className={styles.layerEmpty}>{props.t('layer.importBusy')}</div>
             ) : workspaceLoaded && !workspaceWorkDir ? (
-              <div className={styles.layerEmpty}>{props.t('project.switcherNoWorkspace')}</div>
+              <>
+                <div className={styles.layerEmpty}>{props.t('project.switcherNoWorkspace')}</div>
+                {canBindWorkdir && (
+                  <button
+                    type="button"
+                    className={styles.layerMenuItem}
+                    onClick={() => openBindWorkdirModal()}
+                  >
+                    {props.t('project.bindWorkdir')}
+                  </button>
+                )}
+              </>
             ) : workspaceMaps.length === 0 ? (
               <div className={styles.layerEmpty}>{props.t('project.switcherEmpty')}</div>
             ) : (
@@ -2419,13 +2583,17 @@ export function LayerPanel(props: {
               type="button"
               className={styles.layerMenuItem}
               disabled={!props.onQuickExport}
+              aria-label={props.t('export.quickDownload')}
               title={props.t('export.quickDownloadTip', { shortcut: quickExportShortcutLabel() })}
               onClick={() => {
                 setSaveMenuPos(null)
                 props.onQuickExport?.()
               }}
             >
-              <span>{props.t('export.quickDownload')}</span>
+              <span className={styles.layerMenuRowLabel}>
+                <span className={styles.mapMenuIconBtn} aria-hidden="true"><QuickExportIcon /></span>
+                <span>{props.t('export.quickDownload')}</span>
+              </span>
               <span className={styles.layerMenuShortcut}>{quickExportShortcutLabel()}</span>
             </button>
             <button
@@ -2498,14 +2666,6 @@ export function LayerPanel(props: {
       )}
       {pluginMenuPos && (() => {
         const isZh = props.t('meta.lang') !== 'en'
-        const visibleItems: Array<{ plugin: RuntimePluginSummary; entry: RuntimePluginMenuEntry }> = []
-        for (const plugin of props.runtimePlugins ?? []) {
-          if (!plugin.enabled) continue
-          for (const entry of plugin.menuEntries) {
-            visibleItems.push({ plugin, entry })
-          }
-        }
-        visibleItems.sort((a, b) => (a.entry.order ?? 0) - (b.entry.order ?? 0) || a.entry.id.localeCompare(b.entry.id))
         return (
           <div
             className={styles.layerMenuOverlay}
@@ -2520,8 +2680,8 @@ export function LayerPanel(props: {
               style={{ left: pluginMenuPos.x, top: pluginMenuPos.y, minWidth: 188 }}
               onPointerDown={(e) => e.stopPropagation()}
             >
-              {visibleItems.length > 0 ? (
-                visibleItems.map(({ plugin, entry }) => {
+              {visiblePluginMenuItems.length > 0 ? (
+                visiblePluginMenuItems.map(({ plugin, entry }) => {
                   const locked = plugin.status === 'activation_required'
                   const label = resolvePluginText(entry.label, isZh, entry.id)
                   return (
@@ -3102,6 +3262,65 @@ export function LayerPanel(props: {
         onClose={() => setPropsLayer(null)}
         onUpdated={() => props.onRefreshState?.()}
       />
+      {bindWorkdirOpen && (
+        <div
+          className={styles.projectModalBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-label={props.t('project.bindWorkdirTitle')}
+          onPointerDown={() => { if (!bindWorkdirBusy) setBindWorkdirOpen(false) }}
+        >
+          <div
+            className={`${styles.projectModalCard} ${styles.localPathModal}`}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className={styles.projectModalTitle}>
+              {props.t('project.bindWorkdirTitle')}
+            </div>
+            <div className={styles.projectModalDesc}>
+              {props.t('project.bindWorkdirDesc')}
+            </div>
+            <input
+              className={styles.localPathInput}
+              type="text"
+              autoFocus
+              value={bindWorkdirValue}
+              placeholder={props.t('project.bindWorkdirPh')}
+              disabled={bindWorkdirBusy}
+              onChange={(e) => {
+                setBindWorkdirValue(e.target.value)
+                if (bindWorkdirError) setBindWorkdirError(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+                if (e.key === 'Enter' && !bindWorkdirBusy) void submitBindWorkdir()
+                if (e.key === 'Escape' && !bindWorkdirBusy) setBindWorkdirOpen(false)
+              }}
+            />
+            {bindWorkdirError && (
+              <div className={styles.saveStatusError}>{bindWorkdirError}</div>
+            )}
+            <div className={styles.projectModalActions}>
+              <button
+                type="button"
+                className={`${styles.projectModalBtn} ${styles.projectModalBtnGhost}`}
+                disabled={bindWorkdirBusy}
+                onClick={() => setBindWorkdirOpen(false)}
+              >
+                {props.t('multiLayer.cancel')}
+              </button>
+              <button
+                type="button"
+                className={`${styles.projectModalBtn} ${styles.projectModalBtnPrimary}`}
+                disabled={bindWorkdirBusy || !bindWorkdirValue.trim()}
+                onClick={() => void submitBindWorkdir()}
+              >
+                {bindWorkdirBusy ? props.t('project.bindWorkdirLoading') : props.t('project.bindWorkdirConfirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {localPathOpen && (
         <div
           className={styles.projectModalBackdrop}

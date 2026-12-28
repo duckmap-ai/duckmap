@@ -8,8 +8,8 @@
  * See the LICENSE file in the repository root for the full license text.
  */
 /**
- * 附加数据库弹窗：工作区内的 DuckDB / SQLite 只读附加（路径输入 + 工作区浏览 + 只读锁定）。
- * Attach database dialog: read-only attach of a workspace DuckDB / SQLite file (path input + workspace browser + locked read-only).
+ * 附加数据库弹窗：支持「工作区本地 DuckDB / SQLite」与「远程只读 HTTPS .duckdb URL」双模式附加。
+ * Attach database dialog: supports workspace local DuckDB / SQLite files and remote read-only HTTPS .duckdb URLs.
  */
 import type { JSX } from 'react'
 import { useCallback, useEffect, useState } from 'react'
@@ -26,11 +26,14 @@ export interface AttachDatabaseDialogProps {
   sessionId?: string | undefined
   t: StudioT
   onClose: () => void
-  onAttached: (db: CatalogAttachedDatabase) => void
+  onAttached: (db: CatalogAttachedDatabase, warnings?: string[]) => void
 }
 
 export function AttachDatabaseDialog({ sessionId, t, onClose, onAttached }: AttachDatabaseDialogProps): JSX.Element {
+  const [mode, setMode] = useState<'local' | 'remote'>('local')
   const [path, setPath] = useState('')
+  const [url, setUrl] = useState('')
+  const [alias, setAlias] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [browseOpen, setBrowseOpen] = useState(false)
@@ -53,9 +56,9 @@ export function AttachDatabaseDialog({ sessionId, t, onClose, onAttached }: Atta
   }, [sessionId])
 
   useEffect(() => {
-    if (browseOpen) void loadDir(dir)
+    if (mode === 'local' && browseOpen) void loadDir(dir)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [browseOpen])
+  }, [browseOpen, mode])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -68,18 +71,23 @@ export function AttachDatabaseDialog({ sessionId, t, onClose, onAttached }: Atta
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
+  const activeValue = mode === 'remote' ? url.trim() : path.trim()
+
   const submit = async (): Promise<void> => {
-    const target = path.trim()
-    if (!target || busy) return
+    if (!activeValue || busy) return
     setBusy(true)
     setError(null)
     try {
+      const trimmedAlias = alias.trim()
+      const payload = mode === 'remote'
+        ? { url: activeValue, ...(trimmedAlias ? { alias: trimmedAlias } : {}) }
+        : { path: activeValue, ...(trimmedAlias ? { alias: trimmedAlias } : {}) }
       const res = await studioApi.databasesAttach(
         sessionId,
-        { path: target },
-        makeStudioContext('catalog')
+        payload,
+        makeStudioContext('catalog'),
       )
-      if (res.database) onAttached(res.database)
+      if (res.database) onAttached(res.database, res.warnings)
       onClose()
     } catch (err) {
       setError(err instanceof StudioApiError ? err.message : err instanceof Error ? err.message : String(err))
@@ -107,32 +115,91 @@ export function AttachDatabaseDialog({ sessionId, t, onClose, onAttached }: Atta
           <button type="button" className={styles.modalClose} onClick={onClose} aria-label={t('studio.close')}>×</button>
         </div>
         <div className={styles.modalBody}>
-          <div className={styles.dbDialogDesc}>{t('studio.attachDatabaseDesc')}</div>
-          <div className={styles.dbDialogPathRow}>
+          <div className={styles.dbDialogTabs} role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'local'}
+              className={`${styles.dbDialogTab} ${mode === 'local' ? styles.dbDialogTabActive : ''}`}
+              data-attach-db-mode="local"
+              disabled={busy}
+              onClick={() => { setMode('local'); setError(null) }}
+            >
+              {t('studio.attachDbModeLocal')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'remote'}
+              className={`${styles.dbDialogTab} ${mode === 'remote' ? styles.dbDialogTabActive : ''}`}
+              data-attach-db-mode="remote"
+              disabled={busy}
+              onClick={() => { setMode('remote'); setBrowseOpen(false); setError(null) }}
+            >
+              {t('studio.attachDbModeRemote')}
+            </button>
+          </div>
+
+          <div className={styles.dbDialogDesc}>
+            {mode === 'remote' ? t('studio.attachDatabaseRemoteDesc') : t('studio.attachDatabaseDesc')}
+          </div>
+
+          {mode === 'local' ? (
+            <div className={styles.dbDialogPathRow}>
+              <input
+                type="text"
+                className={styles.dbDialogInput}
+                value={path}
+                autoFocus
+                placeholder={t('studio.attachDatabasePathPh')}
+                onChange={(e) => { setPath(e.target.value); setError(null) }}
+                onKeyDown={(e) => { if (e.key === 'Enter') void submit() }}
+                disabled={busy}
+              />
+              <button
+                type="button"
+                className={styles.dbDialogBrowseBtn}
+                onClick={() => setBrowseOpen((v) => !v)}
+                disabled={busy}
+              >
+                {t('studio.browse')}
+              </button>
+            </div>
+          ) : (
+            <div className={styles.dbDialogPathRow}>
+              <input
+                type="url"
+                className={styles.dbDialogInput}
+                value={url}
+                autoFocus
+                placeholder={t('studio.attachDatabaseUrlPh')}
+                data-attach-database-url=""
+                onChange={(e) => { setUrl(e.target.value); setError(null) }}
+                onKeyDown={(e) => { if (e.key === 'Enter') void submit() }}
+                disabled={busy}
+              />
+            </div>
+          )}
+
+          <div className={styles.dbDialogAliasRow}>
             <input
               type="text"
               className={styles.dbDialogInput}
-              value={path}
-              autoFocus
-              placeholder={t('studio.attachDatabasePathPh')}
-              onChange={(e) => { setPath(e.target.value); setError(null) }}
+              value={alias}
+              placeholder={t('studio.attachDatabaseAliasPh')}
+              data-attach-database-alias=""
+              onChange={(e) => { setAlias(e.target.value); setError(null) }}
               onKeyDown={(e) => { if (e.key === 'Enter') void submit() }}
               disabled={busy}
             />
-            <button
-              type="button"
-              className={styles.dbDialogBrowseBtn}
-              onClick={() => setBrowseOpen((v) => !v)}
-              disabled={busy}
-            >
-              {t('studio.browse')}
-            </button>
           </div>
+
           <label className={styles.dbDialogCheck}>
             <input type="checkbox" checked disabled readOnly />
-            <span>{t('studio.readOnly')}</span>
+            <span>{mode === 'remote' ? t('studio.attachDatabaseRemoteHint') : t('studio.readOnly')}</span>
           </label>
-          {browseOpen && (
+
+          {mode === 'local' && browseOpen && (
             <div className={styles.dbDialogBrowser}>
               <div className={styles.dbDialogBrowserHead}>
                 <button type="button" className={styles.dbDialogMiniBtn} onClick={parentDir} disabled={!dir || loading}>←</button>
@@ -171,7 +238,7 @@ export function AttachDatabaseDialog({ sessionId, t, onClose, onAttached }: Atta
           <button
             type="button"
             className={styles.dbDialogPrimaryBtn}
-            disabled={!path.trim() || busy}
+            disabled={!activeValue || busy}
             onClick={() => void submit()}
             data-attach-database-submit=""
           >

@@ -30,7 +30,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve as resolvePath, s
 import type { HostRuntime } from './runtime/host-runtime.js'
 import { defineCoreTool, type CoreToolRegistrar } from './runtime/core-tool.js'
 import type { JsonValue } from './runtime/tool-def.js'
-import { json, jsonError, notFound, readBody } from './http-utils.js'
+import { headerString, json, jsonError, notFound, readBody } from './http-utils.js'
 import { fail, requestLocale, say, sayT } from './i18n.js'
 import { localizedErrorText } from './runtime-error-i18n.js'
 import type { DuckMapLocale } from '@duckmap/shared/locale'
@@ -402,7 +402,7 @@ export function closeHtmlPanesInState(state: WebgisState, id?: string): number {
 }
 
 /** HTTP POST /webgis/html-pane/open：客户端拖入/选择工作区 HTML 文件后注册为分屏窗格。 / HTTP POST /webgis/html-pane/open: register a workspace HTML/media file dragged or selected by client as a split-pane view. */
-export const handleHtmlPaneOpen: RouteHandler = (req, res, _url, _pathname, sessionId, state, api) => {
+export const handleHtmlPaneOpen: RouteHandler = (req, res, url, _pathname, sessionId, state, api) => {
   return void (async () => {
     let raw: string
     try {
@@ -422,7 +422,9 @@ export const handleHtmlPaneOpen: RouteHandler = (req, res, _url, _pathname, sess
       const inputPath = typeof data.path === 'string' ? data.path.trim() : ''
       if (!inputPath) return void fail(req, res, 400, 'PATH_INVALID', '缺少文件路径 path', 'Missing file path (path)')
       const title = typeof data.title === 'string' ? data.title.trim() : undefined
-      const clientCwd = typeof data.clientCwd === 'string' ? data.clientCwd.trim() : undefined
+      const clientCwd = headerString(req, 'x-webgis-cwd')
+        || url.searchParams.get('cwd')?.trim()
+        || (typeof data.clientCwd === 'string' && data.clientCwd.trim() ? data.clientCwd.trim() : undefined)
       const locale = requestLocale(req)
       const target = await resolveHtmlPaneTarget(api.runtime, inputPath, sessionId, clientCwd, locale)
       const { pane, existed } = await openHtmlPaneInState(state, sessionId, target.absRealPath, title, {
