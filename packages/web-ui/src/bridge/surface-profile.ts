@@ -113,6 +113,9 @@ export function detectSurfaceProfile(input: SurfaceDetectInput = {}): SurfacePro
   let mode: SurfaceMode
   if (input.hostKind === 'dsh') {
     mode = 'host-plugin'
+  } else if (input.hostKind === 'desktop') {
+    // Electron 桌面壳虽然 UA 含 Electron，但由专用 Desktop 适配层托管，始终按 desktop 形态处理
+    mode = 'desktop'
   } else if (embedParam === true) {
     mode = 'embedded'
   } else if (embedParam === false) {

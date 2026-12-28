@@ -18,7 +18,7 @@ import type { WebgisLocale, WebgisT } from '../i18n/keys.js'
 import type { DuckmapTheme } from '../theme.js'
 import type { ConnectionState, SurfaceProfile } from './surface-profile.js'
 
-export type ClientHostKind = 'dsh' | 'mcp' | 'studio' | 'standalone'
+export type ClientHostKind = 'dsh' | 'mcp' | 'studio' | 'desktop' | 'standalone'
 
 export interface SendMapToAgentPayload {
   pngBlob: Blob

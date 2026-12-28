@@ -149,7 +149,7 @@ const PLAINTEXT_HTTP_IP_ALLOWLIST = new Map([
   ['packages/core/tests/sqlstudio-services.test.mjs', /^http:\/\/169\.254\.169\.254\b/],
 ])
 
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-spa', '.turbo', 'coverage', '.git'])
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-spa', 'dist-renderer', '.turbo', 'coverage', '.git'])
 const SKIP_REL_DIRS = new Set([
   // DSH 8-chunk 构建输出目录（含 rolldown 压缩第三方产物，等价于 dist/dist-spa；源码/脚本/测试/skills 全量扫描）
   'packages/adapter-dsh/lib',

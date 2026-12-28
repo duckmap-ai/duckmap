@@ -102,6 +102,42 @@ test('detectSurfaceProfile: DSH host-plugin still honors explicit showTopBar=fal
   assert.equal(p.showTopBar, false)
 })
 
+test('detectSurfaceProfile: desktop hostKind keeps Electron userAgent in desktop mode', () => {
+  const electronUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Electron/45.8.2 Safari/537.36'
+  const p = detectSurfaceProfile({
+    hostKind: 'desktop',
+    search: '?session=mcp&lang=zh',
+    href: 'http://127.0.0.1:18920/?session=mcp&lang=zh',
+    isIframe: false,
+    viewportWidth: 1440,
+    hasSaveFilePicker: true,
+    hasClipboard: true,
+    userAgent: electronUA,
+  })
+  assert.equal(p.mode, 'desktop')
+  assert.equal(p.canPopout, false)
+  assert.equal(p.popoutUrl, null)
+  assert.equal(p.canFileSystemPicker, true)
+  assert.equal(p.defaultDrawerDock, 'right')
+  assert.equal(p.exclusiveDrawers, false)
+  assert.equal(p.preferCollapsedLayerPanel, false)
+})
+
+test('detectSurfaceProfile: standalone hostKind on Electron userAgent still detects embedded', () => {
+  const electronUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Electron/45.8.2 Safari/537.36'
+  const p = detectSurfaceProfile({
+    hostKind: 'standalone',
+    search: '',
+    href: 'http://127.0.0.1:18920/',
+    isIframe: false,
+    viewportWidth: 1440,
+    hasSaveFilePicker: true,
+    hasClipboard: true,
+    userAgent: electronUA,
+  })
+  assert.equal(p.mode, 'embedded')
+})
+
 test('buildDesktopPopoutUrl strips embed/compact/topbar while keeping session and theme', () => {
   assert.equal(
     buildDesktopPopoutUrl('http://127.0.0.1:18920/?session=demo&embed=1&compact=1&topbar=0&theme=light'),

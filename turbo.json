@@ -3,7 +3,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "dist-spa/**", "lib/**"]
+      "outputs": ["dist/**", "dist-spa/**", "dist-renderer/**", "lib/**"]
     },
     "typecheck": {
       "dependsOn": ["^build"],

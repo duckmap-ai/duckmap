@@ -15,7 +15,7 @@ asarUnpack:
   - "**/node_modules/@duckdb/**/*"
   - "**/node_modules/duckdb/**/*"
   - "**/*.node"
-  - "**/packages/web-ui/dist-spa/**/*"
+  - "**/packages/adapter-desktop/dist-renderer/**/*"
   - "**/packages/adapter-mcp/dist/**/*"
   - "**/packages/skills/**/*"
 

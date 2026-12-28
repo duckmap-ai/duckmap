@@ -13,7 +13,7 @@
  *   - `dist/preload.cjs`     — sandbox-safe CommonJS preload script
  *   - `dist/duckmap-cli.js`  — bundled zero-Node CLI entry (invoked via ELECTRON_RUN_AS_NODE=1)
  *   - `dist/geo-worker.js`   — isolated worker beside daemon-entry.js
- *   - `spa/`                 — built @duckmap/web-ui/dist-spa
+ *   - `spa/`                 — built @duckmap/adapter-desktop/dist-renderer
  *   - `assets/`              — runtime wasm / worker / css assets from @duckmap/core/assets
  *   - `skills/`              — bundled SKILL.md assets
  *   - `icon.png`             — DuckMap app icon
@@ -101,7 +101,7 @@ function main() {
   const daemonEntry = join(ROOT, 'packages/adapter-desktop/dist/daemon-entry.js')
   const cliEntry = join(ROOT, 'packages/adapter-mcp/dist/duckmap-cli.js')
   const workerEntry = join(ROOT, 'packages/core/dist/geo-worker.js')
-  const spaDir = join(ROOT, 'packages/web-ui/dist-spa')
+  const spaDir = join(ROOT, 'packages/adapter-desktop/dist-renderer')
   const coreAssetsDir = join(ROOT, 'packages/core/assets')
   const skillsDir = join(ROOT, 'packages/adapter-mcp/skills')
   const iconPath = join(ROOT, 'packages/adapter-mcp/icon.png')
@@ -110,7 +110,7 @@ function main() {
   assertExists(daemonEntry, 'adapter-desktop daemon-entry.js')
   assertExists(cliEntry, 'adapter-mcp duckmap-cli.js')
   assertExists(workerEntry, 'core geo-worker.js')
-  assertExists(spaDir, 'web-ui dist-spa')
+  assertExists(spaDir, 'adapter-desktop dist-renderer')
   assertExists(iconPath, 'duckmap icon.png')
 
   const stageDir = join(ROOT, 'packages/adapter-desktop/dist-stage')
