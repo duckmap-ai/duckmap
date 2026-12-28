@@ -99,7 +99,7 @@ test('installDesktopCli writes atomically with 0755 on POSIX and uninstallDeskto
       electronBinaryPath: '/bin/echo',
       cliScriptPath: cli,
       platform: 'darwin',
-      env: { PATH: `${home}/.local/bin:/usr/bin` },
+      env: { PATH: `${join(home, '.local', 'bin')}:/usr/bin` },
       home,
     })
     assert.equal(installed.ok, true)
