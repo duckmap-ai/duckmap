@@ -10,9 +10,23 @@ Connect **Claude Code**, **Claude Desktop**, **Codex CLI**, **Cursor**, **Windsu
 
 ---
 
-## Quick Setup (Local Monorepo Build)
+## Quick Setup
 
-Requires Node.js `^24.15.0 || >=26.13.1`. First build the workspace:
+Requires Node.js `^24.15.0 || >=26.13.1`.
+
+### Install from npm (Recommended)
+
+```bash
+# Run directly with npx
+npx -y duckmap-mcp
+
+# Or install globally (provides both `duckmap-mcp` and `duckmap` CLI)
+npm install -g duckmap-mcp
+```
+
+Use `npx -y duckmap-mcp` as the MCP stdio command (`--profile lite` exposes 16 high-frequency tools instead of all 71).
+
+### Local Monorepo Build
 
 ```bash
 cd /path/to/duckmap
