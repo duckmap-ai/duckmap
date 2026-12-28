@@ -98,8 +98,10 @@ test('installDesktopCli writes atomically with 0755 on POSIX and uninstallDeskto
     const installed = await installDesktopCli({
       electronBinaryPath: '/bin/echo',
       cliScriptPath: cli,
-      platform: 'darwin',
-      env: { PATH: `${join(home, '.local', 'bin')}:/usr/bin` },
+      platform: process.platform,
+      env: process.platform === 'win32'
+        ? { LOCALAPPDATA: join(home, 'AppData', 'Local'), PATH: `${join(home, 'AppData', 'Local', 'DuckMap', 'bin')};C:\\Windows` }
+        : { PATH: `${join(home, '.local', 'bin')}:/usr/bin` },
       home,
     })
     assert.equal(installed.ok, true)
@@ -110,7 +112,11 @@ test('installDesktopCli writes atomically with 0755 on POSIX and uninstallDeskto
       assert.equal(mode, 0o755)
     }
 
-    const removed = await uninstallDesktopCli({ platform: 'darwin', home })
+    const removed = await uninstallDesktopCli({
+      platform: process.platform,
+      env: process.platform === 'win32' ? { LOCALAPPDATA: join(home, 'AppData', 'Local') } : undefined,
+      home,
+    })
     assert.equal(removed.ok, true)
     assert.equal(removed.removed, true)
     assert.equal(existsSync(installed.installedPath), false)
