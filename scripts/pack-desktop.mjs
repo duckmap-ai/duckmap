@@ -230,23 +230,15 @@ mac:
   icon: icon.png
   category: public.app-category.productivity
   target:
-    - target: dmg
-      arch:
-        - arm64
-        - x64
-    - target: zip
-      arch:
-        - arm64
-        - x64
+    - dmg
+    - zip
   hardenedRuntime: true
   gatekeeperAssess: false
 
 win:
   icon: icon.png
   target:
-    - target: nsis
-      arch:
-        - x64
+    - nsis
 
 nsis:
   oneClick: false
@@ -256,12 +248,8 @@ nsis:
 linux:
   icon: icon.png
   target:
-    - target: AppImage
-      arch:
-        - x64
-    - target: deb
-      arch:
-        - x64
+    - AppImage
+    - deb
   category: Science
   maintainer: DuckMap Contributors <support@duckmap.app>
 `

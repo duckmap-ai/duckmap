@@ -44,7 +44,10 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build, typecheck, and check purity
-        run: pnpm run build && pnpm run typecheck && pnpm run check:purity
+        run: |
+          pnpm --filter @duckmap/adapter-desktop... --filter @duckmap/web-ui build
+          pnpm --filter @duckmap/adapter-desktop... --filter @duckmap/web-ui typecheck
+          pnpm run check:purity
 
       - name: Run desktop shell unit tests
         run: pnpm --filter @duckmap/adapter-desktop test

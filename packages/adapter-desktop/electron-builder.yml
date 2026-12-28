@@ -36,22 +36,14 @@ fileAssociations:
 mac:
   category: public.app-category.productivity
   target:
-    - target: dmg
-      arch:
-        - arm64
-        - x64
-    - target: zip
-      arch:
-        - arm64
-        - x64
+    - dmg
+    - zip
   hardenedRuntime: true
   gatekeeperAssess: false
 
 win:
   target:
-    - target: nsis
-      arch:
-        - x64
+    - nsis
 
 nsis:
   oneClick: false
@@ -60,11 +52,7 @@ nsis:
 
 linux:
   target:
-    - target: AppImage
-      arch:
-        - x64
-    - target: deb
-      arch:
-        - x64
+    - AppImage
+    - deb
   category: Science
   maintainer: DuckMap Contributors <support@duckmap.app>
