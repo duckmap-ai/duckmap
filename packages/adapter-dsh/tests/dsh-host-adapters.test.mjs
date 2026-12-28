@@ -15,6 +15,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   adaptCoreToolForDsh,
+  compileDshParametersToJsonSchema,
+  compileDshToolDefinition,
+  compileDshValueSchemaToJsonSchema,
   convertCoreToolToDshDefinition,
   createDshToolWrapper,
   createWebgisToolGuard,
@@ -139,6 +142,39 @@ test('dsh-tool-adapter converts parameters, output.schema, image blocks, timeout
   assert.deepEqual(imgFallbackDef.output.render({}, {}), [
     { type: 'text', text: '[image unavailable]' },
   ])
+  // Without defineToolFn, adaptCoreToolForDsh compiles directly to raw JSON Schema accepted by dsh-tools
+  assert.deepEqual(imgFallbackDef.parameters, { type: 'object', properties: {} })
+  assert.deepEqual(imgFallbackDef.output.schema, {})
+
+  // Full schema compilation matches dsh-tools parameterSchemaSpecToJsonSchema + valueSchemaSpecToJsonSchema
+  const compiled = compileDshToolDefinition(def)
+  assert.equal(compiled.parameters.type, 'object')
+  assert.deepEqual(compiled.parameters.required, ['title'])
+  assert.equal(compiled.parameters.properties.title.type, 'string')
+  assert.equal('required' in compiled.parameters.properties.title, false)
+  assert.deepEqual(compiled.parameters.properties.options.properties.meta, {})
+  assert.equal(compiled.output.schema.type, 'object')
+  assert.equal(compiled.output.schema.additionalProperties, false)
+  assert.deepEqual(compiled.output.schema.required, ['ok'])
+  assert.deepEqual(compiled.output.schema.properties.ok, { type: 'boolean' })
+
+  assert.deepEqual(
+    compileDshParametersToJsonSchema({
+      a: { type: 'json', required: true, description: 'any json' },
+      b: { type: 'number', required: false },
+    }),
+    {
+      type: 'object',
+      properties: {
+        a: { description: 'any json' },
+        b: { type: 'number' },
+      },
+      required: ['a'],
+    },
+  )
+  assert.deepEqual(compileDshValueSchemaToJsonSchema({ type: 'json', description: 'freeform' }), {
+    description: 'freeform',
+  })
 })
 
 // ============================================================================

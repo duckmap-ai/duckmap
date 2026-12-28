@@ -108,6 +108,32 @@ test('Host Cordis plugin exports DSH 0.3 contract and normalizes config', () => 
   const custom = Config({ baseTileUrl: 'https://tiles.example.com/{z}/{x}/{y}.png', referenceOnImport: false })
   assert.equal(custom.baseTileUrl, 'https://tiles.example.com/{z}/{x}/{y}.png')
   assert.equal(custom.referenceOnImport, false)
+
+  // Blank baseTileUrl falls back to default instead of overwriting with whitespace
+  const blankUrl = normalizeDshPluginConfig({ baseTileUrl: '   ' })
+  assert.equal(blankUrl.baseTileUrl, normalized.baseTileUrl)
+
+  // Standard Schema v1 contract required by Cordis 4.2.x (DSH 0.3.0-rc.5) & 4.3.x (DSH 0.4.0-rc.1)
+  const std = Config['~standard']
+  assert.ok(std && typeof std === 'object', 'Config["~standard"] must be defined')
+  assert.equal(std.version, 1)
+  assert.equal(std.vendor, 'duckmap')
+  assert.equal(typeof std.validate, 'function')
+
+  const validDefault = std.validate(undefined)
+  assert.equal('issues' in validDefault, false)
+  assert.equal(validDefault.value.referenceOnImport, true)
+  assert.equal(validDefault.value.baseTileUrl, normalized.baseTileUrl)
+
+  const validCustom = std.validate({ baseTileUrl: 'https://tiles.example.com/{z}/{x}/{y}.png', referenceOnImport: false })
+  assert.equal('issues' in validCustom, false)
+  assert.equal(validCustom.value.baseTileUrl, 'https://tiles.example.com/{z}/{x}/{y}.png')
+  assert.equal(validCustom.value.referenceOnImport, false)
+
+  const invalidScalar = std.validate('invalid')
+  assert.ok(Array.isArray(invalidScalar.issues) && invalidScalar.issues.length > 0)
+  const invalidArray = std.validate(['invalid'])
+  assert.ok(Array.isArray(invalidArray.issues) && invalidArray.issues.length > 0)
 })
 
 test('createDshVisionProvider caches resolveModelInfo and delegates ctx.llm.stream', async () => {

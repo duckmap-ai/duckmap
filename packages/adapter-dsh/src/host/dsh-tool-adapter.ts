@@ -219,14 +219,180 @@ export function convertCoreToolToDshDefinition<
   return def
 }
 
-/** 将单个 CoreToolSpec 适配为 DSH 工具（传入宿主 defineTool 时自动封装，未传入时返回标准定义对象）。 */
+export interface DshRegisteredToolDefinition<
+  TArgs extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+> {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+  output: {
+    schema: Record<string, unknown>
+    render: (args: TArgs, result: TResult) => DshContentBlock[]
+  }
+  timeoutMs?: number
+  isConcurrencySafe?: (args: TArgs) => boolean
+  execute: (args: TArgs, exec: DshToolExecContextLike) => Promise<TResult> | TResult
+}
+
+const RAW_JSON_SCHEMA_ANNOTATION_KEYS = ['description', 'title', 'default', 'examples'] as const
+const RAW_JSON_SCHEMA_SCALAR_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'null'])
+
+function copySchemaAnnotations(
+  source: Record<string, unknown>,
+  target: Record<string, unknown>,
+): void {
+  for (const key of RAW_JSON_SCHEMA_ANNOTATION_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
+      target[key] = source[key]
+    }
+  }
+}
+
+/**
+ * 将 DSH 工具作者 DSL 的值 Schema 编译为 `@deepseek-ai/dsh-tools`（0.3.x & 0.4.x）
+ * `assertSupportedJsonSchema` 接受的标准受限 Raw JSON Schema：
+ * - `type: 'json'` 编译为无约束的 annotation-only schema（`{}`）；
+ * - `object.properties` 中每个子字段的 `required: true` 提升为父对象 `required: string[]`，并移除非法布尔 `required`；
+ * - 递归处理嵌套 `object` / `array` / `oneOf` 与标量 `enum` / `const`。
+ */
+export function compileDshValueSchemaToJsonSchema(
+  schema?: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    return {}
+  }
+
+  const out: Record<string, unknown> = {}
+  copySchemaAnnotations(schema, out)
+
+  if (Array.isArray(schema.oneOf)) {
+    out.oneOf = schema.oneOf.map((branch) =>
+      compileDshValueSchemaToJsonSchema(branch as Record<string, unknown>),
+    )
+    return out
+  }
+
+  const rawType = schema.type
+  if (rawType === undefined || rawType === 'json') {
+    return out
+  }
+
+  if (rawType === 'object') {
+    out.type = 'object'
+    if (typeof schema.additionalProperties === 'boolean') {
+      out.additionalProperties = schema.additionalProperties
+    }
+    const rawProps = schema.properties
+    if (rawProps && typeof rawProps === 'object' && !Array.isArray(rawProps)) {
+      const compiledProps: Record<string, unknown> = {}
+      const requiredSet = new Set<string>()
+      if (Array.isArray(schema.required)) {
+        for (const item of schema.required) {
+          if (typeof item === 'string') requiredSet.add(item)
+        }
+      }
+      for (const [key, propVal] of Object.entries(rawProps as Record<string, unknown>)) {
+        const propObj =
+          propVal && typeof propVal === 'object' && !Array.isArray(propVal)
+            ? (propVal as Record<string, unknown>)
+            : {}
+        if (propObj.required === true) {
+          requiredSet.add(key)
+        }
+        compiledProps[key] = compileDshValueSchemaToJsonSchema(propObj)
+      }
+      out.properties = compiledProps
+      const required = [...requiredSet].filter((k) => Object.prototype.hasOwnProperty.call(compiledProps, k))
+      if (required.length > 0) {
+        out.required = required
+      }
+    }
+    return out
+  }
+
+  if (rawType === 'array') {
+    out.type = 'array'
+    if (schema.items && typeof schema.items === 'object' && !Array.isArray(schema.items)) {
+      out.items = compileDshValueSchemaToJsonSchema(schema.items as Record<string, unknown>)
+    }
+    return out
+  }
+
+  if (typeof rawType === 'string' && RAW_JSON_SCHEMA_SCALAR_TYPES.has(rawType)) {
+    out.type = rawType
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+      out.enum = [...schema.enum]
+    }
+    if (Object.prototype.hasOwnProperty.call(schema, 'const') && schema.const !== undefined) {
+      out.const = schema.const
+    }
+    return out
+  }
+
+  // 兜底：未知类型退化为无约束 JSON Schema，避免注册期被 assertSupportedJsonSchema 拒收
+  return out
+}
+
+/**
+ * 将作者 DSL 参数映射（`Record<string, DshToolParamSchema>`）编译为标准对象根 Raw JSON Schema
+ * （`{ type: 'object', properties: {...}, required?: [...] }`），对齐 `dsh-tools` `parameterSchemaSpecToJsonSchema`。
+ */
+export function compileDshParametersToJsonSchema(
+  params?: Record<string, DshToolParamSchema>,
+): Record<string, unknown> {
+  const properties: Record<string, unknown> = {}
+  const required: string[] = []
+  if (params && typeof params === 'object' && !Array.isArray(params)) {
+    for (const [key, schema] of Object.entries(params)) {
+      if (schema && typeof schema === 'object' && schema.required === true) {
+        required.push(key)
+      }
+      properties[key] = compileDshValueSchemaToJsonSchema(schema as unknown as Record<string, unknown>)
+    }
+  }
+  return {
+    type: 'object',
+    properties,
+    ...(required.length > 0 ? { required } : {}),
+  }
+}
+
+/**
+ * 将作者 DSL `DshToolDefinition` 编译为可直接传入 `ctx.tools.register(...)` 的注册就绪定义
+ * （零 `@deepseek-ai/dsh-tools` 硬依赖，兼容 DSH 0.3.0-rc.5 与 0.4.0-rc.1 `assertToolDefinition`）。
+ */
+export function compileDshToolDefinition<
+  TArgs extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(def: DshToolDefinition<TArgs, TResult>): DshRegisteredToolDefinition<TArgs, TResult> {
+  const compiled: DshRegisteredToolDefinition<TArgs, TResult> = {
+    name: def.name,
+    description: def.description,
+    parameters: compileDshParametersToJsonSchema(def.parameters),
+    output: {
+      schema: compileDshValueSchemaToJsonSchema(def.output.schema),
+      render: def.output.render,
+    },
+    execute: def.execute,
+  }
+  if (def.timeoutMs !== undefined) {
+    compiled.timeoutMs = def.timeoutMs
+  }
+  if (def.isConcurrencySafe !== undefined) {
+    compiled.isConcurrencySafe = def.isConcurrencySafe
+  }
+  return compiled
+}
+
+/** 将单个 CoreToolSpec 适配为 DSH 工具（传入宿主 defineTool 时交由宿主编译，未传入时本地编译为 Raw JSON Schema 注册形态）。 */
 export function adaptCoreToolForDsh(
   spec: CoreToolSpec<any, any>,
   defineToolFn?: DshDefineToolFn,
   opts: DshToolAdapterOptions = {},
 ): unknown {
   const def = convertCoreToolToDshDefinition(spec, opts)
-  return defineToolFn ? defineToolFn(def) : def
+  return defineToolFn ? defineToolFn(def) : compileDshToolDefinition(def)
 }
 
 /** 构造可直接注入 `mountDuckMapOnDsh(..., { wrapTool })` 的工具包装器工厂。 */

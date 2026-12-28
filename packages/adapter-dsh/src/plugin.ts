@@ -123,21 +123,62 @@ const VISION_SETTINGS_SCHEMA_SPEC = {
   },
 } as const
 
+export interface StandardSchemaV1Issue {
+  readonly message: string
+  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>
+}
+
+export type StandardSchemaV1Result<Output> =
+  | { readonly value: Output; readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<StandardSchemaV1Issue> }
+
+export interface StandardSchemaV1Props<Input = unknown, Output = Input> {
+  readonly version: 1
+  readonly vendor: string
+  readonly validate: (value: unknown) => StandardSchemaV1Result<Output>
+  readonly types?: { readonly input: Input; readonly output: Output }
+}
+
 /** 规范化 DSH 插件配置（同时可作为 Cordis Config normalizer 导出）。 */
 export function normalizeDshPluginConfig(raw?: Partial<DshPluginConfig>): DshPluginConfig {
+  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const baseTileUrl =
+    typeof input.baseTileUrl === 'string' && input.baseTileUrl.trim().length > 0
+      ? input.baseTileUrl.trim()
+      : AMAP_VEC_TILES
   return {
-    baseTileUrl: raw?.baseTileUrl?.trim() || AMAP_VEC_TILES,
-    referenceOnImport: raw?.referenceOnImport !== false,
-    ...(raw ?? {}),
+    ...input,
+    baseTileUrl,
+    referenceOnImport: input.referenceOnImport !== false,
   }
 }
 
-/** Cordis 插件配置声明（零 `@deepseek-ai/schemastery` 硬依赖）。 */
+/**
+ * Cordis 插件配置声明（实现 Standard Schema v1 `~standard.validate` 契约，零 `@deepseek-ai/schemastery` 硬依赖）。
+ * - 兼容 Cordis 4.2.x（DSH 0.3.0-rc.5）与 Cordis 4.3.x（DSH 0.4.0-rc.1）的 `resolveConfig`
+ *   及 `cordis-plugin-loader` 的 `schema?.['~standard'].vendor` 判定；
+ * - 刻意不暴露 `toJSON`，确保 `dsh-settings` `SettingsForms` 跳过自动表单生成，由 DuckMap 原生设置卡片承接。
+ */
 export const Config = Object.assign(normalizeDshPluginConfig, {
   default: {
     baseTileUrl: AMAP_VEC_TILES,
     referenceOnImport: true,
   } as DshPluginConfig,
+  '~standard': {
+    version: 1 as const,
+    vendor: 'duckmap',
+    validate(value: unknown): StandardSchemaV1Result<DshPluginConfig> {
+      if (value === undefined || value === null) {
+        return { value: normalizeDshPluginConfig(undefined) }
+      }
+      if (typeof value !== 'object' || Array.isArray(value)) {
+        return {
+          issues: [{ message: 'dsh-duckmap plugin config must be a plain object' }],
+        }
+      }
+      return { value: normalizeDshPluginConfig(value as Partial<DshPluginConfig>) }
+    },
+  } satisfies StandardSchemaV1Props<Partial<DshPluginConfig> | undefined, DshPluginConfig>,
 })
 
 const MAX_MODEL_CAP_CACHE = 256
