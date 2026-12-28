@@ -316,6 +316,10 @@ export interface LegendOverlayDrawOpts {
   rows: readonly LegendDisplayRow[]
   corner: LegendCorner
   t?: WebgisT
+  /** 覆盖图例标题（缺省取 t('legend.title') 或「图例」）。 / Override legend title (defaults to t('legend.title') or fallback). */
+  title?: string
+  /** 限制绘制区域（缺省整张画布；用于对比导出左右独立图例）。 / Restrict drawing viewport (defaults to full canvas; used for per-side compare legends). */
+  viewportRect?: { x: number; y: number; w: number; h: number }
   /** 1 CSS px 对应的输出像素（快速导出 = devicePixelRatio）。 / Output pixels per CSS px (quick export = devicePixelRatio). */
   scale?: number
 }
@@ -335,15 +339,17 @@ export function drawLegendOverlayOnCanvas(
 ): void {
   if (opts.rows.length === 0) return
   const scale = opts.scale && opts.scale > 0 ? opts.scale : 1
+  const vr = opts.viewportRect ?? { x: 0, y: 0, w: canvasW, h: canvasH }
+  const title = opts.title ?? (opts.t ? opts.t('legend.title') : '图例')
   const fs = LEGEND_BASE_FONT_PX * scale
   const pad = Math.round(10 * scale)
   const margin = Math.round(12 * scale)
   const headerH = Math.round(22 * scale)
   const normalRowH = Math.round(20 * scale)
   const compactRowH = Math.round(16 * scale)
-  const maxPanelW = Math.min(Math.round(320 * scale), Math.max(fs * 10, Math.floor(canvasW * 0.46)))
+  const maxPanelW = Math.min(Math.round(320 * scale), Math.max(fs * 10, Math.floor(vr.w * 0.46)))
   const innerMaxW = Math.max(fs * 4, maxPanelW - pad * 2)
-  const maxPanelH = Math.max(headerH + pad * 2 + compactRowH, Math.floor(canvasH * 0.62))
+  const maxPanelH = Math.max(headerH + pad * 2 + compactRowH, Math.floor(vr.h * 0.62))
   const maxContentH = Math.max(0, maxPanelH - pad * 2 - headerH)
 
   let rowH = normalRowH
@@ -372,16 +378,16 @@ export function drawLegendOverlayOnCanvas(
   ctx.font = `${Math.round(fs)}px ${LEGEND_SANS}`
   let needed = 0
   for (const row of shown) needed = Math.max(needed, measure(row) + pad * 2 + Math.round(4 * scale))
-  const titleW = Math.round(ctx.measureText(opts.t ? opts.t('legend.title') : '图例').width) + pad * 2
+  const titleW = Math.round(ctx.measureText(title).width) + pad * 2
   const panelW = Math.min(maxPanelW, Math.max(Math.min(maxPanelW, fs * 10), needed, titleW))
   const panelH = pad * 2 + headerH + shown.length * rowH + Math.round(2 * scale)
 
   let px: number
   let py: number
-  if (opts.corner === 'top-right') { px = canvasW - margin - panelW; py = margin }
-  else if (opts.corner === 'bottom-right') { px = canvasW - margin - panelW; py = canvasH - margin - panelH }
-  else if (opts.corner === 'bottom-left') { px = margin; py = canvasH - margin - panelH }
-  else { px = margin; py = margin }
+  if (opts.corner === 'top-right') { px = vr.x + vr.w - margin - panelW; py = vr.y + margin }
+  else if (opts.corner === 'bottom-right') { px = vr.x + vr.w - margin - panelW; py = vr.y + vr.h - margin - panelH }
+  else if (opts.corner === 'bottom-left') { px = vr.x + margin; py = vr.y + vr.h - margin - panelH }
+  else { px = vr.x + margin; py = vr.y + margin }
 
   // 面板背景 / Panel background.
   ctx.save()
@@ -402,7 +408,7 @@ export function drawLegendOverlayOnCanvas(
   ctx.font = `700 ${Math.round(fs)}px ${LEGEND_SANS}`
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
-  ctx.fillText(fitLegendText(ctx, opts.t ? opts.t('legend.title') : '图例', panelW - pad * 2), px + pad, py + pad + headerH / 2)
+  ctx.fillText(fitLegendText(ctx, title, panelW - pad * 2), px + pad, py + pad + headerH / 2)
   ctx.fillStyle = 'rgba(15,23,42,0.12)'
   ctx.fillRect(px + pad, py + pad + headerH - Math.max(1, scale * 0.5), panelW - pad * 2, Math.max(1, scale * 0.5))
 

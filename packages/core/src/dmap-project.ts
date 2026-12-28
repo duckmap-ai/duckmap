@@ -64,8 +64,9 @@ import { coincidentStatsOf, isPurePointCollection } from '@duckmap/shared/coinci
 import { colorForSublayerId } from '@duckmap/shared/tile-style'
 import { upsertService, type OverlayService } from '@duckmap/shared/webgis-services'
 import { appendLayer, makeResultLayer, makeTileLayer, normalizeFC, RESULT_COLORS, type GisLayer, type LayerReloadSource } from './geo-processing.js'
-import { buildGeomExpr, DUCK_RID, geometryRowsToGeoJSON, getDuckDb, quoteIdent, rowsToGeoJSON } from './duckdb.js'
-import { inspectSource, isRegistryFormat, loadSelectedLayers } from './formats/registry.js'
+import { buildGeomExpr, DUCK_RID, geometryRowsToGeoJSON, getDuckDb, quoteIdent, rowsToGeoJSON, type DuckGeomSpec } from './duckdb.js'
+import type { GeomFamily } from './duckdb/sampling.js'
+import { inspectSource, isRegistryExt, isRegistryFormat, loadSelectedLayers } from './formats/registry.js'
 import type { FormatId } from './formats/types.js'
 import { loadCsvTextAsync, loadDataset, parseShapefileBuffer } from './dataset-load.js'
 import { attachTileLayerRef, registerTileArchive, vectorSublayersFromMetadata, type RegisteredTileArchive } from './tiles/archive-manager.js'
@@ -1650,6 +1651,11 @@ export async function saveDmapProjectToWorkspace(
 
 /* ---------------- 解析与导入（`.dmap` / `.dmapkg` / 标准 MapLibre Style v8） ---------------- */
 
+export interface DeferredVectorSource {
+  absPath: string
+  layerName?: string
+}
+
 export interface ParsedDmapLayer {
   meta: DuckMapLayerMeta
   dataset: DuckMapDatasetRef
@@ -1658,6 +1664,8 @@ export interface ParsedDmapLayer {
   resolvedTilePath?: string
   /** 外部来源绝对路径（若有）。 */
   resolvedSourcePath?: string
+  /** 延迟到 apply 阶段经 DuckDB 管道加载并直接移交 duckTable 所有权的外部矢量文件（避免 parse-only 产生孤儿表，同时保留全量 DuckDB 内存表）。 */
+  deferredVectorSource?: DeferredVectorSource
 }
 
 export interface ParsedDmapProject {
@@ -1682,19 +1690,92 @@ export interface ParsedDmapProject {
 }
 
 
+interface AppliedExternalVector {
+  geojson: FeatureCollection
+  duckTable?: string
+  duckGeom?: DuckGeomSpec
+  totalCount: number
+  fullBbox?: BBox | null
+  families?: GeomFamily[]
+  materialized: boolean
+}
+
+function shouldDeferExternalVector(absPath: string): boolean {
+  const ext = extname(absPath).toLowerCase().replace(/^\./, '')
+  if (!ext || ext === 'geojson' || ext === 'json' || ext === 'csv' || ext === 'tsv' || ext === 'zip' || ext === 'shp') {
+    return false
+  }
+  if (ext === 'mbtiles' || ext === 'pmtiles') return false
+  return isRegistryExt(ext)
+}
+
+/**
+ * apply 阶段加载外部矢量文件并直接移交 duckTable 所有权给目标图层（Plan A）：
+ * - 不在 parse 阶段提前建表，杜绝 parse-only / 重复打开产生孤儿表；
+ * - 超过阈值的大文件保留完整 DuckDB 内存表（duckTable / duckGeom / duckCoords / fullBbox / totalCount），
+ *   避免降级成仅抽样 GeoJSON 或二次建表。
+ */
+async function loadExternalVectorForApply(absPath: string, targetLayerName?: string): Promise<AppliedExternalVector | null> {
+  if (!existsSync(absPath)) return null
+  const engine = getDuckDb()
+  try {
+    const { inspect } = await inspectSource(engine, absPath, {
+      persistPlan: false,
+      fileName: basename(absPath),
+      displayPath: absPath,
+      sourceKind: 'local',
+    })
+    if (isRegistryFormat(inspect.format) && inspect.kind === 'vector-layers') {
+      const target = targetLayerName
+        ? inspect.layers.find((l) => l.name === targetLayerName) ?? inspect.layers[0]
+        : inspect.layers[0]
+      if (target) {
+        const loaded = await loadSelectedLayers(
+          engine,
+          { inspect, realPath: inspect.sourcePath, fileName: inspect.fileName, displayPath: absPath },
+          { layers: [target.name] },
+        )
+        const first = loaded.layers[0]
+        for (let i = 1; i < loaded.layers.length; i++) {
+          const extra = loaded.layers[i]
+          if (extra && extra.kind === 'vector' && extra.data.duckTable) {
+            await engine.dropTable(extra.data.duckTable).catch(() => {})
+          }
+        }
+        if (first && first.kind === 'vector') {
+          return {
+            geojson: first.data.geojson,
+            ...(first.data.duckTable ? { duckTable: first.data.duckTable } : {}),
+            ...(first.data.duckGeom ? { duckGeom: first.data.duckGeom } : {}),
+            totalCount: first.data.totalCount,
+            ...(first.data.fullBbox ? { fullBbox: first.data.fullBbox } : {}),
+            ...(first.data.families ? { families: first.data.families } : {}),
+            materialized: first.data.materialized,
+          }
+        }
+      }
+    }
+  } catch {
+    // 返回 null 由调用方按既有兜底提示处理
+  }
+  return null
+}
+
 async function loadExternalVectorFile(absPath: string, targetLayerName?: string): Promise<FeatureCollection | null> {
   if (!existsSync(absPath)) return null
   const ext = extname(absPath).toLowerCase()
-  const buf = await readFile(absPath)
   if (ext === '.geojson' || ext === '.json') {
+    const buf = await readFile(absPath)
     const parsed = JSON.parse(stripBom(buf.toString('utf8'))) as unknown
     return normalizeFC(parsed as FeatureCollection)
   }
   if (ext === '.csv' || ext === '.tsv') {
+    const buf = await readFile(absPath)
     const res = await loadCsvTextAsync(buf.toString('utf8'))
     return normalizeFC(res.geojson)
   }
   if (ext === '.zip' || ext === '.shp') {
+    const buf = await readFile(absPath)
     const gj = await parseShapefileBuffer(buf, ext === '.zip' ? 'zip' : 'shp')
     return normalizeFC(gj)
   }
@@ -1716,13 +1797,23 @@ async function loadExternalVectorFile(absPath: string, targetLayerName?: string)
           { inspect, realPath: inspect.sourcePath, fileName: inspect.fileName, displayPath: absPath },
           { layers: [target.name] },
         )
-        const first = loaded.layers[0]
-        if (first && first.kind === 'vector') return first.data.geojson
+        try {
+          const first = loaded.layers[0]
+          if (first && first.kind === 'vector') return first.data.geojson
+        } finally {
+          for (const lr of loaded.layers) {
+            if (lr.kind === 'vector' && lr.data.duckTable) {
+              await engine.dropTable(lr.data.duckTable).catch(() => {})
+            }
+          }
+        }
       }
     }
   } catch {
     // fallback below
   }
+  // 仅对 JSON 类文本文件兜底走 loadDataset，避免二进制大数据文件（.geoparquet/.parquet/.gpkg/.fgb 等）被整文件 utf8 读入堆
+  if (ext !== '.geojson' && ext !== '.json') return null
   try {
     const ds = await loadDataset(absPath)
     return normalizeFC(ds.geojson)
@@ -1897,6 +1988,7 @@ async function parseDmapDocument(
     let fc: FeatureCollection = { type: 'FeatureCollection', features: [] }
     let resolvedTilePath: string | undefined
     let resolvedSourcePath: string | undefined
+    let deferredVectorSource: DeferredVectorSource | undefined
 
     if (ds.kind === 'inline' || ds.kind === 'memory-placeholder') {
       if (src?.type === 'geojson' && src.data && typeof src.data === 'object') {
@@ -1921,13 +2013,20 @@ async function parseDmapDocument(
       }
       if (abs && existsSync(abs)) {
         resolvedSourcePath = abs
-        const loaded = await loadExternalVectorFile(abs, ds.layerName)
-        if (loaded) fc = loaded
-        else {
+        if (shouldDeferExternalVector(abs)) {
+          deferredVectorSource = { absPath: abs, ...(ds.layerName ? { layerName: ds.layerName } : {}) }
           if (src?.type === 'geojson' && src.data && typeof src.data === 'object') {
             fc = normalizeFC(src.data as FeatureCollection)
-          } else {
-            notices.push(`图层「${lMeta.name}」外部文件解析失败：${ds.path}`)
+          }
+        } else {
+          const loaded = await loadExternalVectorFile(abs, ds.layerName)
+          if (loaded) fc = loaded
+          else {
+            if (src?.type === 'geojson' && src.data && typeof src.data === 'object') {
+              fc = normalizeFC(src.data as FeatureCollection)
+            } else {
+              notices.push(`图层「${lMeta.name}」外部文件解析失败：${ds.path}`)
+            }
           }
         }
       } else {
@@ -1945,10 +2044,17 @@ async function parseDmapDocument(
         else if (opts.extractedDir) abs = resolvePackagedAbs(ds.packagedPath, opts)
         if (abs && existsSync(abs)) {
           resolvedSourcePath = abs
-          const loaded = await loadExternalVectorFile(abs, lMeta.name)
-          if (loaded) fc = loaded
-          else if (src?.type === 'geojson' && src.data && typeof src.data === 'object') {
-            fc = normalizeFC(src.data as FeatureCollection)
+          if (shouldDeferExternalVector(abs)) {
+            deferredVectorSource = { absPath: abs, ...(lMeta.name ? { layerName: lMeta.name } : {}) }
+            if (src?.type === 'geojson' && src.data && typeof src.data === 'object') {
+              fc = normalizeFC(src.data as FeatureCollection)
+            }
+          } else {
+            const loaded = await loadExternalVectorFile(abs, lMeta.name)
+            if (loaded) fc = loaded
+            else if (src?.type === 'geojson' && src.data && typeof src.data === 'object') {
+              fc = normalizeFC(src.data as FeatureCollection)
+            }
           }
         } else if (src?.type === 'geojson' && src.data && typeof src.data === 'object') {
           fc = normalizeFC(src.data as FeatureCollection)
@@ -1978,6 +2084,7 @@ async function parseDmapDocument(
       geojson: fc,
       ...(resolvedTilePath ? { resolvedTilePath } : {}),
       ...(resolvedSourcePath ? { resolvedSourcePath } : {}),
+      ...(deferredVectorSource ? { deferredVectorSource } : {}),
     })
   }
 
@@ -2512,95 +2619,138 @@ export async function applyDmapProjectToState(
       continue
     }
 
-    // 矢量图层
-    const bigIngested = deps.ingestBig && item.geojson.features.length > 0
+    // 矢量图层（Plan A：延迟外部大数据文件在此直接加载并移交 duckTable 所有权，避免 parse 孤儿表与重复抽样）
+    let appliedExternal: AppliedExternalVector | null = null
+    if (item.deferredVectorSource) {
+      appliedExternal = await loadExternalVectorForApply(
+        item.deferredVectorSource.absPath,
+        item.deferredVectorSource.layerName,
+      )
+      if (!appliedExternal && item.geojson.features.length === 0) {
+        const displayPath = ds.kind === 'file' ? ds.path : ds.kind === 'db' ? (ds.packagedPath ?? ds.table) : item.deferredVectorSource.absPath
+        parsed.notices.push(`图层「${m.name}」外部文件解析失败：${displayPath}`)
+      }
+    }
+    const bigIngested = !appliedExternal && deps.ingestBig && item.geojson.features.length > 0
       ? await deps.ingestBig(item.geojson)
       : null
-    const finalFc = bigIngested ? bigIngested.geojson : item.geojson
-    // 显式传入持久化的聚合开关（false 也要覆盖自动检测）：保存/另开工程不得把单一符号样式又自动聚合。
-    // 旧文件未记录 cluster 时按 false 还原（自动检测只用于新建图层，不用于恢复用户已保存的样式）。
-    // Pass the persisted cluster toggle explicitly (even false overrides auto-detection): reopening a saved project must not re-cluster
-    // a single-symbol layer. Older files without cluster restore as false (auto-detection is creation-time only, never on project restore).
-    const restoredCluster = typeof m.cluster === 'boolean' ? m.cluster : false
-    const layer = makeResultLayer({
-      id: allocId(),
-      name: m.name,
-      geojson: finalFc,
-      source: 'project',
-      color: m.color || '#3b82f6',
-      cluster: restoredCluster,
-    })
-    if (bigIngested) {
-      layer.duckTable = bigIngested.duckTable
-      layer.duckGeom = bigIngested.duckGeom
-      layer.totalCount = bigIngested.totalCount
-      layer.materialized = false
-      layer.dataFormat = 'arrow'
-      if (bigIngested.fullBbox) layer.bbox = bigIngested.fullBbox
-    } else {
-      if (m.totalCount !== undefined && m.totalCount > finalFc.features.length) {
-        layer.totalCount = m.totalCount
+    let ownedDuckTable: string | undefined = appliedExternal?.duckTable ?? bigIngested?.duckTable
+    try {
+      const finalFc = appliedExternal ? appliedExternal.geojson : (bigIngested ? bigIngested.geojson : item.geojson)
+      // 显式传入持久化的聚合开关（false 也要覆盖自动检测）：保存/另开工程不得把单一符号样式又自动聚合。
+      // 旧文件未记录 cluster 时按 false 还原（自动检测只用于新建图层，不用于恢复用户已保存的样式）。
+      // Pass the persisted cluster toggle explicitly (even false overrides auto-detection): reopening a saved project must not re-cluster
+      // a single-symbol layer. Older files without cluster restore as false (auto-detection is creation-time only, never on project restore).
+      const restoredCluster = typeof m.cluster === 'boolean' ? m.cluster : false
+      const layer = makeResultLayer({
+        id: allocId(),
+        name: m.name,
+        geojson: finalFc,
+        source: 'project',
+        color: m.color || '#3b82f6',
+        cluster: restoredCluster,
+        ...(appliedExternal?.duckTable
+          ? {
+              duckTable: appliedExternal.duckTable,
+              ...(appliedExternal.duckGeom ? { duckGeom: appliedExternal.duckGeom } : {}),
+              totalCount: appliedExternal.totalCount,
+              ...(appliedExternal.families ? { families: appliedExternal.families } : {}),
+              ...(appliedExternal.fullBbox ? { fullBbox: appliedExternal.fullBbox } : {}),
+            }
+          : {}),
+      })
+      if (appliedExternal?.duckTable) {
+        layer.duckTable = appliedExternal.duckTable
+        if (appliedExternal.duckGeom) layer.duckGeom = appliedExternal.duckGeom
+        layer.totalCount = appliedExternal.totalCount
+        layer.materialized = false
+        if (!appliedExternal.families || appliedExternal.families.length <= 1) {
+          layer.dataFormat = 'arrow'
+        }
+        if (appliedExternal.fullBbox) layer.bbox = appliedExternal.fullBbox
+      } else if (bigIngested) {
+        layer.duckTable = bigIngested.duckTable
+        layer.duckGeom = bigIngested.duckGeom
+        layer.totalCount = bigIngested.totalCount
+        layer.materialized = false
+        layer.dataFormat = 'arrow'
+        if (bigIngested.fullBbox) layer.bbox = bigIngested.fullBbox
+      } else {
+        if (appliedExternal) {
+          layer.totalCount = appliedExternal.totalCount
+          layer.materialized = appliedExternal.materialized
+          if (appliedExternal.fullBbox && !layer.bbox) layer.bbox = appliedExternal.fullBbox
+        }
+        if (m.totalCount !== undefined && m.totalCount > finalFc.features.length) {
+          layer.totalCount = Math.max(layer.totalCount ?? 0, m.totalCount)
+        }
+        const dsTotal = ds.kind === 'db' ? ds.totalCount
+          : ds.kind === 'file' ? ds.totalCount
+            : ds.kind === 'memory-placeholder' ? ds.totalCount
+              : undefined
+        if (dsTotal !== undefined && dsTotal > (layer.totalCount ?? finalFc.features.length)) {
+          layer.totalCount = dsTotal
+        }
+        if (ds.kind === 'memory-placeholder' && !layer.totalCount) layer.totalCount = 0
+        if (m.bbox && !layer.bbox) layer.bbox = m.bbox
       }
-      const dsTotal = ds.kind === 'db' ? ds.totalCount
-        : ds.kind === 'file' ? ds.totalCount
-          : ds.kind === 'memory-placeholder' ? ds.totalCount
-            : undefined
-      if (dsTotal !== undefined && dsTotal > (layer.totalCount ?? finalFc.features.length)) {
-        layer.totalCount = dsTotal
-      }
-      if (ds.kind === 'memory-placeholder' && !layer.totalCount) layer.totalCount = 0
-      if (m.bbox && !layer.bbox) layer.bbox = m.bbox
-    }
 
-    layer.visible = m.visible
-    layer.mode = m.mode || 'points'
-    if (m.modeParams) layer.modeParams = m.modeParams as GisLayer['modeParams']
-    if (m.fillColor) layer.fillColor = m.fillColor
-    if (m.pointRadius !== undefined) layer.pointRadius = m.pointRadius
-    if (m.pointStrokeWidth !== undefined) layer.pointStrokeWidth = m.pointStrokeWidth
-    if (m.opacity !== undefined) layer.opacity = m.opacity
-    if (m.groupId) layer.groupId = m.groupId
-    if (m.selectable !== undefined) layer.selectable = m.selectable
-    if (m.showLegend !== undefined) layer.showLegend = m.showLegend
-    if (m.zoomRange) layer.zoomRange = m.zoomRange
-    if (m.clusterTolerance !== undefined) layer.clusterTolerance = m.clusterTolerance
-    if (m.where) {
-      const normalized = normalizeLayerWhere(m.where)
-      if (normalized) layer.where = normalized
-    }
-    if (m.provenance) layer.provenance = m.provenance
-    if (m.thematic) layer.thematic = m.thematic as unknown as ThematicSpec
-    if (m.visualStyle) {
-      const vs = sanitizeVisualStyle(m.visualStyle)
-      if (vs) layer.visualStyle = vs
-    }
-    if (m.chartSymbol) {
-      const cs = sanitizeChartSymbol(m.chartSymbol)
-      if (cs) layer.chartSymbol = cs
-    }
-    restoreLayerClusterStats(layer)
-    if (item.resolvedSourcePath) layer.sourcePath = item.resolvedSourcePath
-    if (ds.kind === 'db') {
-      const reload: LayerReloadSource = {
-        kind: 'db',
-        sourceId: ds.sourceId,
-        table: ds.table,
-        ...(ds.geometryColumn ? { geometryColumn: ds.geometryColumn } : {}),
-        ...(ds.sridOverride !== undefined ? { sridOverride: ds.sridOverride } : {}),
+      layer.visible = m.visible
+      layer.mode = m.mode || 'points'
+      if (m.modeParams) layer.modeParams = m.modeParams as GisLayer['modeParams']
+      if (m.fillColor) layer.fillColor = m.fillColor
+      if (m.pointRadius !== undefined) layer.pointRadius = m.pointRadius
+      if (m.pointStrokeWidth !== undefined) layer.pointStrokeWidth = m.pointStrokeWidth
+      if (m.opacity !== undefined) layer.opacity = m.opacity
+      if (m.groupId) layer.groupId = m.groupId
+      if (m.selectable !== undefined) layer.selectable = m.selectable
+      if (m.showLegend !== undefined) layer.showLegend = m.showLegend
+      if (m.zoomRange) layer.zoomRange = m.zoomRange
+      if (m.clusterTolerance !== undefined) layer.clusterTolerance = m.clusterTolerance
+      if (m.where) {
+        const normalized = normalizeLayerWhere(m.where)
+        if (normalized) layer.where = normalized
       }
-      layer.reload = reload
-    }
-    if ((ds.kind === 'inline' || ds.kind === 'file') && ds.sourceGroup) {
-      layer.sourceGroup = {
-        id: ds.sourceGroup.id,
-        fileName: ds.sourceGroup.fileName,
-        format: ds.sourceGroup.format as FormatId,
+      if (m.provenance) layer.provenance = m.provenance
+      if (m.thematic) layer.thematic = m.thematic as unknown as ThematicSpec
+      if (m.visualStyle) {
+        const vs = sanitizeVisualStyle(m.visualStyle)
+        if (vs) layer.visualStyle = vs
       }
-    }
+      if (m.chartSymbol) {
+        const cs = sanitizeChartSymbol(m.chartSymbol)
+        if (cs) layer.chartSymbol = cs
+      }
+      restoreLayerClusterStats(layer)
+      if (item.resolvedSourcePath) layer.sourcePath = item.resolvedSourcePath
+      if (ds.kind === 'db') {
+        const reload: LayerReloadSource = {
+          kind: 'db',
+          sourceId: ds.sourceId,
+          table: ds.table,
+          ...(ds.geometryColumn ? { geometryColumn: ds.geometryColumn } : {}),
+          ...(ds.sridOverride !== undefined ? { sridOverride: ds.sridOverride } : {}),
+        }
+        layer.reload = reload
+      }
+      if ((ds.kind === 'inline' || ds.kind === 'file') && ds.sourceGroup) {
+        layer.sourceGroup = {
+          id: ds.sourceGroup.id,
+          fileName: ds.sourceGroup.fileName,
+          format: ds.sourceGroup.format as FormatId,
+        }
+      }
 
-    state.layers = appendLayer(state.layers, layer)
-    addedIds.push(layer.id)
-    totalFeatures += layer.totalCount ?? layer.geojson.features.length
+      state.layers = appendLayer(state.layers, layer)
+      ownedDuckTable = undefined
+      addedIds.push(layer.id)
+      totalFeatures += layer.totalCount ?? layer.geojson.features.length
+    } catch (err) {
+      if (ownedDuckTable) {
+        await getDuckDb().dropTable(ownedDuckTable).catch(() => {})
+      }
+      throw err
+    }
   }
 
   // 合并叠加在线服务

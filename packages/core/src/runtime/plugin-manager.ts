@@ -110,6 +110,13 @@ interface InternalPluginRecord {
   manifest: DuckMapPluginManifest
   source: ManagedPluginSource
   installDir?: string
+  /**
+   * 当前进程内已加载后端所对应的版本目录（覆盖升级后保持指向旧版本目录，重启后才切换）。
+   * Install dir of the version whose backend is actually loaded in this process (stays on the old dir after an overwrite upgrade until restart).
+   */
+  activeInstallDir?: string
+  /** 当前进程内已加载版本对应的前端入口（与 activeInstallDir 配套，确保重启前前端资源与内存后端同版本）。 */
+  activeFrontendEntry?: string
   sha256?: string
   installedAt?: number
   enabled: boolean
@@ -622,6 +629,8 @@ export class PluginManager {
     const ext = await loadExtensionModule(backendPath)
     rec.extension = ext
     rec.loadedInProcess = true
+    rec.activeInstallDir = rec.installDir
+    rec.activeFrontendEntry = rec.manifest.entries?.frontend
     this.attachExtensionArtifacts(rec)
   }
 
@@ -745,7 +754,14 @@ export class PluginManager {
 
     const existing = this.records.get(manifest.id)
     if (existing && existing.loadedInProcess) {
-      // 同 ID 覆盖升级：Node ESM 无法真正释放旧模块内存引用，先停用旧业务入口并标记重启生效
+      // 同 ID 覆盖升级：Node ESM 无法真正释放旧模块内存引用，先停用旧业务入口并标记重启生效。
+      // 重启前必须把可访问的前端静态资源固定在进程内已加载后端的旧版本目录，避免新版前端调用旧版后端路由造成版本撕裂。
+      if (!existing.activeInstallDir && existing.installDir) {
+        existing.activeInstallDir = existing.installDir
+      }
+      if (existing.activeFrontendEntry === undefined) {
+        existing.activeFrontendEntry = existing.manifest.entries?.frontend
+      }
       this.detachBusinessTools(existing)
       existing.version = manifest.version
       existing.manifest = manifest
@@ -874,7 +890,11 @@ export class PluginManager {
   }
 
   private toSummary(rec: InternalPluginRecord): ManagedPluginSummary {
-    const frontendRel = rec.manifest.entries?.frontend
+    // 覆盖升级且尚未重启时，继续下发进程内已加载版本的前端入口，与 serveAsset 的实际服务目录保持一致
+    const frontendRel =
+      rec.needsRestart && rec.activeInstallDir
+        ? (rec.activeFrontendEntry ?? rec.manifest.entries?.frontend)
+        : rec.manifest.entries?.frontend
     const frontendEntryUrl = frontendRel && rec.installDir
       ? `/webgis/ext-ui/${encodeURIComponent(rec.id)}/${frontendRel.replace(/^\/+/, '')}`
       : undefined
@@ -963,8 +983,10 @@ export class PluginManager {
       jsonError(res, 403, 'forbidden', 'FORBIDDEN')
       return
     }
-    const target = resolve(rec.installDir, cleaned)
-    const rel = relative(rec.installDir, target)
+    // 覆盖升级重启前：服务目录锁定为进程内已加载后端对应的版本目录；纯前端/首次安装回退到最新解压目录
+    const serveRoot = rec.activeInstallDir ?? rec.installDir
+    const target = resolve(serveRoot, cleaned)
+    const rel = relative(serveRoot, target)
     if (rel.startsWith('..') || isAbsolute(rel)) {
       jsonError(res, 403, 'forbidden', 'FORBIDDEN')
       return
@@ -981,6 +1003,14 @@ export class PluginManager {
       'Cache-Control': 'no-cache',
     })
     res.end(data)
+  }
+
+  collectActiveTableNames(): Set<string> {
+    return this.deps.extensions.collectActiveTableNames()
+  }
+
+  async disposeSession(sessionId: string): Promise<void> {
+    await this.deps.extensions.disposeSession(sessionId)
   }
 
   async disposeAll(): Promise<void> {

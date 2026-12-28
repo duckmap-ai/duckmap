@@ -9,7 +9,7 @@
  */
 
 import { apiFetch } from './api-client.js'
-import type { JSX, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react'
+import type { JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature, MapMouseEvent, StyleSpecification } from 'maplibre-gl'
@@ -32,6 +32,8 @@ import {
 } from './compare-logic.js'
 import { RENDER_LAYER_KEY, RENDER_ROW_KEY } from './map-render-spec.js'
 import { buildClusterPopupContent, buildPopupContent } from './map-popup.js'
+import { MapLegendOverlay } from './MapLegendOverlay.js'
+import { buildLegendModel, legendDisplayRows } from './legend-model.js'
 import { isSelectionLayerId } from './map-highlight.js'
 import { sessionUrl } from './sessionUrl.js'
 import type { DisplayMode, FeaturePayload, LayerSummary } from './gis-types.js'
@@ -52,6 +54,8 @@ export interface CompareCaptureInfo {
   leftBaseMap: BaseMapDef
   rightBaseMap: BaseMapDef
   showBasemap: boolean
+  showLegend: boolean
+  exportLegend: boolean
   leftIds: string[]
   rightIds: string[]
   leftLabel: string
@@ -73,6 +77,12 @@ export interface CompareViewProps {
   onEditSelection: () => void
   onExit: () => void
   onToggleBasemap: (show: boolean) => void
+  /** 是否显示左右两个图例（复用统一图例模型 MapLegendOverlay）。 / Whether to show the left/right legends (reuses the shared legend model). */
+  showLegend?: boolean
+  /** 导出 PNG / 复制到剪贴板时是否一并导出左右两侧独立图例（依赖 showLegend）。 / Whether PNG/clipboard export includes both side legends (requires showLegend). */
+  exportLegend?: boolean
+  /** 对比期间即时开关双图例（底部 Dock 图标按钮）。 / Toggle both compare legends live from the dock. */
+  onToggleLegend?: (show: boolean) => void
   onCameraSync?: (view: CompareInitialView) => void
   /** 对比布局模式：卷帘（swipe）或并排双屏（sideBySide）。 / Compare layout mode: swipe or side-by-side. */
   mode?: CompareMode
@@ -91,6 +101,8 @@ export interface CompareViewProps {
   onChangeSyncView?: (sync: boolean) => void
   onChangeSideBaseMap?: (side: 'left' | 'right', baseMapId: string | null) => void
   onQuickExport?: (action: 'download' | 'copy') => void
+  /** 图层面板当前是否展开（用于左上对比标牌自动避让，避免遮挡）。 / Whether the layer panel is expanded (the left compare badge shifts to avoid overlapping it). */
+  layerPanelOpen?: boolean
 }
 
 export interface CompareViewHandle {
@@ -201,6 +213,63 @@ function disposeSideRuntime(rt: CompareSideRuntime | null): void {
   rt.deckPromiseRef.current = null
 }
 
+/** Dock 图标：图层调整 / Layers adjust. */
+function DockLayersGlyph(): JSX.Element {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+      <path d="m3 12 9 5 9-5" />
+      <path d="m3 16 9 5 9-5" />
+    </svg>
+  )
+}
+
+/** Dock 图标：底图显隐 / Basemap visibility. */
+function DockBasemapGlyph(): JSX.Element {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Z" />
+      <path d="M9 3v15" />
+      <path d="M15 6v15" />
+    </svg>
+  )
+}
+
+/** Dock 图标：左右联动 / Pane sync. */
+function DockLinkGlyph(): JSX.Element {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </svg>
+  )
+}
+
+/** Dock 图标：导出/复制对比画面 / Export or copy compare view. */
+function DockExportGlyph(): JSX.Element {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M5 21h14" />
+    </svg>
+  )
+}
+
+/** Dock 图标：双图例开关 / Toggle both compare legends. */
+function DockLegendGlyph(): JSX.Element {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8.5 6h11" />
+      <path d="M8.5 12h11" />
+      <path d="M8.5 18h11" />
+      <rect x="3" y="4.5" width="3" height="3" rx="0.6" />
+      <rect x="3" y="10.5" width="3" height="3" rx="0.6" />
+      <rect x="3" y="16.5" width="3" height="3" rx="0.6" />
+    </svg>
+  )
+}
+
 /**
  * 图层对比视图：支持卷帘（swipe）与并排双屏（sideBySide）两种布局、
  * 实时切换相机联动/独立漫游、左右独立底图与 WGS-84/GCJ-02 自动换算提示、
@@ -221,6 +290,9 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
   onEditSelection,
   onExit,
   onToggleBasemap,
+  showLegend = false,
+  exportLegend = false,
+  onToggleLegend,
   onCameraSync,
   mode = 'swipe',
   syncView = true,
@@ -234,6 +306,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
   onChangeSyncView,
   onChangeSideBaseMap,
   onQuickExport,
+  layerPanelOpen = false,
 }: CompareViewProps, ref): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
   const leftElRef = useRef<HTMLDivElement>(null)
@@ -250,6 +323,16 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
   const popupContentRef = useRef<HTMLDivElement>(null)
   const [draggingSlider, setDraggingSlider] = useState(false)
   const sliderDraggingRef = useRef(false)
+  /** 自定义底图切换菜单（左/右）与 Dock 导出菜单的打开态。 / Custom basemap menu side and dock export menu open state. */
+  const [layerMenuSide, setLayerMenuSide] = useState<'left' | 'right' | null>(null)
+  const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  /** 卷帘百分比瞬时读数（hover / 拖动 / 双击重置时浮现，松手淡出）。 / Transient split percentage readout shown on hover / drag / reset. */
+  const [showSplitHud, setShowSplitHud] = useState(false)
+  const splitHudTimerRef = useRef<number | null>(null)
+  /** 左右图例各自独立的折叠态（双图例可分别收起为胶囊）。 / Independent collapse states for each side legend. */
+  const [leftLegendCollapsed, setLeftLegendCollapsed] = useState(false)
+  const [rightLegendCollapsed, setRightLegendCollapsed] = useState(false)
+  const ignoreCornerChange = (): void => { /* 对比图例固定左下角，不提供四角切换 / Compare legends stay anchored bottom-left */ }
 
   const leftSummaries = useMemo(
     () => compareSummaries(layers, leftIds, { allowDeck }).map((l) => ({ ...l, visible: true })),
@@ -258,6 +341,15 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
   const rightSummaries = useMemo(
     () => compareSummaries(layers, rightIds, { allowDeck }).map((l) => ({ ...l, visible: true })),
     [layers, rightIds, allowDeck],
+  )
+  /** 双图例：复用统一图例模型与展平行（includeHidden: true，与 compare-export 保持一致）。 / Dual legends reusing the unified legend model and display rows (includeHidden: true, matching compare-export). */
+  const leftLegendRows = useMemo(
+    () => (showLegend ? legendDisplayRows(buildLegendModel(layers, { ids: leftIds, includeHidden: true, t })) : []),
+    [showLegend, layers, leftIds, t],
+  )
+  const rightLegendRows = useMemo(
+    () => (showLegend ? legendDisplayRows(buildLegendModel(layers, { ids: rightIds, includeHidden: true, t })) : []),
+    [showLegend, layers, rightIds, t],
   )
   const summariesRef = useRef<{ left: LayerSummary[]; right: LayerSummary[] }>({ left: leftSummaries, right: rightSummaries })
   summariesRef.current = { left: leftSummaries, right: rightSummaries }
@@ -313,6 +405,8 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     leftBaseMap: leftEffectiveBaseMap,
     rightBaseMap: rightEffectiveBaseMap,
     showBasemap,
+    showLegend,
+    exportLegend: Boolean(showLegend && exportLegend),
     leftIds,
     rightIds,
     leftLabel: `${t('compare.leftLabel')}: ${leftNames || t('compare.leftEmpty')}`,
@@ -325,6 +419,8 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     leftBaseMap: leftEffectiveBaseMap,
     rightBaseMap: rightEffectiveBaseMap,
     showBasemap,
+    showLegend,
+    exportLegend: Boolean(showLegend && exportLegend),
     leftIds,
     rightIds,
     leftLabel: `${t('compare.leftLabel')}: ${leftNames || t('compare.leftEmpty')}`,
@@ -352,6 +448,45 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
   const rightStyleSig = sigOf(rightEffectiveBaseMap)
 
   const closePopup = (): void => { setPopup(null) }
+
+  const closeDockMenus = (): void => {
+    setLayerMenuSide(null)
+    setExportMenuOpen(false)
+  }
+
+  const clearSplitHudTimer = (): void => {
+    if (splitHudTimerRef.current != null) {
+      window.clearTimeout(splitHudTimerRef.current)
+      splitHudTimerRef.current = null
+    }
+  }
+  const showSplitReadout = (): void => {
+    clearSplitHudTimer()
+    setShowSplitHud(true)
+  }
+  const hideSplitReadoutSoon = (delay = 480): void => {
+    clearSplitHudTimer()
+    splitHudTimerRef.current = window.setTimeout(() => {
+      splitHudTimerRef.current = null
+      setShowSplitHud(false)
+    }, delay)
+  }
+
+  useEffect(() => () => clearSplitHudTimer(), [])
+
+  // 菜单打开期间：点击外侧遮罩或按 Esc 关闭（捕获阶段拦截，避免 Esc 连带退出对比） / Close menus on outside pointerdown or Esc (captured so Esc doesn't exit compare)
+  useEffect(() => {
+    if (!layerMenuSide && !exportMenuOpen) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      setLayerMenuSide(null)
+      setExportMenuOpen(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [layerMenuSide, exportMenuOpen])
 
   const updateSplitFromClientX = (clientX: number): void => {
     const root = rootRef.current
@@ -991,11 +1126,16 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     setPopup({ x: popupX, y: e.point.y, content: buildPopupContent(feature, tRef.current, () => {}), key })
   }
 
+  const resetSplitTo50 = (): void => {
+    splitPctRef.current = 50
+    setSplitPct(50)
+  }
   const onDividerPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     e.preventDefault()
     e.stopPropagation()
     sliderDraggingRef.current = true
     setDraggingSlider(true)
+    showSplitReadout()
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
     updateSplitFromClientX(e.clientX)
   }
@@ -1008,26 +1148,54 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     if (!sliderDraggingRef.current) return
     sliderDraggingRef.current = false
     setDraggingSlider(false)
+    hideSplitReadoutSoon(460)
     try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+  }
+  const onDividerDoubleClick = (e: ReactMouseEvent<HTMLDivElement>): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    resetSplitTo50()
+    showSplitReadout()
+    hideSplitReadoutSoon(900)
   }
   const onDividerKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (e.key === 'ArrowLeft') {
       e.preventDefault()
       setSplitPct((v) => clampComparePct(v - 2))
+      showSplitReadout()
+      hideSplitReadoutSoon(700)
     } else if (e.key === 'ArrowRight') {
       e.preventDefault()
       setSplitPct((v) => clampComparePct(v + 2))
+      showSplitReadout()
+      hideSplitReadoutSoon(700)
     } else if (e.key === 'Home') {
       e.preventDefault()
       setSplitPct(0)
+      showSplitReadout()
+      hideSplitReadoutSoon(700)
     } else if (e.key === 'End') {
       e.preventDefault()
       setSplitPct(100)
+      showSplitReadout()
+      hideSplitReadoutSoon(700)
     }
   }
 
   const isSideBySide = mode === 'sideBySide'
   const showSideBaseMapSelect = showBasemap && Boolean(baseMaps && baseMaps.length > 0 && onChangeSideBaseMap)
+  const leftSummaryLabel = leftSummaries.length === 0
+    ? t('compare.leftEmpty')
+    : leftSummaries.length > 1
+      ? `${leftSummaries[0]!.name} +${leftSummaries.length - 1}`
+      : leftSummaries[0]!.name
+  const rightSummaryLabel = rightSummaries.length === 0
+    ? t('compare.rightEmpty')
+    : rightSummaries.length > 1
+      ? `${rightSummaries[0]!.name} +${rightSummaries.length - 1}`
+      : rightSummaries[0]!.name
+  const leftActiveBaseMapName = (leftBaseMap ?? baseMap).name
+  const rightActiveBaseMapName = (rightBaseMap ?? baseMap).name
 
   return (
     <div
@@ -1072,122 +1240,142 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
         )
       )}
 
-      <div className={styles.compareTopBar}>
-        <div className={`${styles.compareSideTag}${showSideBaseMapSelect ? ` ${styles.compareSideTagInteractive}` : ''}`} title={leftNames || t('compare.leftEmpty')}>
-          <b>{t('compare.leftLabel')}</b>
-          <span>{leftNames || t('compare.leftEmpty')}</span>
-          {showSideBaseMapSelect && (
-            <select
-              className={styles.compareBaseMapSelect}
-              aria-label={t('compare.leftBaseMap')}
-              value={leftBaseMapId ?? ''}
-              onChange={(e) => onChangeSideBaseMap?.('left', e.target.value || null)}
-            >
-              <option value="">{t('compare.followMainBaseMap')} ({baseMap.name})</option>
-              {baseMaps!.map((bm) => (
-                <option key={bm.id} value={bm.id}>{bm.name}</option>
-              ))}
-            </select>
-          )}
-        </div>
-        <div className={styles.compareActions}>
-          {onChangeMode && (
-            <div className={styles.compareModeGroup} role="group" aria-label={t('compare.title')}>
-              <button
-                type="button"
-                className={`${styles.compareModeBtn}${!isSideBySide ? ` ${styles.compareModeBtnActive}` : ''}`}
-                aria-pressed={!isSideBySide}
-                onClick={() => onChangeMode('swipe')}
-              >
-                {t('compare.modeSwipe')}
-              </button>
-              <button
-                type="button"
-                className={`${styles.compareModeBtn}${isSideBySide ? ` ${styles.compareModeBtnActive}` : ''}`}
-                aria-pressed={isSideBySide}
-                onClick={() => onChangeMode('sideBySide')}
-              >
-                {t('compare.modeSideBySide')}
-              </button>
-            </div>
-          )}
-          {isSideBySide && onChangeSyncView && (
-            <label className={styles.compareBasemapToggle} title={t('compare.syncViewTip')}>
-              <input
-                type="checkbox"
-                checked={syncView}
-                onChange={(e) => onChangeSyncView(e.target.checked)}
-              />
-              <span>{t('compare.syncView')}</span>
-            </label>
-          )}
-          <label className={styles.compareBasemapToggle}>
-            <input
-              type="checkbox"
-              checked={showBasemap}
-              onChange={(e) => onToggleBasemap(e.target.checked)}
+      {/* 双图例：直接复用主图 MapLegendOverlay，左右半屏各 1 个固定左下角（Dock 上方） / Dual legends reusing MapLegendOverlay, one per half-pane anchored bottom-left above the dock */}
+      {showLegend && (
+        <>
+          <div className={styles.compareLegendPaneLeft}>
+            <MapLegendOverlay
+              rows={leftLegendRows}
+              t={t}
+              corner="bottom-left"
+              allowCornerSwitch={false}
+              title={t('compare.leftLegendTitle')}
+              className={styles.compareLegendOverlay}
+              collapsed={leftLegendCollapsed}
+              onCollapsedChange={setLeftLegendCollapsed}
+              onCornerChange={ignoreCornerChange}
             />
-            <span>{t('compare.showBasemap')}</span>
-          </label>
-          {!isSideBySide && (
+          </div>
+          <div className={styles.compareLegendPaneRight}>
+            <MapLegendOverlay
+              rows={rightLegendRows}
+              t={t}
+              corner="bottom-left"
+              allowCornerSwitch={false}
+              title={t('compare.rightLegendTitle')}
+              className={styles.compareLegendOverlay}
+              collapsed={rightLegendCollapsed}
+              onCollapsedChange={setRightLegendCollapsed}
+              onCornerChange={ignoreCornerChange}
+            />
+          </div>
+        </>
+      )}
+
+      {(layerMenuSide || exportMenuOpen) && (
+        <div
+          className={styles.compareMenuOverlay}
+          onPointerDown={() => closeDockMenus()}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            closeDockMenus()
+          }}
+        />
+      )}
+
+      {/* 顶角极简侧边标牌：L/R 微标 + 图层摘要 + 自定义底图切换（彻底替代旧顶栏原生 select） / Minimal corner badges */}
+      {(['left', 'right'] as const).map((side) => {
+        const isLeft = side === 'left'
+        const names = isLeft ? leftNames : rightNames
+        const shortLabel = isLeft ? leftSummaryLabel : rightSummaryLabel
+        const emptyLabel = t(isLeft ? 'compare.leftEmpty' : 'compare.rightEmpty')
+        const sideLabel = isLeft ? t('compare.leftLabel') : t('compare.rightLabel')
+        const activeBaseMapName = isLeft ? leftActiveBaseMapName : rightActiveBaseMapName
+        const selectedBaseMapId = isLeft ? leftBaseMapId : rightBaseMapId
+        const menuOpen = layerMenuSide === side
+        return (
+          <div
+            key={side}
+            className={`${styles.compareBadge}${isLeft ? ` ${styles.compareBadgeLeft}` : ` ${styles.compareBadgeRight}`}`}
+            data-compare-badge={side}
+            data-layer-open={isLeft ? (layerPanelOpen ? 'true' : 'false') : undefined}
+            title={`${sideLabel}: ${names || emptyLabel}`}
+          >
+            <span
+              className={`${styles.compareBadgeTag}${isLeft ? ` ${styles.compareBadgeTagLeft}` : ` ${styles.compareBadgeTagRight}`}`}
+              aria-hidden="true"
+            >
+              {isLeft ? 'L' : 'R'}
+            </span>
             <button
               type="button"
-              className={styles.compareBarBtn}
-              onClick={() => {
-                splitPctRef.current = 50
-                setSplitPct(50)
-              }}
-              disabled={splitPct === 50}
-              title={t('compare.resetSplitTip')}
+              className={styles.compareBadgeLayersBtn}
+              onClick={() => { closeDockMenus(); onEditSelection() }}
+              title={t('compare.adjust')}
+              aria-label={`${sideLabel}: ${names || emptyLabel} — ${t('compare.adjust')}`}
+              data-compare-badge-layers={side}
             >
-              {t('compare.resetSplit')}
+              <span className={styles.compareBadgeLayersText}>{shortLabel}</span>
             </button>
-          )}
-          {onQuickExport && (
-            <>
-              <button
-                type="button"
-                className={styles.compareBarBtn}
-                onClick={() => onQuickExport('download')}
-                title={t('compare.exportPngTip')}
-              >
-                {t('compare.exportPng')}
-              </button>
-              <button
-                type="button"
-                className={styles.compareBarBtn}
-                onClick={() => onQuickExport('copy')}
-                title={t('compare.copyPngTip')}
-              >
-                {t('compare.copyPng')}
-              </button>
-            </>
-          )}
-          <button type="button" className={styles.compareBarBtn} onClick={onEditSelection}>
-            {t('compare.adjust')}
-          </button>
-          <button type="button" className={`${styles.compareBarBtn} ${styles.compareBarBtnPrimary}`} onClick={onExit} title={t('compare.exitTip')}>
-            {t('compare.exit')}
-          </button>
-        </div>
-        <div className={`${styles.compareSideTag}${showSideBaseMapSelect ? ` ${styles.compareSideTagInteractive}` : ''}`} title={rightNames || t('compare.rightEmpty')}>
-          {showSideBaseMapSelect && (
-            <select
-              className={styles.compareBaseMapSelect}
-              aria-label={t('compare.rightBaseMap')}
-              value={rightBaseMapId ?? ''}
-              onChange={(e) => onChangeSideBaseMap?.('right', e.target.value || null)}
-            >
-              <option value="">{t('compare.followMainBaseMap')} ({baseMap.name})</option>
-              {baseMaps!.map((bm) => (
-                <option key={bm.id} value={bm.id}>{bm.name}</option>
-              ))}
-            </select>
-          )}
-          <span>{rightNames || t('compare.rightEmpty')}</span>
-          <b>{t('compare.rightLabel')}</b>
-        </div>
-      </div>
+            {showSideBaseMapSelect && (
+              <>
+                <span className={styles.compareBadgeDot} aria-hidden="true">·</span>
+                <div className={styles.compareBadgeBaseWrap}>
+                  <button
+                    type="button"
+                    className={`${styles.compareBadgeBaseBtn}${menuOpen ? ` ${styles.compareBadgeBaseBtnOpen}` : ''}`}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpen}
+                    aria-label={`${t('compare.switchBaseMap')}: ${activeBaseMapName}`}
+                    title={t('compare.switchBaseMap')}
+                    onClick={() => {
+                      setExportMenuOpen(false)
+                      setLayerMenuSide((prev) => (prev === side ? null : side))
+                    }}
+                    data-compare-basemap-btn={side}
+                  >
+                    <span>{activeBaseMapName}</span>
+                    <span className={styles.compareBadgeCaret} aria-hidden="true">▾</span>
+                  </button>
+                  {menuOpen && (
+                    <div className={styles.compareBadgeMenu} role="menu" aria-label={t(isLeft ? 'compare.leftBaseMap' : 'compare.rightBaseMap')}>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selectedBaseMapId == null}
+                        className={`${styles.compareBadgeMenuItem}${selectedBaseMapId == null ? ` ${styles.compareBadgeMenuItemActive}` : ''}`}
+                        onClick={() => {
+                          onChangeSideBaseMap?.(side, null)
+                          setLayerMenuSide(null)
+                        }}
+                      >
+                        <span>{t('compare.followMainBaseMap')} ({baseMap.name})</span>
+                        {selectedBaseMapId == null && <span className={styles.compareBadgeMenuItemCheck} aria-hidden="true">✓</span>}
+                      </button>
+                      {(baseMaps ?? []).map((bm) => (
+                        <button
+                          key={bm.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={selectedBaseMapId === bm.id}
+                          className={`${styles.compareBadgeMenuItem}${selectedBaseMapId === bm.id ? ` ${styles.compareBadgeMenuItemActive}` : ''}`}
+                          onClick={() => {
+                            onChangeSideBaseMap?.(side, bm.id)
+                            setLayerMenuSide(null)
+                          }}
+                        >
+                          <span>{bm.name}</span>
+                          {selectedBaseMapId === bm.id && <span className={styles.compareBadgeMenuItemCheck} aria-hidden="true">✓</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )
+      })}
 
       {crsMismatch.mixed && (
         <div className={styles.compareCrsWarn} role="status" data-compare-crs-warn="">
@@ -1217,19 +1405,165 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
           aria-valuemax={100}
           aria-valuenow={Math.round(splitPct)}
           tabIndex={0}
+          title={t('compare.dividerResetHint')}
           onPointerDown={onDividerPointerDown}
           onPointerMove={onDividerPointerMove}
           onPointerUp={endSliderDrag}
           onPointerCancel={endSliderDrag}
+          onPointerEnter={showSplitReadout}
+          onPointerLeave={() => { if (!sliderDraggingRef.current) hideSplitReadoutSoon(180) }}
+          onDoubleClick={onDividerDoubleClick}
           onKeyDown={onDividerKeyDown}
         >
           <div className={styles.compareDividerLine} />
+          <span
+            className={`${styles.compareSplitReadout}${showSplitHud || draggingSlider ? ` ${styles.compareSplitReadoutVisible}` : ''}`}
+            aria-hidden="true"
+          >
+            {Math.round(splitPct)}%
+          </span>
           <div className={styles.compareHandle} aria-hidden="true">
-            <span />
-            <span />
+            <span className={styles.compareHandleChevron}>‹</span>
+            <span className={styles.compareHandleChevron}>›</span>
           </div>
+          {/* 无障碍重置入口（视觉上隐藏；可见的独立 Reset 按钮已移除，改为双击分割线 / 手柄重置） / Visually hidden a11y reset affordance; the visible Reset button is replaced by double-click reset */}
+          <button
+            type="button"
+            className={styles.compareSrOnly}
+            disabled={splitPct === 50}
+            tabIndex={-1}
+            aria-label={t('compare.resetSplit')}
+            onClick={resetSplitTo50}
+          >
+            {t('compare.resetSplitTip')}
+          </button>
         </div>
       )}
+
+      {/* 底部居中悬浮 Dock：模式切换 + 无边框图标操作组 + 温和「完成」退出 / Bottom-center floating compare dock */}
+      <div className={styles.compareDock} role="toolbar" aria-label={t('compare.title')} data-compare-dock="">
+        {onChangeMode && (
+          <div className={styles.compareModeGroup} role="group" aria-label={t('compare.title')}>
+            <button
+              type="button"
+              className={`${styles.compareModeBtn}${!isSideBySide ? ` ${styles.compareModeBtnActive}` : ''}`}
+              aria-pressed={!isSideBySide}
+              onClick={() => onChangeMode('swipe')}
+            >
+              {t('compare.modeSwipe')}
+            </button>
+            <button
+              type="button"
+              className={`${styles.compareModeBtn}${isSideBySide ? ` ${styles.compareModeBtnActive}` : ''}`}
+              aria-pressed={isSideBySide}
+              onClick={() => onChangeMode('sideBySide')}
+            >
+              {t('compare.modeSplitShort')}
+            </button>
+          </div>
+        )}
+        {onChangeMode && <span className={styles.compareDockDivider} aria-hidden="true" />}
+        <button
+          type="button"
+          className={styles.compareDockBtn}
+          onClick={onEditSelection}
+          title={t('compare.adjust')}
+          aria-label={t('compare.adjust')}
+          data-compare-dock-action="layers"
+        >
+          <DockLayersGlyph />
+        </button>
+        <button
+          type="button"
+          className={`${styles.compareDockBtn}${showBasemap ? ` ${styles.compareDockBtnActive}` : ''}`}
+          aria-pressed={showBasemap}
+          onClick={() => onToggleBasemap(!showBasemap)}
+          title={t('compare.showBasemap')}
+          aria-label={t('compare.showBasemap')}
+          data-compare-dock-action="basemap"
+        >
+          <DockBasemapGlyph />
+        </button>
+        <button
+          type="button"
+          className={`${styles.compareDockBtn}${showLegend ? ` ${styles.compareDockBtnActive}` : ''}`}
+          aria-pressed={showLegend}
+          onClick={() => onToggleLegend?.(!showLegend)}
+          title={t('compare.showLegend')}
+          aria-label={t('compare.showLegend')}
+          data-compare-dock-action="legend"
+        >
+          <DockLegendGlyph />
+        </button>
+        {isSideBySide && onChangeSyncView && (
+          <button
+            type="button"
+            className={`${styles.compareDockBtn}${syncView ? ` ${styles.compareDockBtnActive}` : ''}`}
+            aria-pressed={syncView}
+            onClick={() => onChangeSyncView(!syncView)}
+            title={t('compare.syncViewTip')}
+            aria-label={t('compare.syncView')}
+            data-compare-dock-action="sync"
+          >
+            <DockLinkGlyph />
+          </button>
+        )}
+        {onQuickExport && (
+          <div className={styles.compareDockExportWrap}>
+            <button
+              type="button"
+              className={`${styles.compareDockBtn}${exportMenuOpen ? ` ${styles.compareDockBtnActive}` : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              onClick={() => {
+                setLayerMenuSide(null)
+                setExportMenuOpen((v) => !v)
+              }}
+              title={t('compare.exportPngTip')}
+              aria-label={t('compare.exportMenu')}
+              data-compare-dock-action="export"
+            >
+              <DockExportGlyph />
+            </button>
+            {exportMenuOpen && (
+              <div className={styles.compareDockMenu} role="menu" aria-label={t('compare.exportMenu')}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.compareDockMenuItem}
+                  onClick={() => {
+                    setExportMenuOpen(false)
+                    onQuickExport('download')
+                  }}
+                >
+                  {t('compare.exportPng')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.compareDockMenuItem}
+                  onClick={() => {
+                    setExportMenuOpen(false)
+                    onQuickExport('copy')
+                  }}
+                >
+                  {t('compare.copyPng')}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        <span className={styles.compareDockDivider} aria-hidden="true" />
+        <button
+          type="button"
+          className={styles.compareDockDone}
+          onClick={onExit}
+          title={t('compare.exitTip')}
+          data-compare-dock-action="done"
+        >
+          {t('compare.done')}
+        </button>
+      </div>
 
       {popup && (
         <div

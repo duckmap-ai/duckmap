@@ -234,8 +234,11 @@ async function runDaemonMode(opts: CliOptions): Promise<void> {
     })
   } catch (err) {
     if (err instanceof DaemonUnavailableError) {
+      const hint = err.code === 'DAEMON_VERSION_MISMATCH'
+        ? ' (upgrade global duckmap-mcp so all hosts share one daemon)'
+        : ''
       process.stderr.write(
-        `[duckmap-mcp:warn] Local daemon unavailable (${err.message}); falling back to in-process --no-daemon mode\n`,
+        `[duckmap-mcp:warn] Local daemon unavailable (${err.message})${hint}; falling back to in-process --no-daemon mode\n`,
       )
       return runInProcess({ ...opts, daemonFlag: false })
     }

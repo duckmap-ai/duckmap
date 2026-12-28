@@ -117,7 +117,9 @@ export interface CatalogAttachedDatabase {
   alias: string
   name: string
   kind: 'duckdb' | 'sqlite'
+  sourceType?: 'local' | 'remote'
   filePath: string
+  remoteUrl?: string
   readOnly: true
   status: 'ready' | 'error'
   error?: string

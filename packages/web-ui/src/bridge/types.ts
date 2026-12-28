@@ -76,6 +76,10 @@ export interface ClientUiExtensionComponentProps {
   onFitBbox?: (bbox: [number, number, number, number]) => void
   /** Request host to close/hide the extension panel. */
   onClose?: () => void
+  /** True while the host has minimized this map-panel extension; the component stays mounted to preserve state and should hide its own panel UI. */
+  minimized?: boolean
+  /** Request host to minimize this map-panel extension into the shared floating restore pill stack. */
+  onMinimize?: () => void
 }
 
 export interface ClientUiExtension {

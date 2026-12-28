@@ -537,6 +537,8 @@ export interface CompareQuickActionContext {
   leftRows: readonly LegendDisplayRow[]
   rightRows: readonly LegendDisplayRow[]
   legendSide?: 'shared' | 'left' | 'right'
+  /** 图例绘制模式：none 不画图例；dual 左右半屏各自画本侧图例；shared 合并去重（默认，向后兼容）。 / Legend rendering mode: none, dual per-side legends, or shared merged legend (default). */
+  legendMode?: 'none' | 'dual' | 'shared'
   corner: LegendCorner
   collapsed: boolean
   leftLabel?: string
@@ -547,7 +549,7 @@ export interface CompareQuickActionContext {
   dpr?: number
 }
 
-/** 同步快速合成对比视口 PNG（含合并去重图例浮层，保留剪贴板用户手势）。 / Synchronous 1x compare viewport render with merged deduped legend overlay. */
+/** 同步快速合成对比视口 PNG（按 legendMode 绘制双图例 / 合并去重图例 / 无图例，保留剪贴板用户手势）。 / Synchronous 1x compare viewport render with dual, merged-deduped, or no legend overlay. */
 export function renderCompareViewportPngSync(
   ctx: Omit<CompareQuickActionContext, 'notify' | 'title'>,
 ): { canvas: HTMLCanvasElement } | { canvas: null; reason: CompareCaptureFailureReason } {
@@ -568,16 +570,35 @@ export function renderCompareViewportPngSync(
     dpr: scale,
   })
   const mergedRows = mergeCompareLegendRows(ctx.leftRows, ctx.rightRows, ctx.legendSide ?? 'shared')
-  if (!ctx.collapsed && mergedRows.length > 0) {
-    const outCtx = composite.getContext('2d')
-    if (outCtx) {
+  const legendMode = ctx.legendMode ?? 'shared'
+  const outCtx = legendMode === 'none' ? null : composite.getContext('2d')
+  if (outCtx && legendMode === 'dual') {
+    const halfW = composite.width / 2
+    if (ctx.leftRows.length > 0) {
       drawLegendOverlayOnCanvas(outCtx, composite.width, composite.height, {
-        rows: mergedRows,
-        corner: ctx.corner,
-        t: ctx.t,
+        rows: ctx.leftRows,
+        corner: 'bottom-left',
+        title: ctx.t('compare.leftLegendTitle'),
         scale,
+        viewportRect: { x: 0, y: 0, w: halfW, h: composite.height },
       })
     }
+    if (ctx.rightRows.length > 0) {
+      drawLegendOverlayOnCanvas(outCtx, composite.width, composite.height, {
+        rows: ctx.rightRows,
+        corner: 'bottom-left',
+        title: ctx.t('compare.rightLegendTitle'),
+        scale,
+        viewportRect: { x: halfW, y: 0, w: composite.width - halfW, h: composite.height },
+      })
+    }
+  } else if (outCtx && !ctx.collapsed && mergedRows.length > 0) {
+    drawLegendOverlayOnCanvas(outCtx, composite.width, composite.height, {
+      rows: mergedRows,
+      corner: ctx.corner,
+      t: ctx.t,
+      scale,
+    })
   }
   return { canvas: composite }
 }
@@ -658,6 +679,8 @@ export interface CompareExportActionInput {
   leftBaseMap: CompareCaptureSide['baseMap']
   rightBaseMap: CompareCaptureSide['baseMap']
   showBasemap: boolean
+  showLegend?: boolean
+  exportLegend?: boolean
   leftIds: readonly string[]
   rightIds: readonly string[]
   leftLabel: string
@@ -702,6 +725,12 @@ export async function runCompareExportAction(input: CompareExportActionInput): P
     })
     return
   }
+  const useDualLegend = input.exportLegend === true && input.showLegend !== false
+  const legendMode: NonNullable<CompareQuickActionContext['legendMode']> = input.exportLegend === false
+    ? 'none'
+    : useDualLegend
+      ? 'dual'
+      : 'shared'
   const ctx: CompareQuickActionContext = {
     leftMap: input.leftMap,
     rightMap: input.rightMap,
@@ -710,8 +739,9 @@ export async function runCompareExportAction(input: CompareExportActionInput): P
     leftRows,
     rightRows,
     legendSide: 'shared',
+    legendMode,
     corner: input.corner,
-    collapsed: input.collapsed,
+    collapsed: useDualLegend ? false : input.collapsed,
     leftLabel: input.leftLabel,
     rightLabel: input.rightLabel,
     title: input.title,

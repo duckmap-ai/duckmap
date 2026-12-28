@@ -170,7 +170,12 @@ export interface CatalogAttachedDatabase {
   alias: string
   name: string
   kind: 'duckdb' | 'sqlite'
+  /** 来源类型：默认 `'local'`（工作区本地文件），`'remote'` 为只读 HTTPS 远程 DuckDB。 */
+  sourceType?: 'local' | 'remote'
+  /** 工作区相对路径（本地库）或空串（远程库）。 */
   filePath: string
+  /** 远程库展示用脱敏 URL（仅 origin + pathname，隐藏 query/token）。 */
+  remoteUrl?: string
   readOnly: true
   status: 'ready' | 'error'
   error?: string
@@ -184,8 +189,13 @@ export interface StudioAttachedDatabaseEntry {
   alias: string
   name: string
   kind: 'duckdb' | 'sqlite'
+  sourceType?: 'local' | 'remote'
   filePath: string
   realPath: string
+  /** 远程库展示用脱敏 URL（剥离 query/fragment）。 */
+  remoteUrl?: string
+  /** 远程库规范化输入 URL（用于会话内去重与无 query 持久化）。 */
+  canonicalUrl?: string
   readOnly: true
   status: 'ready' | 'error'
   error?: string
@@ -436,6 +446,12 @@ export interface SqlStudioHostDeps {
   resultMaxBytes?: number
   /** 会话销毁后通知（插件外部钩子）。 / Post-dispose notification hook. */
   onSessionDisposed?: (sessionId: string) => void
+  /** Air-Gapped 离线安全模式判断（远程数据库附加与外网请求前强制检查）。 */
+  isAirGapped?: () => boolean
+  /** 远程数据库 Range 预检自定义 fetch（单元测试注入）。 */
+  remoteFetch?: typeof fetch
+  /** 远程数据库预检自定义主机公网校验（单元测试注入，默认 assertPublicHost）。 */
+  remoteResolveHost?: (hostname: string) => Promise<void>
 }
 
 export interface StudioGuardContext {

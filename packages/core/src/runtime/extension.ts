@@ -131,6 +131,10 @@ export interface DuckMapExtension {
   registerTools?(ctx: DuckMapCoreInitContext): Array<DuckToolDef | CoreToolSpec>
   /** 声明前端 UI 槽位（可选）。 */
   registerUiSlots?(): ExtensionUiSlot[]
+  /** 会话销毁或脱水休眠回调（供扩展清理按会话隔离的临时对象）。 */
+  onSessionDisposed?(sessionId: string): Promise<void> | void
+  /** 返回扩展当前仍在使用中的内存表/视图名（供孤儿表回收器避让）。 */
+  getActiveTableNames?(): Iterable<string>
   /** 生命周期销毁回调。 */
   dispose?(): Promise<void> | void
 }
@@ -184,6 +188,45 @@ export class ExtensionRegistry {
       for (const slot of ext.registerUiSlots?.() ?? []) out.push(slot)
     }
     return out
+  }
+
+  /** 汇总所有已注册扩展声明的活跃内存表/视图名（单个扩展异常相互隔离）。 */
+  collectActiveTableNames(): Set<string> {
+    const active = new Set<string>()
+    for (const ext of this.extensions.values()) {
+      if (!ext.getActiveTableNames) continue
+      try {
+        for (const name of ext.getActiveTableNames()) {
+          if (typeof name === 'string' && name) active.add(name)
+        }
+      } catch {
+        // 单个扩展枚举失败不得影响其余保护集合 / Single extension error must not disrupt remaining active set
+      }
+    }
+    return active
+  }
+
+  async disposeSession(sessionId: string, timeoutMs = 5_000): Promise<void> {
+    for (const ext of this.extensions.values()) {
+      if (!ext.onSessionDisposed) continue
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const result = ext.onSessionDisposed(sessionId)
+        if (result && typeof (result as PromiseLike<void>).then === 'function') {
+          await Promise.race([
+            result,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, timeoutMs)
+              timer.unref?.()
+            }),
+          ])
+        }
+      } catch {
+        // 单个扩展的会话清理失败不得阻断其余清理流程 / Single extension cleanup failure must not block remaining cleanup
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    }
   }
 
   async disposeAll(): Promise<void> {

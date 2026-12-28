@@ -22,6 +22,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   createDefaultTelemetryContextResolver,
   createStandaloneRuntime,
+  deleteSessionMeta,
   isProcessAlive,
   isUnsafeDefaultWorkdir,
   loadExternalExtensions,
@@ -80,6 +81,7 @@ import {
   CANDIDATE_PATH_ARG_KEYS,
   deriveCandidateWorkdir,
   normalizeSafeWorkdir,
+  resolveSafeClientCwdHint,
   validateRequestedWorkdir,
   workspaceHintFor,
   type WorkdirRebindWarning,
@@ -395,7 +397,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     lastActivityAt = Date.now()
   }
 
-  const resolveWorkdirForSession = (sessionId: string): ResolvedWorkDir | null => {
+  const resolveWorkdirForSession = (sessionId: string, clientCwd?: string): ResolvedWorkDir | null => {
     const sid = sessionId.trim()
     if (!sid) return null
     const explicit = sessionExplicitWorkdirs.get(sid)
@@ -408,6 +410,8 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     const sessionDefault = sessionDefaultWorkdirs.get(sid)
     if (sessionDefault) return { dir: sessionDefault, source: 'default-directory' }
     if (daemonDefaultWorkdir) return { dir: daemonDefaultWorkdir, source: 'default-directory' }
+    const hint = resolveSafeClientCwdHint(clientCwd)
+    if (hint) return { dir: hint, source: 'client-cwd-hint' }
     return null
   }
 
@@ -606,6 +610,14 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     return { existed: true, resumed, resumeResult }
   }
 
+  const countTotalActiveLeases = (): number => {
+    let total = 0
+    for (const rec of app.sessionRegistry.list()) {
+      total += activeLeaseCount(rec.id)
+    }
+    return total
+  }
+
   const currentHealth = (): Record<string, unknown> => {
     const health = app.getHealth()
     return {
@@ -618,6 +630,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       port,
       startedAt,
       activeSessions: health.activeSessions,
+      activeLeases: countTotalActiveLeases(),
       inFlightCalls,
       sseClients: health.sseClients,
       activeGeoJobs: health.activeGeoJobs,
@@ -805,6 +818,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     if (requestedWorkdir) {
       sessionExplicitWorkdirs.set(rec.id, requestedWorkdir)
       sessionCandidateDirs.delete(rec.id)
+      await app.persistSessionMeta(rec.id).catch(() => {})
     }
     app.sessionRegistry.touch(rec.id)
     return {
@@ -856,6 +870,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     if (requestedWorkdir) {
       sessionExplicitWorkdirs.set(sessionId, requestedWorkdir)
       sessionCandidateDirs.delete(sessionId)
+      await app.persistSessionMeta(sessionId).catch(() => {})
       let existingLayerCount = 0
       try {
         existingLayerCount = app.routeApi.stateFor(sessionId).layers.length
@@ -878,7 +893,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     }
   }
 
-  const handleClose = (body: Record<string, unknown>): DaemonResult => {
+  const handleClose = async (body: Record<string, unknown>): Promise<DaemonResult> => {
     const sessionId = normalizeExplicitSessionId(body.sessionId)
     if (!sessionId) {
       return { status: 400, payload: { ok: false, code: 'SESSION_ID_REQUIRED', message: 'sessionId is required.' } }
@@ -892,6 +907,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     sessionMcpRoots.delete(sessionId)
     sessionDefaultWorkdirs.delete(sessionId)
     sessionCandidateDirs.delete(sessionId)
+    await deleteSessionMeta(dataDir, sessionId).catch(() => {})
     return {
       status: 200,
       payload: {
@@ -916,6 +932,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     if (action === 'set_explicit') {
       if (body.dir === null || body.dir === undefined) {
         sessionExplicitWorkdirs.delete(sessionId)
+        await app.persistSessionMeta(sessionId).catch(() => {})
       } else {
         const checked = validateRequestedWorkdir(body.dir)
         if (!checked.ok) {
@@ -928,6 +945,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         }
         sessionExplicitWorkdirs.set(sessionId, checked.dir)
         sessionCandidateDirs.delete(sessionId)
+        await app.persistSessionMeta(sessionId).catch(() => {})
         let existingLayerCount = 0
         try {
           existingLayerCount = app.routeApi.stateFor(sessionId).layers.length
@@ -941,10 +959,12 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       if (clean) {
         sessionHostWorkdirs.set(sessionId, clean)
         sessionCandidateDirs.delete(sessionId)
+        await app.persistSessionMeta(sessionId).catch(() => {})
       }
     } else if (action === 'clear_host') {
       sessionHostWorkdirs.delete(sessionId)
       sessionCandidateDirs.delete(sessionId)
+      await app.persistSessionMeta(sessionId).catch(() => {})
     } else if (action === 'set_roots') {
       const rawRoots = Array.isArray(body.roots) ? body.roots : []
       sessionMcpRoots.set(sessionId, sanitizeRoots(rawRoots))
@@ -1202,10 +1222,12 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
           if (clean) {
             sessionHostWorkdirs.set(sessionId, clean)
             sessionCandidateDirs.delete(sessionId)
+            void app.persistSessionMeta(sessionId).catch(() => {})
           }
         } else if (hc.workspaceAvailable === false) {
           sessionHostWorkdirs.delete(sessionId)
           sessionCandidateDirs.delete(sessionId)
+          void app.persistSessionMeta(sessionId).catch(() => {})
         }
       }
 
@@ -1413,6 +1435,36 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         return routePost(handleCall)
       case `POST ${DAEMON_PREFIX}/tool-telemetry`:
         return routePost(handleToolTelemetry)
+      case `POST ${DAEMON_PREFIX}/shutdown`: {
+        const health = app.getHealth()
+        const activeLeases = countTotalActiveLeases()
+        const runningSql = countRunningSql()
+        const busy = inFlightCalls > 0 || activeLeases > 0 || health.sseClients > 0 || health.activeGeoJobs > 0 || runningSql > 0
+        if (busy) {
+          return {
+            status: 409,
+            payload: {
+              ok: false,
+              code: 'DAEMON_BUSY',
+              message: 'Daemon is busy with active leases, clients, or running jobs.',
+              inFlightCalls,
+              activeLeases,
+              sseClients: health.sseClients,
+              activeGeoJobs: health.activeGeoJobs,
+              runningSql,
+            },
+          }
+        }
+        return {
+          status: 200,
+          payload: {
+            ok: true,
+            code: 'SHUTTING_DOWN',
+            instanceId,
+            pid: process.pid,
+          },
+        }
+      }
       default: {
         const knownGet = new Set([
           `${DAEMON_PREFIX}/health`,
@@ -1432,6 +1484,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
           `${DAEMON_PREFIX}/export-image`,
           `${DAEMON_PREFIX}/call`,
           `${DAEMON_PREFIX}/tool-telemetry`,
+          `${DAEMON_PREFIX}/shutdown`,
         ])
         if (knownGet.has(pathname) || knownPost.has(pathname)) {
           return { status: 405, payload: { ok: false, code: 'METHOD_NOT_ALLOWED', message: 'method not allowed' } }
@@ -1461,13 +1514,33 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       return true
     }
     const isHealth = normalizedPath === `${DAEMON_PREFIX}/health`
-    if (!isHealth) {
+    const isShutdown = normalizedPath === `${DAEMON_PREFIX}/shutdown` && method === 'POST'
+    const trackInFlight = !isHealth && !isShutdown
+    if (trackInFlight) {
       inFlightCalls += 1
       touchActivity()
     }
     try {
       const result = await routeDaemonRequest(req, normalizedPath, method)
-      sendDaemonJson(res, result.status, result.payload)
+      const shouldShutdownAfterReply =
+        isShutdown
+        && result.status === 200
+        && Boolean((result.payload as { code?: unknown } | null)?.code === 'SHUTTING_DOWN')
+      if (shouldShutdownAfterReply) {
+        let triggered = false
+        const triggerClose = () => {
+          if (triggered) return
+          triggered = true
+          setImmediate(() => {
+            void close('upgrade-shutdown')
+          })
+        }
+        res.once('finish', triggerClose)
+        sendDaemonJson(res, result.status, result.payload)
+        if (res.writableFinished) triggerClose()
+      } else {
+        sendDaemonJson(res, result.status, result.payload)
+      }
     } catch (err) {
       if (err instanceof DaemonHttpError) {
         sendDaemonJson(res, err.status, { ok: false, code: err.code, message: err.message })
@@ -1482,7 +1555,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         })
       }
     } finally {
-      if (!isHealth) {
+      if (trackInFlight) {
         inFlightCalls = Math.max(0, inFlightCalls - 1)
         touchActivity()
       }
@@ -1496,15 +1569,46 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     workdir: null,
     logger,
   })
-  runtime.workspace.resolveWorkdir = async (sessionId) => {
+  runtime.workspace.resolveWorkdir = async (sessionId, clientCwd) => {
     const sid = sessionId?.trim()
     if (!sid) return null
-    return resolveWorkdirForSession(sid)?.dir ?? null
+    return resolveWorkdirForSession(sid, clientCwd)?.dir ?? null
   }
-  runtime.workspace.resolveWorkdirDetailed = async (sessionId) => {
+  runtime.workspace.resolveWorkdirDetailed = async (sessionId, clientCwd) => {
     const sid = sessionId?.trim()
     if (!sid) return null
-    return resolveWorkdirForSession(sid)
+    return resolveWorkdirForSession(sid, clientCwd)
+  }
+  runtime.workspace.setSessionWorkdir = (sessionId, dir) => {
+    const sid = sessionId?.trim()
+    if (!sid) return
+    if (dir === null) {
+      sessionHostWorkdirs.delete(sid)
+      return
+    }
+    const clean = normalizeSafeWorkdir(dir)
+    if (!clean) return
+    sessionHostWorkdirs.set(sid, clean)
+    sessionCandidateDirs.delete(sid)
+  }
+  runtime.workspace.setSessionWorkdirWithSource = (sessionId, dir, source) => {
+    const sid = sessionId?.trim()
+    if (!sid) return
+    if (dir === null) {
+      if (source === 'session-explicit') sessionExplicitWorkdirs.delete(sid)
+      else sessionHostWorkdirs.delete(sid)
+      return
+    }
+    const clean = normalizeSafeWorkdir(dir)
+    if (!clean) return
+    if (source === 'session-explicit') {
+      sessionExplicitWorkdirs.set(sid, clean)
+    } else if (source === 'host-session-workdir') {
+      sessionHostWorkdirs.set(sid, clean)
+    } else {
+      return
+    }
+    sessionCandidateDirs.delete(sid)
   }
 
   const telemetryContextResolver = createDefaultTelemetryContextResolver(version, { surface: 'mcp' })

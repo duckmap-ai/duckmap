@@ -145,6 +145,8 @@ export interface WorkspaceAutoSaveState {
   error?: string
   /** 外部来源文件绝对路径（只作为来源说明展示，绝不作为自动保存覆写目标）。 */
   externalPath?: string
+  /** 为 true 表示目标 `.dmap` 已被外部进程修改，自动保存已暂停以防静默覆写。 */
+  conflict?: boolean
 }
 
 /** 工作空间 `<workdir>/maps/` 下的 `.dmap` 地图条目摘要。 */

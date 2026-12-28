@@ -4294,6 +4294,43 @@
   max-width: 580px;
 }
 
+.dbDialogTabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--st-surface-subtle, rgba(127, 127, 127, 0.1));
+  border: 1px solid var(--st-border);
+  width: fit-content;
+}
+
+.dbDialogTab {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--st-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.dbDialogTab:hover:not(:disabled) {
+  color: var(--st-text);
+}
+
+.dbDialogTabActive {
+  background: var(--st-surface, var(--st-bg));
+  color: var(--st-accent, #24d1c9);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.dbDialogAliasRow {
+  display: flex;
+  align-items: center;
+}
+
 .dbDialogDesc {
   font-size: 12.5px;
   line-height: 1.55;

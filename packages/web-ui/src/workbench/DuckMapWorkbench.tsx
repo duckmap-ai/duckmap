@@ -41,6 +41,7 @@ import type { SessionHistoryActionResponse } from '@duckmap/shared/history'
 import { applyDuckmapTheme, getDuckmapTheme, type DuckmapTheme } from '../theme.js'
 import { WebgisConfigCard } from '../WebgisConfigCard.js'
 import { CliAiDialog } from '../CliAiDialog.js'
+import { CliAiMenuIcon } from '../icons/TopbarIcons.js'
 import styles from '../webgis.module.css'
 import { WorkbenchTopbarSlotProvider, WorkbenchTopbarSlotTarget, WorkbenchTutorSlotTarget } from './topbar-slot.js'
 
@@ -369,7 +370,7 @@ export function DuckMapWorkbench({
                   <i />
                   <i />
                 </span>
-                <span className={styles.workbenchTitle}>{workbenchTitle}</span>
+                <span className={styles.workbenchTitle}>{effectiveBridge.t('workbench.brand')}</span>
                 {showConnStatus && (
                   <span
                     className={styles.workbenchConn}
@@ -384,29 +385,28 @@ export function DuckMapWorkbench({
                     <span className={styles.workbenchConnLabel}>{connLabel}</span>
                   </span>
                 )}
-                {sessionManaged && (
+                {/* Agent 联动是默认常态，常态不显示按钮；仅在对照画布时可一键切回 Agent 焦点 / Agent-linked is the steady state; only manual canvases show the amber switch-back button */}
+                {sessionManaged && !isActiveAgentSession && (
                   <button
                     type="button"
                     className={styles.workbenchSessionBtn}
-                    data-agent-linked={isActiveAgentSession ? 'true' : 'false'}
-                    onClick={() => { if (!isActiveAgentSession) void handleSwitchToAgent() }}
-                    title={effectiveBridge.t(
-                      isActiveAgentSession ? 'workbench.sessionAgentLinkedTip' : 'workbench.sessionManualCanvasTip',
-                      { id: effectiveSessionId },
-                    )}
-                    aria-label={effectiveBridge.t(
-                      isActiveAgentSession ? 'workbench.sessionAgentLinked' : 'workbench.sessionManualCanvas',
-                    )}
+                    data-agent-linked="false"
+                    onClick={() => { void handleSwitchToAgent() }}
+                    title={effectiveBridge.t('workbench.sessionManualCanvasTip', { id: effectiveSessionId })}
+                    aria-label={effectiveBridge.t('workbench.sessionManualCanvas')}
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                       <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
                     </svg>
+                    <span className={styles.workbenchSessionBtnLabel}>{effectiveBridge.t('workbench.sessionManualCanvas')}</span>
                   </button>
                 )}
               </div>
 
-              {/* 地图一级菜单 Portal 插槽：由 LayerPanel 注入地图切换 / 自动保存 / 添加 / 分析 / 导出 */}
+              <span className={styles.workbenchBrandSep} aria-hidden="true">/</span>
+
+              {/* 地图一级菜单 Portal 插槽：由 LayerPanel 注入文档切换 / 保存态 / 添加 / SQL / 对比 / 导出 / 插件中心 */}
               <WorkbenchTopbarSlotTarget
                 className={styles.workbenchMapMenuSlot}
                 data-workbench-map-menu-slot=""
@@ -443,23 +443,33 @@ export function DuckMapWorkbench({
                 </button>
                 <button
                   type="button"
-                  className={cliAiOpen ? `${styles.workbenchBtn} ${styles.workbenchBtnSettingsOpen}` : styles.workbenchBtn}
+                  className={cliAiOpen ? `${styles.workbenchGhostBtn} ${styles.workbenchGhostBtnActive}` : styles.workbenchGhostBtn}
                   onClick={() => {
                     setSettingsOpen(false)
                     setCliAiOpen((v) => !v)
                   }}
+                  aria-expanded={cliAiOpen}
+                  aria-label={effectiveBridge.t('workbench.cliAi')}
+                  title={effectiveBridge.t('workbench.cliAi')}
                 >
-                  {effectiveBridge.t('workbench.cliAi')}
+                  <CliAiMenuIcon />
+                  <span>{effectiveBridge.t('workbench.cliAi')}</span>
                 </button>
                 <button
                   type="button"
-                  className={settingsOpen ? `${styles.workbenchBtn} ${styles.workbenchBtnSettingsOpen}` : styles.workbenchBtn}
+                  className={settingsOpen ? `${styles.workbenchIconBtn} ${styles.workbenchIconBtnActive}` : styles.workbenchIconBtn}
                   onClick={() => {
                     setCliAiOpen(false)
                     setSettingsOpen((v) => !v)
                   }}
+                  aria-expanded={settingsOpen}
+                  aria-label={effectiveBridge.t('workbench.settings')}
+                  title={effectiveBridge.t('workbench.settings')}
                 >
-                  {effectiveBridge.t('workbench.settings')}
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
                 </button>
                 <WorkbenchTutorSlotTarget
                   className={styles.workbenchTutorSlot}

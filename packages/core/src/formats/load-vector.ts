@@ -367,7 +367,7 @@ export async function loadStReadVectorLayer(
   })
   return {
     ...data,
-    duckGeom: data.duckGeom ? { column: data.duckGeom.column, format: 'wkb' as const, sourceCrs: data.duckGeom.sourceCrs } : undefined,
+    duckGeom: data.duckGeom ? { column: data.duckGeom.column, format: data.duckGeom.format, sourceCrs: data.duckGeom.sourceCrs } : undefined,
   } as LoadedVectorData
 }
 

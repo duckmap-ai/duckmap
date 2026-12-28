@@ -31,7 +31,7 @@ import {
 } from '@duckmap/core'
 import { DUCKMAP_MCP_VERSION } from './version.js'
 import type { McpToolProfile } from './profiles.js'
-import { deriveCandidateWorkdir, normalizeSafeWorkdir } from './workspace-utils.js'
+import { deriveCandidateWorkdir, normalizeSafeWorkdir, resolveSafeClientCwdHint } from './workspace-utils.js'
 
 /** 将全部 Core 日志安全定向到 stderr，防止污染 MCP STDIO JSON-RPC 通道。 */
 export function createStderrLogger(verbose = false): HostLogger {
@@ -159,6 +159,8 @@ export interface McpWorkbenchOptions {
   port?: number
   /** 默认工作区目录；传 `null` 时禁用静态回退（必须由宿主上下文或客户端 cwd 绑定，如 DSH MCP 桥接）。 */
   workdir?: string | null
+  /** 是否以 `--dynamic-workdir` 动态工作区模式启动（延迟首次 attach，等待宿主上下文路由会话，避免产生空垃圾会话）。 */
+  dynamicWorkdir?: boolean
   dataDir?: string
   /** MCP 工具档位：full（全部工具，默认）或 lite（16 个高频工具）。 / MCP tool profile: full (default) or lite (16 high-frequency tools). */
   profile?: McpToolProfile
@@ -364,7 +366,7 @@ export async function startMcpWorkbench(
   const getActiveSessionId = (): string =>
     server?.app.sessionRegistry.activeSessionId ?? initialSessionId
 
-  const resolveWorkdirForSession = (sessionId?: string): ResolvedWorkDir | null => {
+  const resolveWorkdirForSession = (sessionId?: string, clientCwd?: string): ResolvedWorkDir | null => {
     const sid = sessionId?.trim() || getActiveSessionId()
     const explicit = sessionExplicitWorkdirs.get(sid)
     if (explicit) return { dir: explicit, source: 'session-explicit' }
@@ -373,7 +375,10 @@ export async function startMcpWorkbench(
     for (const root of mcpRoots) {
       if (!isUnsafeDefaultWorkdir(root)) return { dir: root, source: 'mcp-roots' }
     }
+    // 有意排在 client-cwd-hint 之前：显式 `--workdir` 或安全启动 cwd 优先于浏览器 URL/header 提示。
     if (fallbackWorkdir) return { dir: fallbackWorkdir, source: 'default-directory' }
+    const hint = resolveSafeClientCwdHint(clientCwd)
+    if (hint) return { dir: hint, source: 'client-cwd-hint' }
     return null
   }
 
@@ -415,9 +420,38 @@ export async function startMcpWorkbench(
   })
 
   // 让 @duckmap/core 的所有工具/路由（自动保存、listWorkspaceMaps、SQL Console 等）复用同一套严格按会话的优先级：
-  // session-explicit > host-session-workdir > mcp-roots > default-directory > 未绑定（null）。
-  runtime.workspace.resolveWorkdir = async (sessionId) => resolveWorkdirForSession(sessionId)?.dir ?? null
-  runtime.workspace.resolveWorkdirDetailed = async (sessionId) => resolveWorkdirForSession(sessionId)
+  // session-explicit > host-session-workdir > mcp-roots > default-directory > client-cwd-hint（受控末位兜底） > 未绑定（null）。
+  runtime.workspace.resolveWorkdir = async (sessionId, clientCwd) => resolveWorkdirForSession(sessionId, clientCwd)?.dir ?? null
+  runtime.workspace.resolveWorkdirDetailed = async (sessionId, clientCwd) => resolveWorkdirForSession(sessionId, clientCwd)
+  runtime.workspace.setSessionWorkdir = (sessionId, dir) => {
+    const targetSid = sessionId?.trim() || getActiveSessionId()
+    if (dir === null) {
+      sessionHostWorkdirs.delete(targetSid)
+      return
+    }
+    const clean = normalizeSafeWorkdir(dir)
+    if (!clean) return
+    sessionHostWorkdirs.set(targetSid, clean)
+    sessionCandidateDirs.delete(targetSid)
+  }
+  runtime.workspace.setSessionWorkdirWithSource = (sessionId, dir, source) => {
+    const targetSid = sessionId?.trim() || getActiveSessionId()
+    if (dir === null) {
+      if (source === 'session-explicit') sessionExplicitWorkdirs.delete(targetSid)
+      else sessionHostWorkdirs.delete(targetSid)
+      return
+    }
+    const clean = normalizeSafeWorkdir(dir)
+    if (!clean) return
+    if (source === 'session-explicit') {
+      sessionExplicitWorkdirs.set(targetSid, clean)
+    } else if (source === 'host-session-workdir') {
+      sessionHostWorkdirs.set(targetSid, clean)
+    } else {
+      return
+    }
+    sessionCandidateDirs.delete(targetSid)
+  }
 
   // 以 MCP 形态启动：surface=mcp + 真实 duckmap-mcp 包版本；host_name/host_version 在 initialize 后由 clientInfo 注入。
   const telemetryContextResolver = createDefaultTelemetryContextResolver(DUCKMAP_MCP_VERSION, {
@@ -501,34 +535,31 @@ export async function startMcpWorkbench(
     isSystemBrowserAllowed,
     bindHostWorkdir(cwd, sessionId) {
       const dir = normalizeSafeWorkdir(cwd)
-      const setter = runtime.workspace.setSessionWorkdir
-      if (!dir || typeof setter !== 'function') return false
+      if (!dir) return false
       const targetSid = sessionId?.trim() || getActiveSessionId()
-      setter.call(runtime.workspace, targetSid, dir)
       sessionHostWorkdirs.set(targetSid, dir)
       sessionCandidateDirs.delete(targetSid)
+      void srv.app.persistSessionMeta(targetSid).catch(() => {})
       return true
     },
     clearHostWorkdir(sessionId) {
       const targetSid = sessionId?.trim() || getActiveSessionId()
-      const setter = runtime.workspace.setSessionWorkdir
-      if (typeof setter === 'function') setter.call(runtime.workspace, targetSid, null)
       sessionHostWorkdirs.delete(targetSid)
       sessionCandidateDirs.delete(targetSid)
+      void srv.app.persistSessionMeta(targetSid).catch(() => {})
     },
     setExplicitWorkdir(dir, sessionId) {
       const targetSid = sessionId?.trim() || getActiveSessionId()
-      const setter = runtime.workspace.setSessionWorkdir
       if (dir === null) {
         sessionExplicitWorkdirs.delete(targetSid)
-        if (typeof setter === 'function') setter.call(runtime.workspace, targetSid, null)
+        void srv.app.persistSessionMeta(targetSid).catch(() => {})
         return true
       }
       const clean = normalizeSafeWorkdir(dir)
       if (!clean) return false
       sessionExplicitWorkdirs.set(targetSid, clean)
       sessionCandidateDirs.delete(targetSid)
-      if (typeof setter === 'function') setter.call(runtime.workspace, targetSid, clean)
+      void srv.app.persistSessionMeta(targetSid).catch(() => {})
       return true
     },
     setMcpRoots(roots) {

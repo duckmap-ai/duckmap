@@ -390,13 +390,15 @@ export function CatalogPanel(props: CatalogPanelProps): JSX.Element {
         ],
       })
     }
+    const isRemote = db.sourceType === 'remote'
+    const displayTarget = isRemote ? (db.remoteUrl || db.name) : db.filePath
     return (
       <div
         key={`db-${db.id}`}
         className={`${styles.catalogDbItem} ${selectedSqlName === db.alias ? styles.catalogItemSelected : ''}`}
         data-attached-database={db.alias}
-        title={`${db.alias}
-${db.filePath}`}
+        data-attached-database-source={isRemote ? 'remote' : 'local'}
+        title={`${db.alias}\n${displayTarget}`}
       >
         <div className={styles.catalogDbHead}>
           <button
@@ -414,6 +416,7 @@ ${db.filePath}`}
           <span className={`${styles.catalogTag} ${db.status === 'error' ? styles.catalogTagErr : styles.catalogTagOk}`}>
             {db.kind === 'sqlite' ? 'SQLITE' : 'DUCKDB'}
           </span>
+          {isRemote && <span className={`${styles.catalogTag} ${styles.catalogTagAccent}`}>{t('studio.remoteHttps')}</span>}
           <span className={styles.catalogTag}>{t('studio.readOnly')}</span>
           <button
             type="button"
@@ -424,7 +427,7 @@ ${db.filePath}`}
             ⋯
           </button>
         </div>
-        <div className={styles.catalogDbPath} title={db.filePath}>{db.filePath}</div>
+        <div className={styles.catalogDbPath} title={displayTarget}>{displayTarget}</div>
         {db.error && <div className={styles.catalogError}>{db.error}</div>}
         {!collapsed && db.tables.length > 0 && (
           <div className={styles.catalogDbTables}>

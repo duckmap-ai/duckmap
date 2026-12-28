@@ -362,7 +362,21 @@ async function respondWithFormatPlan(opts: {
       pushed.push(layer)
     }
   } catch (err) {
-    for (const l of pushed) api.dropLayerResources(l)
+    const droppedTables = new Set<string>()
+    if (pushed.length > 0) {
+      const pushedSet = new Set(pushed)
+      state.layers = state.layers.filter((l) => !pushedSet.has(l))
+    }
+    for (const l of pushed) {
+      if (l.duckTable) droppedTables.add(l.duckTable)
+      api.dropLayerResources(l)
+    }
+    for (const lr of rawResult.layers) {
+      if (lr.kind === 'vector' && lr.data.duckTable && !droppedTables.has(lr.data.duckTable)) {
+        droppedTables.add(lr.data.duckTable)
+        await engine.dropTable(lr.data.duckTable).catch(() => {})
+      }
+    }
     throw err
   }
   releasePlan(plan.runId, { removeTemp: true })
@@ -387,7 +401,7 @@ async function respondWithFormatPlan(opts: {
   })
 }
 
-export const handleInspectFile: RouteHandler = (req, res, _url, _pathname, sessionId, _state, api) => {
+export const handleInspectFile: RouteHandler = (req, res, url, _pathname, sessionId, _state, api) => {
   // 轻量探测本地文件（不加载）：扩展名 + magic 嗅探 → 图层候选列表 → 阈值判定，返回 runId 供后续 load-local 选层。
   return void (async () => {
     try {
@@ -396,14 +410,17 @@ export const handleInspectFile: RouteHandler = (req, res, _url, _pathname, sessi
         const msg = localizedErrorTextOr(e, requestLocale(req), '请求体无效', 'Invalid request body')
         return void fail(req, res, 400, 'BAD_REQUEST', msg, msg)
       }
-      const data = JSON.parse(raw || '{}') as { path?: unknown; workspaceOnly?: unknown }
+      const data = JSON.parse(raw || '{}') as { path?: unknown; workspaceOnly?: unknown; clientCwd?: unknown }
       const inputPath = typeof data.path === 'string' ? data.path.trim() : ''
       if (!inputPath) return void fail(req, res, 400, 'INVALID_REQUEST', '缺少文件路径 path', 'Missing file path (path)')
+      const clientCwd = headerString(req, 'x-webgis-cwd')
+        || url.searchParams.get('cwd')?.trim()
+        || (typeof data.clientCwd === 'string' && data.clientCwd.trim() ? data.clientCwd.trim() : undefined)
       const workspaceOnly = data.workspaceOnly === true
-      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, requestLocale(req))
+      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, requestLocale(req), clientCwd)
       let workDir: string | null = null
       if (workspaceOnly) {
-        workDir = (await api.runtime.workspace.resolveWorkdir(sessionId)) ?? null
+        workDir = (await api.runtime.workspace.resolveWorkdir(sessionId, clientCwd)) ?? null
         if (!workDir || !(await isRealPathInsideWorkspace(workDir, resolved))) {
           return void fail(req, res, 403, 'PATH_OUTSIDE_WORKSPACE', '仅允许加载当前工作区内的文件', 'Only files inside the current workspace can be loaded')
         }
@@ -1417,23 +1434,31 @@ export const handleImport: RouteHandler = (req, res, url, _pathname, sessionId, 
       const baseName = (cleanName.replace(/\.(zip|shp|csv|xlsx|xls|geojson|json)$/i, '') || 'import') + sheetSuffix
       let big: IngestBigResult | null = null
       try { big = await ingestBigGeojson(geojson as unknown as FeatureCollection) } catch { big = null }
-      const layer = makeResultLayer({
-        id: `import_${++api.seqs.importSeq}`,
-        name: baseName,
-        geojson: big?.geojson ?? geojson,
-        source: 'import',
-        ...(suggestedMode ? { mode: suggestedMode } : {}),
-        ...(big
-          ? {
-              duckTable: big.duckTable,
-              duckGeom: big.duckGeom,
-              totalCount: big.totalCount,
-              families: big.families,
-              fullBbox: big.fullBbox,
-            }
-          : {}),
-      })
-      state.layers = appendLayer(state.layers, layer)
+      let ownedBigTable = big?.duckTable
+      let layer: GisLayer
+      try {
+        layer = makeResultLayer({
+          id: `import_${++api.seqs.importSeq}`,
+          name: baseName,
+          geojson: big?.geojson ?? geojson,
+          source: 'import',
+          ...(suggestedMode ? { mode: suggestedMode } : {}),
+          ...(big
+            ? {
+                duckTable: big.duckTable,
+                duckGeom: big.duckGeom,
+                totalCount: big.totalCount,
+                families: big.families,
+                fullBbox: big.fullBbox,
+              }
+            : {}),
+        })
+        state.layers = appendLayer(state.layers, layer)
+        ownedBigTable = undefined
+      } catch (err) {
+        if (ownedBigTable) await getDuckDb().dropTable(ownedBigTable).catch(() => {})
+        throw err
+      }
       api.bumpActivateGis(sessionId)
       json(res, {
         ok: true,
@@ -1461,6 +1486,7 @@ async function resolveSessionFilePath(
   sessionId: string | undefined,
   api: RouteApi,
   locale: DuckMapLocale = 'zh',
+  clientCwd?: string,
 ): Promise<string> {
   const cleaned = normalizeLocalPathInput(rawPath)
   if (!cleaned) throw new Error(pickLocalized(locale, '文件路径为空', 'File path is empty'))
@@ -1469,7 +1495,7 @@ async function resolveSessionFilePath(
     return cleaned
   }
   // 尝试从 DSH 会话工作目录解析相对路径 / Try resolving the relative path from the DSH session working directory
-  const workDir = await api.runtime.workspace.resolveWorkdir(sessionId)
+  const workDir = await api.runtime.workspace.resolveWorkdir(sessionId, clientCwd)
   if (workDir) {
     const candidate = resolvePath(workDir, cleaned)
     if (existsSync(candidate)) return candidate
@@ -1724,7 +1750,7 @@ export const handleLoadMapLocal: RouteHandler = (req, res, url, _pathname, sessi
       const locale = requestLocale(req)
       const inputPath = typeof data.path === 'string' ? data.path.trim() : ''
       if (!inputPath) return void fail(req, res, 400, 'PATH_REQUIRED', '缺少地图文件路径 path', 'Missing map file path (path)')
-      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, locale)
+      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, locale, clientCwd)
       if (isLegacyDuckmapFileName(resolved)) {
         throw new DmapExportError('LEGACY_FORMAT_UNSUPPORTED', legacyDmapUnsupportedMessage(locale))
       }
@@ -1840,7 +1866,7 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
 
       const inputPath = typeof data.path === 'string' ? data.path.trim() : ''
       if (!inputPath) return void fail(req, res, 400, 'PATH_REQUIRED', '缺少文件路径 path', 'Missing file path (path)')
-      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, locale)
+      const resolved = await resolveSessionFilePath(inputPath, sessionId, api, locale, clientCwd)
       let workDir: string | null = null
       if (data.workspaceOnly === true) {
         workDir = (await api.runtime.workspace.resolveWorkdir(sessionId, clientCwd)) ?? null
@@ -1974,24 +2000,32 @@ export const handleLoadLocal: RouteHandler = (req, res, url, _pathname, sessionI
       let big: IngestBigResult | null = null
       try { big = await ingestBigGeojson(fc) } catch { big = null }
       const baseName = ds.name.replace(/\.(zip|shp|csv|xlsx|xls|geojson|json)$/i, '') || 'dataset'
-      const layer = makeResultLayer({
-        id: `import_${++api.seqs.importSeq}`,
-        name: baseName,
-        geojson: (big?.geojson ?? fc) as unknown as GeoJson,
-        source: 'import',
-        ...(ds.suggestedMode ? { mode: ds.suggestedMode } : {}),
-        ...(big
-          ? {
-              duckTable: big.duckTable,
-              duckGeom: big.duckGeom,
-              totalCount: big.totalCount,
-              families: big.families,
-              fullBbox: big.fullBbox,
-            }
-          : {}),
-      })
-      layer.sourcePath = resolved
-      state.layers = appendLayer(state.layers, layer)
+      let ownedBigTable = big?.duckTable
+      let layer: GisLayer
+      try {
+        layer = makeResultLayer({
+          id: `import_${++api.seqs.importSeq}`,
+          name: baseName,
+          geojson: (big?.geojson ?? fc) as unknown as GeoJson,
+          source: 'import',
+          ...(ds.suggestedMode ? { mode: ds.suggestedMode } : {}),
+          ...(big
+            ? {
+                duckTable: big.duckTable,
+                duckGeom: big.duckGeom,
+                totalCount: big.totalCount,
+                families: big.families,
+                fullBbox: big.fullBbox,
+              }
+            : {}),
+        })
+        layer.sourcePath = resolved
+        state.layers = appendLayer(state.layers, layer)
+        ownedBigTable = undefined
+      } catch (err) {
+        if (ownedBigTable) await getDuckDb().dropTable(ownedBigTable).catch(() => {})
+        throw err
+      }
       api.bumpActivateGis(sessionId)
       const note = localizeRuntimeText(ds.note ?? '', locale)
       json(res, {

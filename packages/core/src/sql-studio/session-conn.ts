@@ -177,6 +177,7 @@ export class SessionConn {
   private closed = false
   private spatialLoaded = false
   private sqliteLoaded = false
+  private httpfsLoaded = false
 
   constructor(conn: DuckDBConnection) {
     this.conn = conn
@@ -287,6 +288,27 @@ export class SessionConn {
     try {
       await this.execInternal('LOAD sqlite', undefined, 20_000)
       this.sqliteLoaded = true
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** 加载 httpfs 扩展并施加连接级安全/超时参数（幂等、失败不抛）。 / Load httpfs and apply per-connection TLS/timeout hardening (idempotent). */
+  async loadHttpfs(): Promise<boolean> {
+    if (this.httpfsLoaded) return true
+    try {
+      await this.execInternal('LOAD httpfs', undefined, 20_000)
+      for (const stmt of [
+        'SET enable_server_cert_verification = true',
+        'SET http_timeout = 15',
+        'SET http_retries = 1',
+      ]) {
+        try {
+          await this.execInternal(stmt, undefined, 5_000)
+        } catch { /* 兼容不同 DuckDB 构建 / ignore unsupported settings */ }
+      }
+      this.httpfsLoaded = true
       return true
     } catch {
       return false

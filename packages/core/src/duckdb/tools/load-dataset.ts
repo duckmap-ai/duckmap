@@ -183,8 +183,20 @@ export function registerLoadDatasetTool(ctx: Context, deps: DuckToolDeps): void 
           })
           const session = sess(exec)
           const pushed: Array<{ push: PushResult; layer: GisLayer; summary: LayerSummary }> = []
-          for (const lr of loaded.layers) {
-            pushed.push(await session.pushFormatLayer(lr, { sourcePath: remote ? source : unifiedLocal }))
+          try {
+            for (const lr of loaded.layers) {
+              pushed.push(await session.pushFormatLayer(lr, { sourcePath: remote ? source : unifiedLocal }))
+            }
+          } catch (err) {
+            const pushedTables = new Set(
+              pushed.map((p) => p.layer.duckTable).filter((t): t is string => Boolean(t)),
+            )
+            for (const lr of loaded.layers) {
+              if (lr.kind === 'vector' && lr.data.duckTable && !pushedTables.has(lr.data.duckTable)) {
+                await engine.dropTable(lr.data.duckTable).catch(() => {})
+              }
+            }
+            throw err
           }
           if ('pick' in session.st) session.st.pick = null
           const first = pushed[0]!

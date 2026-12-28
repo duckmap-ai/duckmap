@@ -2635,10 +2635,12 @@ export function SqlStudio({
           sessionId={sessionId}
           t={t}
           onClose={() => setAttachDatabaseOpen(false)}
-          onAttached={(db) => {
+          onAttached={(db, warnings) => {
             void refreshCatalog()
             void refreshStatus()
-            showToast(t('studio.databaseAttached').replace('{alias}', db.alias))
+            const baseMsg = t('studio.databaseAttached').replace('{alias}', db.alias)
+            const warnText = Array.isArray(warnings) && warnings.length > 0 ? ` · ${warnings[0]}` : ''
+            showToast(`${baseMsg}${warnText}`)
           }}
         />
       )}

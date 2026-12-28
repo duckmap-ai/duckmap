@@ -12,7 +12,7 @@
  * - 显式工作区参数校验；
  * - 未绑定工作区提示文案。
  */
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +27,25 @@ export function normalizeSafeWorkdir(raw: string | null | undefined): string | n
   if (isUnsafeDefaultWorkdir(trimmed)) return null
   try {
     return resolve(trimmed)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 校验浏览器/前端请求头（`x-webgis-cwd` / `?cwd=`）携带的候选工作区目录：
+ * - 拒绝非绝对路径、根目录、主目录、tmp 根、`~/.duckmap`、DSH 内部目录；
+ * - 要求目录真实存在且为目录；
+ * - 复核 `realpathSync` 不逃逸到不安全目录（防符号链接逃逸）。
+ */
+export function resolveSafeClientCwdHint(raw: string | null | undefined): string | null {
+  const clean = normalizeSafeWorkdir(raw)
+  if (!clean) return null
+  try {
+    if (!existsSync(clean) || !statSync(clean).isDirectory()) return null
+    const real = realpathSync(clean)
+    if (isUnsafeDefaultWorkdir(real)) return null
+    return clean
   } catch {
     return null
   }

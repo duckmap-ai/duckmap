@@ -369,34 +369,39 @@ export async function ingestBigGeojson(
   const totalCount = fc.features.length
   if (totalCount <= minRows) return null
   const table = engine.nextTableName()
-  const { geomColumn } = await engine.createTableFromGeoJson(table, fc)
-  if (!geomColumn) {
+  try {
+    const { geomColumn } = await engine.createTableFromGeoJson(table, fc)
+    if (!geomColumn) {
+      await engine.dropTable(table).catch(() => {})
+      return null
+    }
+    const crsInfo = await engine.detectSourceCrs(table, geomColumn)
+    if (crsInfo.mixed) {
+      // 混合 SRID 且无显式指定：自动整列重投影会把其中一部分转错坐标系 → 拒绝，回退纯 geojson 渲染。 / Mixed SRIDs without explicit CRS: whole-column reprojection would corrupt part of the data -> refuse and fall back to pure GeoJSON rendering.
+      console.warn(`[webgis] 数据集含多个 SRID（${crsInfo.srids.join(', ')}），跳过自动重投影与 Arrow，回退抽样 geojson 上图`)
+      await engine.dropTable(table).catch(() => {})
+      return null
+    }
+    const sourceCrs = crsInfo.crs
+    // 几何族（全量统计）：多族时按族分层抽样（每族都上图）并把 Arrow 留给单族。 / Full-table geometry families: stratify sample when multi-family and reserve Arrow for single-family layers.
+    const families = await geomFamiliesOf(engine, table, geomColumn)
+    // 上图抽样 geojson（≤ threshold 行）；全量数据留在 duckTable，arrow 按 zoom 分级拉取。 / Sample GeoJSON for display (<= threshold rows); full data remains in `duckTable` for zoom-tiered Arrow fetching.
+    const attrs = (await engine.describe(table)).filter((c) => c.name !== geomColumn && c.name !== DUCK_RID).map((c) => c.name)
+    const selList = [...attrs.map((c) => quoteIdent(c)), buildGeomSelect(geomColumn, 'geometry', sourceCrs)].join(', ')
+    const rows = await geometrySampleRows(engine, table, selList, geomColumn, families, engine.threshold)
+    const geojson = geometryRowsToGeoJSON(rows, attrs)
+    const fullBbox = await duckTableFullBBox(engine, table, { geom: { column: geomColumn, format: 'geometry', sourceCrs } })
+    return {
+      duckTable: table,
+      duckGeom: { column: geomColumn, format: 'geometry', sourceCrs },
+      totalCount,
+      geojson,
+      ...(fullBbox ? { fullBbox } : {}),
+      ...(families.length > 1 ? { families } : {}),
+    }
+  } catch (err) {
     await engine.dropTable(table).catch(() => {})
-    return null
-  }
-  const crsInfo = await engine.detectSourceCrs(table, geomColumn)
-  if (crsInfo.mixed) {
-    // 混合 SRID 且无显式指定：自动整列重投影会把其中一部分转错坐标系 → 拒绝，回退纯 geojson 渲染。 / Mixed SRIDs without explicit CRS: whole-column reprojection would corrupt part of the data -> refuse and fall back to pure GeoJSON rendering.
-    console.warn(`[webgis] 数据集含多个 SRID（${crsInfo.srids.join(', ')}），跳过自动重投影与 Arrow，回退抽样 geojson 上图`)
-    await engine.dropTable(table).catch(() => {})
-    return null
-  }
-  const sourceCrs = crsInfo.crs
-  // 几何族（全量统计）：多族时按族分层抽样（每族都上图）并把 Arrow 留给单族。 / Full-table geometry families: stratify sample when multi-family and reserve Arrow for single-family layers.
-  const families = await geomFamiliesOf(engine, table, geomColumn)
-  // 上图抽样 geojson（≤ threshold 行）；全量数据留在 duckTable，arrow 按 zoom 分级拉取。 / Sample GeoJSON for display (<= threshold rows); full data remains in `duckTable` for zoom-tiered Arrow fetching.
-  const attrs = (await engine.describe(table)).filter((c) => c.name !== geomColumn && c.name !== DUCK_RID).map((c) => c.name)
-  const selList = [...attrs.map((c) => quoteIdent(c)), buildGeomSelect(geomColumn, 'geometry', sourceCrs)].join(', ')
-  const rows = await geometrySampleRows(engine, table, selList, geomColumn, families, engine.threshold)
-  const geojson = geometryRowsToGeoJSON(rows, attrs)
-  const fullBbox = await duckTableFullBBox(engine, table, { geom: { column: geomColumn, format: 'geometry', sourceCrs } })
-  return {
-    duckTable: table,
-    duckGeom: { column: geomColumn, format: 'geometry', sourceCrs },
-    totalCount,
-    geojson,
-    ...(fullBbox ? { fullBbox } : {}),
-    ...(families.length > 1 ? { families } : {}),
+    throw err
   }
 }
 

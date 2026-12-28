@@ -478,25 +478,32 @@ export function createDataSourcesManager(deps: DataSourcesManagerDeps): DataSour
       } catch {
         big = null
       }
-      const layer = makeResultLayer({
-        id,
-        name,
-        geojson: big?.geojson ?? fc,
-        source: sourceKind,
-        color,
-        cluster: false,
-        preferRenderer: 'deck',
-        totalCount: big?.totalCount ?? count,
-        ...(big
-          ? {
-              duckTable: big.duckTable,
-              duckGeom: big.duckGeom,
-              families: big.families,
-              fullBbox: big.fullBbox,
-            }
-          : {}),
-      })
-      return { layer, rowCount: count, cluster: false, ...(truncated ? { truncated: true } : {}) }
+      let ownedBigTable = big?.duckTable
+      try {
+        const layer = makeResultLayer({
+          id,
+          name,
+          geojson: big?.geojson ?? fc,
+          source: sourceKind,
+          color,
+          cluster: false,
+          preferRenderer: 'deck',
+          totalCount: big?.totalCount ?? count,
+          ...(big
+            ? {
+                duckTable: big.duckTable,
+                duckGeom: big.duckGeom,
+                families: big.families,
+                fullBbox: big.fullBbox,
+              }
+            : {}),
+        })
+        ownedBigTable = undefined
+        return { layer, rowCount: count, cluster: false, ...(truncated ? { truncated: true } : {}) }
+      } catch (err) {
+        if (ownedBigTable) await getDuckDb().dropTable(ownedBigTable).catch(() => {})
+        throw err
+      }
     }
 
     // 2) 中大规模纯点图层（> askFrom，默认 5 万~10 万）：开启 MapLibre supercluster 聚合，避免 8 万裸点压垮主线程与 WebGL。 / 2) Mid-to-large pure point layers (> askFrom, 50k-100k by default): enable MapLibre supercluster so 80k raw points do not crush the main thread and WebGL.

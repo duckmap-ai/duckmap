@@ -25,6 +25,7 @@ import {
   runCompareCopyPng,
   runCompareQuickExportPng,
 } from '../dist/compare-export.js'
+import { drawLegendOverlayOnCanvas } from '../dist/legend-draw.js'
 import { createTranslator } from '../dist/i18n/dictionary.js'
 
 const SRC = new URL('../src/', import.meta.url)
@@ -43,8 +44,14 @@ function createMockCanvas(width, height, opts = {}) {
     save() { ops.push(['save']) },
     restore() { ops.push(['restore']) },
     beginPath() { ops.push(['beginPath']) },
+    closePath() { ops.push(['closePath']) },
     rect(x, y, w, h) { ops.push(['rect', x, y, w, h]) },
     roundRect(x, y, w, h, r) { ops.push(['roundRect', x, y, w, h, r]) },
+    moveTo(x, y) { ops.push(['moveTo', x, y]) },
+    lineTo(x, y) { ops.push(['lineTo', x, y]) },
+    arc(x, y, r, start, end) { ops.push(['arc', x, y, r, start, end]) },
+    setLineDash(pattern) { ops.push(['setLineDash', pattern]) },
+    createLinearGradient() { return { addColorStop() {} } },
     clip() { ops.push(['clip']) },
     fill() { ops.push(['fill', this.fillStyle]) },
     stroke() { ops.push(['stroke', this.strokeStyle]) },
@@ -237,6 +244,118 @@ test('captureCompareSideSync composites sibling non-interleaved canvases and sur
   }
 })
 
+test('drawLegendOverlayOnCanvas honors custom title and viewportRect (backwards compatible)', () => {
+  const rows = [
+    { kind: 'header', groupId: 'g1', text: '人口' },
+    { kind: 'entry', groupId: 'g1', entryId: 'g1:single:0', layerId: 'g1', role: 'single', text: 'Low', symbol: { kind: 'circle', fill: '#3b82f6' } },
+  ]
+  const fullCanvas = createMockCanvas(800, 400)
+  drawLegendOverlayOnCanvas(fullCanvas.getContext('2d'), 800, 400, { rows, corner: 'bottom-left' })
+  assert.ok(fullCanvas.ops.some((op) => op[0] === 'fillText' && op[1] === '图例'))
+  const fullRects = fullCanvas.ops.filter((op) => op[0] === 'roundRect')
+  assert.ok(fullRects.some((op) => op[1] === 12), 'default viewport anchors bottom-left at x = margin')
+
+  const rightCanvas = createMockCanvas(800, 400)
+  drawLegendOverlayOnCanvas(rightCanvas.getContext('2d'), 800, 400, {
+    rows,
+    corner: 'bottom-left',
+    title: '右侧图例',
+    viewportRect: { x: 400, y: 0, w: 400, h: 400 },
+  })
+  const rightTexts = rightCanvas.ops.filter((op) => op[0] === 'fillText').map((op) => op[1])
+  assert.ok(rightTexts.includes('右侧图例'))
+  assert.ok(!rightTexts.includes('图例'))
+  const rightRects = rightCanvas.ops.filter((op) => op[0] === 'roundRect')
+  assert.ok(rightRects.some((op) => op[1] === 412), 'viewportRect offsets panel x by vr.x + margin')
+  assert.ok(rightRects.every((op) => op[1] >= 400), 'panel stays inside the right viewport')
+})
+
+test('renderCompareViewportPngSync supports dual, none and shared legend modes', () => {
+  const prevDoc = globalThis.document
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas')
+      return createMockCanvas(1, 1, { tag: 'out' })
+    },
+  }
+  try {
+    const fakeMap = (tag) => {
+      const canvas = createMockCanvas(400, 300, { tag })
+      return {
+        getCanvas: () => canvas,
+        getContainer: () => ({ querySelectorAll: () => [canvas] }),
+      }
+    }
+    const leftMap = fakeMap('left')
+    const rightMap = fakeMap('right')
+    const sharedEntry = {
+      kind: 'entry',
+      groupId: 'g1',
+      entryId: 'g1:shared',
+      layerId: 'g1',
+      role: 'single',
+      text: '共享图层',
+      symbol: { kind: 'circle', fill: '#22c55e' },
+    }
+    const leftRows = [
+      sharedEntry,
+      { kind: 'entry', groupId: 'g2', entryId: 'g2:left', layerId: 'g2', role: 'single', text: 'Left only', symbol: { kind: 'circle', fill: '#3b82f6' } },
+    ]
+    const rightRows = [
+      sharedEntry,
+      { kind: 'entry', groupId: 'g3', entryId: 'g3:right', layerId: 'g3', role: 'single', text: 'Right only', symbol: { kind: 'circle', fill: '#f97316' } },
+    ]
+    const base = {
+      leftMap,
+      rightMap,
+      mode: 'sideBySide',
+      splitPct: 50,
+      leftRows,
+      rightRows,
+      corner: 'top-right',
+      collapsed: true,
+      dpr: 1,
+      t: tZh,
+    }
+
+    const dual = renderCompareViewportPngSync({ ...base, legendMode: 'dual' })
+    assert.ok(dual.canvas)
+    assert.equal(dual.canvas.width, 802)
+    const dualTexts = dual.canvas.ops.filter((op) => op[0] === 'fillText').map((op) => op[1])
+    assert.ok(dualTexts.includes('左侧图例'))
+    assert.ok(dualTexts.includes('右侧图例'))
+    assert.ok(dualTexts.includes('Left only'))
+    assert.ok(dualTexts.includes('Right only'))
+    assert.equal(dualTexts.filter((text) => text === '共享图层').length, 2, 'each side draws its own copy in dual mode')
+    const dualRects = dual.canvas.ops.filter((op) => op[0] === 'roundRect')
+    assert.ok(dualRects.some((op) => op[1] === 12), 'left legend inside left half')
+    assert.ok(dualRects.some((op) => op[1] === 413), 'right legend inside right half (halfW + margin)')
+    assert.ok(dualRects.every((op) => op[1] >= 0 && op[1] + op[3] <= 802), 'dual legends stay within the composite')
+
+    const none = renderCompareViewportPngSync({ ...base, legendMode: 'none', collapsed: false })
+    assert.ok(none.canvas)
+    assert.equal(none.canvas.ops.filter((op) => op[0] === 'fillText').length, 0)
+    assert.equal(none.canvas.ops.filter((op) => op[0] === 'roundRect').length, 0)
+
+    const shared = renderCompareViewportPngSync({ ...base, collapsed: false })
+    assert.ok(shared.canvas)
+    const sharedTexts = shared.canvas.ops.filter((op) => op[0] === 'fillText').map((op) => op[1])
+    assert.ok(sharedTexts.includes('图例'))
+    assert.ok(!sharedTexts.includes('左侧图例'))
+    assert.ok(!sharedTexts.includes('右侧图例'))
+    assert.equal(sharedTexts.filter((text) => text === '共享图层').length, 1, 'shared mode dedupes common legend entries')
+    assert.ok(sharedTexts.includes('Left only'))
+    assert.ok(sharedTexts.includes('Right only'))
+
+    const collapsedShared = renderCompareViewportPngSync({ ...base, collapsed: true })
+    assert.ok(collapsedShared.canvas)
+    assert.equal(collapsedShared.canvas.ops.filter((op) => op[0] === 'fillText').length, 0)
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document
+    else globalThis.document = prevDoc
+  }
+})
+
 test('runCompareQuickExportPng & runCompareCopyPng report missing maps without crashing', async () => {
   const res = renderCompareViewportPngSync({
     leftMap: null,
@@ -288,4 +407,39 @@ test('compare-export & lazy export chunk source locks', () => {
   assert.match(exportChunk, /exportCompareImage/)
   assert.match(exportChunk, /runCompareQuickExportPng/)
   assert.match(exportChunk, /runCompareCopyPng/)
+})
+
+test('compare-export legendMode, exportLegend mapping and dual-mode plumbing source locks', () => {
+  const compareExport = readSrc('compare-export.ts')
+  const legendDraw = readSrc('legend-draw.ts')
+
+  // legend-draw backwards-compatible opts
+  assert.match(legendDraw, /title\?: string/)
+  assert.match(legendDraw, /viewportRect\?: \{ x: number; y: number; w: number; h: number \}/)
+  assert.match(legendDraw, /const vr = opts\.viewportRect \?\? \{ x: 0, y: 0, w: canvasW, h: canvasH \}/)
+  assert.match(legendDraw, /const title = opts\.title \?\? \(opts\.t \? opts\.t\('legend\.title'\) : '图例'\)/)
+
+  // CompareQuickActionContext.legendMode + renderCompareViewportPngSync branches
+  assert.match(compareExport, /legendMode\?: 'none' \| 'dual' \| 'shared'/)
+  assert.match(compareExport, /const legendMode = ctx\.legendMode \?\? 'shared'/)
+  assert.match(compareExport, /const outCtx = legendMode === 'none' \? null : composite\.getContext\('2d'\)/)
+  assert.match(compareExport, /outCtx && legendMode === 'dual'/)
+  assert.match(compareExport, /const halfW = composite\.width \/ 2/)
+  assert.match(compareExport, /title: ctx\.t\('compare\.leftLegendTitle'\)/)
+  assert.match(compareExport, /title: ctx\.t\('compare\.rightLegendTitle'\)/)
+  assert.match(compareExport, /viewportRect: \{ x: 0, y: 0, w: halfW, h: composite\.height \}/)
+  assert.match(compareExport, /viewportRect: \{ x: halfW, y: 0, w: composite\.width - halfW, h: composite\.height \}/)
+  assert.match(compareExport, /corner: 'bottom-left'/)
+
+  // Download and clipboard copy both go through renderCompareViewportPngSync.
+  assert.match(compareExport, /export async function runCompareQuickExportPng\(ctx: CompareQuickActionContext\): Promise<void> \{\s*const rendered = renderCompareViewportPngSync\(ctx\)/)
+  assert.match(compareExport, /export async function runCompareCopyPng\(ctx: CompareQuickActionContext\): Promise<void> \{\s*const rendered = renderCompareViewportPngSync\(ctx\)/)
+
+  // CompareExportActionInput flags and legendMode mapping
+  assert.match(compareExport, /showLegend\?: boolean/)
+  assert.match(compareExport, /exportLegend\?: boolean/)
+  assert.match(compareExport, /const useDualLegend = input\.exportLegend === true && input\.showLegend !== false/)
+  assert.match(compareExport, /input\.exportLegend === false\s*\?\s*'none'/)
+  assert.match(compareExport, /useDualLegend\s*\?\s*'dual'/)
+  assert.match(compareExport, /legendMode,\s*corner: input\.corner,\s*collapsed: useDualLegend \? false : input\.collapsed,/)
 })
