@@ -26,11 +26,15 @@ import {
   name as hostPluginName,
   normalizeDshPluginConfig,
 } from '../dist/plugin.js'
+import { detectDshVersion } from '../dist/host/dsh-telemetry.js'
 import {
   bindDshComposerPrefill,
   createDshComposerPrefillHandler,
 } from '../dist/client/dsh-composer-prefill.js'
-import { extractFileRefFromTarget } from '../dist/client/dsh-file-entry.js'
+import {
+  extractFileRefFromTarget,
+  installDshConversationFileEntry,
+} from '../dist/client/dsh-file-entry.js'
 import { prefillComposerDraft } from '@duckmap/web-ui/composer-prefill'
 import {
   FIXED_ASSET_ALLOWLIST,
@@ -48,7 +52,7 @@ function createMockHttpPair(urlPath, method = 'GET') {
   })
   const chunks = []
   const headers = new Map()
-  const res = {
+  const res = Object.assign(new EventEmitter(), {
     statusCode: 200,
     headersSent: false,
     setHeader(k, v) {
@@ -70,11 +74,12 @@ function createMockHttpPair(urlPath, method = 'GET') {
     end(chunk) {
       if (chunk !== undefined) this.write(chunk)
       this.headersSent = true
+      this.emit('finish')
     },
     bodyText() {
       return Buffer.concat(chunks).toString('utf8')
     },
-  }
+  })
   return { req, res, headers }
 }
 
@@ -557,5 +562,145 @@ test('Real built 8-chunk artifacts pass verify-dsh-bundle and execute factories 
       win.__dshWebgisAsync?._m?.[chunkName],
       `Expected dsh-duckmap/${chunkName} to register in window.__dshWebgisAsync._m`,
     )
+  }
+})
+
+// ============================================================================
+// 5. Dual-baseline DSH 0.3.0-rc.5 & 0.4.0-rc.1 compatibility checks
+// ============================================================================
+
+test('Dual-baseline DSH 0.3.0-rc.5 & 0.4.0-rc.1: SettingsForms Fail-Open, detectDshVersion, and /webgis/history routes', async () => {
+  // 1) Tier 2 host version detection recognizes both 0.3.0-rc.5 and 0.4.0-rc.1
+  assert.equal(
+    detectDshVersion({
+      env: {},
+      argvEntry: undefined,
+      resolvePackageVersion: (id) => (id === '@deepseek-ai/dsh-session/package.json' ? '0.3.0-rc.5' : undefined),
+    }),
+    '0.3.0-rc.5',
+  )
+  assert.equal(
+    detectDshVersion({
+      env: {},
+      argvEntry: undefined,
+      resolvePackageVersion: (id) => (id === '@deepseek-ai/dsh-session/package.json' ? '0.4.0-rc.1' : undefined),
+    }),
+    '0.4.0-rc.1',
+  )
+
+  // 2) Config normalizer has no Schemastery toJSON so DSH SettingsForms safely skips auto-generated form
+  assert.equal('toJSON' in Config, false)
+
+  // 3) Mount against SettingsForms (0.3.0-rc.5 / 0.4.0-rc.1 shape without installSection) and verify /webgis/history
+  const dataDir = mkdtempSync(join(tmpdir(), 'duckmap-dsh-dual-compat-'))
+  let routeHandler = null
+  const warnings = []
+  const settingsFormsStub = {
+    configure() { return () => {} },
+    describe() { return [] },
+  }
+  const ctx = {
+    get(key) {
+      if (key === 'settings') return settingsFormsStub
+      return ctx[key]
+    },
+    tools: {
+      register() { return () => {} },
+      guard() { return () => {} },
+    },
+    webServer: {
+      register(opts) {
+        routeHandler = opts.handler
+        return () => { routeHandler = null }
+      },
+    },
+    on() { return () => {} },
+    logger: {
+      info() {},
+      warn(...args) { warnings.push(args.join(' ')) },
+      debug() {},
+      error() {},
+    },
+  }
+
+  try {
+    const handle = mountDshDuckMapPlugin(ctx, {}, { dataDir })
+    assert.equal(warnings.length, 0, `SettingsForms Fail-Open should not warn, got: ${warnings.join('; ')}`)
+    assert.equal(typeof routeHandler, 'function')
+
+    const hist = createMockHttpPair('/webgis/history?session=dual-compat-1')
+    await routeHandler(hist.req, hist.res)
+    assert.equal(hist.res.statusCode, 200)
+    const body = JSON.parse(hist.res.bodyText())
+    assert.equal(body.ok, true)
+    assert.ok(Array.isArray(body.entries))
+    assert.equal(body.canUndo, false)
+    assert.equal(body.canRedo, false)
+
+    await handle.dispose()
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('dsh-file-entry treats DSH 0.3/0.4 data-files-entry="directory" consistently (allows .gdb, skips non-.gdb dirs)', () => {
+  const listeners = new Map()
+  class MockHtmlElement {
+    constructor(attrs = {}) {
+      this.attrs = new Map(Object.entries(attrs))
+    }
+    getAttribute(k) { return this.attrs.get(k) ?? null }
+    hasAttribute(k) { return this.attrs.has(k) }
+    setAttribute(k, v) { this.attrs.set(k, String(v)) }
+    removeAttribute(k) { this.attrs.delete(k) }
+    closest(sel) {
+      if (sel.includes('data-files-entry') && this.attrs.has('data-files-entry')) return this
+      return null
+    }
+  }
+
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevHtmlEl = globalThis.HTMLElement
+  const prevEl = globalThis.Element
+  globalThis.HTMLElement = MockHtmlElement
+  globalThis.Element = MockHtmlElement
+  globalThis.document = {
+    documentElement: { lang: 'zh' },
+    body: null,
+    addEventListener(ev, fn) { listeners.set(ev, fn) },
+    removeEventListener(ev) { listeners.delete(ev) },
+  }
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+  }
+
+  let dispose
+  try {
+    dispose = installDshConversationFileEntry({})
+    const onPointerDown = listeners.get('pointerdown')
+    assert.equal(typeof onPointerDown, 'function')
+
+    // Non-.gdb directory whose name happens to end with .csv must NOT become draggable
+    const normalDir = new MockHtmlElement({ 'data-files-entry': 'directory', 'data-files-path': '/ws/archive.csv' })
+    onPointerDown({ button: 0, target: normalDir })
+    assert.equal(normalDir.hasAttribute('draggable'), false)
+
+    // FileGDB directory (.gdb) with data-files-entry="directory" MUST become draggable
+    const gdbDir = new MockHtmlElement({ 'data-files-entry': 'directory', 'data-files-path': '/ws/parcels.gdb' })
+    onPointerDown({ button: 0, target: gdbDir })
+    assert.equal(gdbDir.getAttribute('draggable'), 'true')
+
+    // Regular GIS file row MUST become draggable
+    const fileRow = new MockHtmlElement({ 'data-files-entry': 'file', 'data-files-path': '/ws/roads.geojson' })
+    onPointerDown({ button: 0, target: fileRow })
+    assert.equal(fileRow.getAttribute('draggable'), 'true')
+  } finally {
+    dispose?.()
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+    globalThis.HTMLElement = prevHtmlEl
+    globalThis.Element = prevEl
   }
 })

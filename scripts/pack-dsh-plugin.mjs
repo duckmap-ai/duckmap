@@ -124,7 +124,7 @@ const PRICING_RULES = [
 
 const INTERNAL_ID_RULES = [
   { label: 'internal issue ID', re: /\bDUC-\d+\b/ },
-  { label: 'internal feature ID', re: /\bF-1[0-5]\b/ },
+  { label: 'internal feature ID', re: /\bF-1[0-6]\b/ },
 ]
 
 const AGENT_WEAKENING_RULES = [

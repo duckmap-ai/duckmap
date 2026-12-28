@@ -9,8 +9,9 @@
 - **Multi-Agent Spatial Orchestration** — Agents read your conversation context, inspect workspace spreadsheets and geospatial files, orchestrate 60+ `webgis_*` spatial tools, verify rendered maps via vision delegation, and turn every tool output into a live interactive map layer.
 - **Local-First DuckDB & MapLibre v5 Engine** — Powered by `@duckdb/node-api`, GeoArrow, MapLibre GL v5 (self-hosted CSP worker), and deck.gl to handle 100k+ feature layers locally with zero DuckMap cloud dependency.
 - **8-Chunk Lazy-Loaded DSH 0.3 Client** — A lightweight `lib/client.js` shell keeps standard chat sessions fast; heavy modules (`gis`, `deck`, `tile3d`, `draw`, `export`, `sqlstudio`, `dash`) load on demand only when Web Map mode or a specific workbench tool is used.
-- **Desktop-Grade Cartography & Multi-View Comparison** — Single-symbol presets, graduated choropleth ramps, HiDPI pie/bar charts, 3D Tiles (self-hosted Draco WASM), animated trajectories, multi-layer side-by-side / swipe compare with synchronized dual maps, and multi-layout publication PNG export.
-- **SQL Console, Notebooks & Dashboards** — Edit `.sql`, `.nb`, and `.dash` documents in-map, mount workspace files or DuckDB/SQLite databases as read-only tables, and send SQL results directly onto the map.
+- **Desktop-Grade Cartography & Multi-View Comparison** — Single-symbol presets, graduated choropleth ramps (including semantic `method: "auto"` classification with `gnbu`/`bluered`/`set2` palettes), HiDPI pie/bar charts, 3D Tiles (self-hosted Draco WASM), animated trajectories, multi-layer side-by-side / swipe compare with synchronized dual maps & dual-legend PNG export, and multi-layout publication PNG export.
+- **SQL Console, Notebooks & Dashboards** — Edit `.sql`, `.nb`, and `.dash` documents in-map, mount workspace files, local DuckDB/SQLite databases, or remote read-only HTTPS `.duckdb` databases as tables, and send SQL results directly onto the map.
+- **Verifiable AI Loop & Session History** — Structured factual citations with one-click Markdown copy, session Undo/Redo timeline with a dual-tab Messages drawer (`Operation History | Diagnostics / Logs`), and bounded DuckDB memory & orphan-table governance.
 
 ## Quick Install (DSH 0.3+)
 
@@ -56,13 +57,13 @@ pnpm run pack:dsh
 
 | Area | Capabilities |
 | --- | --- |
-| **Native DSH 0.3 Integration** | 4 UI slots (`settings.section`, `shell.overlay`, `conversation.session.header.actions`, `conversation.view`), theme sync (light/dark/system), bilingual `zh`/`en` locale registration, 8-level workspace resolution, workspace tree drag & context-menu entry, encrypted DSH credential store |
-| **Mapping & Symbology** | MapLibre GL v5, single-symbol presets, graduated colors (Jenks / Quantile / Equal Interval, 8 ramps, per-class overrides), pie/bar chart overlays, labels, coincident-point clustering, `TripsLayer` trajectory playback, OGC 3D Tiles with self-hosted Draco WASM |
-| **Data Sources & Formats** | CSV/TSV, Excel (`.xlsx`/`.xls`), GeoJSON/GeoJSONL, Shapefile (`.shp`/`.zip`), FlatGeobuf, GeoPackage (`.gpkg`), GPX, KML/KMZ, TopoJSON, GeoParquet, Trips JSON, local MBTiles/PMTiles, online WMS/WMTS/OGC/ArcGIS services, read-only PostGIS & DuckDB |
+| **Native DSH 0.3 / 0.4 Integration** | Dual-baseline verified on DSH `0.3.0-rc.5` & `0.4.0-rc.1`: 4 UI slots (`settings.section`, `shell.overlay`, `conversation.session.header.actions`, `conversation.view`), theme sync (light/dark/system), bilingual `zh`/`en` locale registration, 8-level workspace resolution, workspace tree drag & context-menu entry, encrypted DSH credential store |
+| **Mapping & Symbology** | MapLibre GL v5, single-symbol presets, graduated colors (`auto` semantic inference / Jenks / Quantile / Equal Interval, continuous & diverging/qualitative ramps including `gnbu`/`bluered`/`set2`, per-class overrides), pie/bar chart overlays, labels, coincident-point clustering, `TripsLayer` trajectory playback, OGC 3D Tiles with self-hosted Draco WASM |
+| **Data Sources & Formats** | CSV/TSV, Excel (`.xlsx`/`.xls`), GeoJSON/GeoJSONL, Shapefile (`.shp`/`.zip`), FlatGeobuf, GeoPackage (`.gpkg`), GPX, KML/KMZ, TopoJSON, GeoParquet, Trips JSON, local MBTiles/PMTiles, online WMS/WMTS/OGC/ArcGIS services, read-only PostGIS, local DuckDB/SQLite, and remote read-only HTTPS `.duckdb` databases |
 | **Project Interoperability** | Open `.dmap` & portable `.dmapkg` save/load, `.rgispkg` exchange, and non-destructive read-only import of legacy `.rgis` / `.rgisx` projects |
-| **Agent Spatial Analysis** | Geometry construction (buffer, centroid, convex hull, dissolve, simplify, Voronoi, OD matrix), overlay (clip, intersect, difference, union), query (attribute filter, spatial join, select by location, basemap feature extraction), reprojection & GCJ-02 alignment, spatial statistics (KDE, ANN, Global Moran's I, LISA, Gini, Shannon, Gi*) |
-| **Compare & Export** | Multi-layer side-by-side / swipe compare with synchronized dual maps and dual-side feature picking; multi-layout HiDPI PNG export with title, legend, north arrow, and scale bar |
-| **SQL Console & Dashboards** | `.sql` query editor, `.nb` notebooks (SQL + Markdown + charts), `.dash` dashboards, read-only workspace table mounting & DuckDB/SQLite attachment, one-click SQL result to map layer |
+| **Agent Spatial Analysis** | Geometry construction (buffer, centroid, convex hull, dissolve, simplify, Voronoi, OD matrix), overlay (clip, intersect, difference, union), query (attribute filter, spatial join, select by location, basemap feature extraction), reprojection & GCJ-02 alignment, spatial statistics (KDE, ANN, Global Moran's I, LISA, Gini, Shannon, Gi*), plus structured factual citations and session Undo/Redo timeline |
+| **Compare & Export** | Multi-layer side-by-side / swipe compare with synchronized dual maps, dual-side feature picking, and optional dual-legend overlay & PNG export; multi-layout HiDPI PNG export with title, legend, north arrow, and scale bar |
+| **SQL Console & Dashboards** | `.sql` query editor, `.nb` notebooks (SQL + Markdown + charts), `.dash` dashboards, read-only workspace table mounting, local DuckDB/SQLite & remote HTTPS `.duckdb` attachment, one-click SQL result to map layer |
 
 ## Configuration
 
@@ -86,7 +87,7 @@ Configure DuckMap in **Settings → Plugins → DuckMap** (sensitive keys are st
 | Item | Requirement |
 | --- | --- |
 | Plugin version | `0.4.1` |
-| DeepSeek Harness (DSH) | `0.3.x` Web profile (`webServer` service) |
+| DeepSeek Harness (DSH) | `0.3.0-rc.5`+ & `0.4.0-rc.1` (Web / Desktop profiles with `webServer` service) |
 | Node.js | `^24.15.0 \|\| >=26.13.1` |
 | DuckDB runtime | `@duckdb/node-api` prebuilt binaries (no local C++ compilation) |
 
@@ -111,11 +112,12 @@ No. Use `dsh-duckmap` for the native embedded DSH workbench, or `duckmap-mcp` wh
 
 ### 0.4.1
 
-- **Monorepo-native DSH 0.3 adapter & standalone packager** — Built on DuckMap's unified spatial core and web workbench architecture, packaged as a standalone `dsh-duckmap` plugin with self-contained runtime dependencies.
+- **Dual-baseline DSH `0.3.0-rc.5` & `0.4.0-rc.1` compatibility** — Verified across Cordis 4.2.1/4.3.0, host services, client platform modules (React 19), 4 UI slots, workspace file tree drag (`data-files-entry="directory"`), and bundle manifest gating with a single standalone `dsh-duckmap` package.
 - **MapLibre GL v5 & 8-chunk single-file bundle** — Upgraded client mapping assets to MapLibre GL v5 with self-hosted CSP worker and strict 8-chunk closure-factory build (zero hashed `.cjs` sub-chunks, zero `[EVAL]` warnings).
-- **4 native DSH 0.3 slots & full host integration** — `settings.section`, `shell.overlay`, `conversation.session.header.actions`, and `conversation.view` (`Messages` tab), plus native DSH vision delegation, 8-level workspace resolution, and plugin enable/disable tool guard.
-- **Side-by-side / swipe compare & project interoperability** — Multi-layer synchronized dual-map compare, `.dmap` / `.dmapkg` / `.rgispkg` save & load, and read-only `.rgis` / `.rgisx` migration import.
-- **Strict opt-in telemetry** — Telemetry defaults to off (`opt-in`) with zero passive host probing and an instant kill switch.
+- **AI trustworthy loop (Citations, Thematic Auto & Session Undo/Redo)** — Added structured factual citation metadata with one-click Markdown copy, `method: "auto"` semantic thematic classification (`gnbu`/`bluered`/`set2` palettes & applied echo), and per-session Undo/Redo timeline inside the dual-tab in-map Messages drawer (`Operation History | Diagnostics / Logs`).
+- **Remote read-only HTTPS `.duckdb` databases** — SQL Console now attaches remote read-only HTTPS `.duckdb` files alongside local DuckDB/SQLite databases with read-only SQL enforcement.
+- **Compare dual-legend export & unified topbar icons** — Side-by-side / swipe compare supports synchronized dual-legend overlays and PNG export; topbar updated with a unified linear icon set, plus `.dmap` / `.dmapkg` / `.rgispkg` save & load and read-only `.rgis` / `.rgisx` migration import.
+- **Runtime memory & lifecycle hardening** — Deferred DuckDB table creation, orphan table reclamation, high-watermark LRU eviction, plugin hot-upgrade locking, safe DSH degraded notice for dynamic `.tgz` UI extensions, and strict opt-in telemetry (off by default with zero passive host probing).
 
 ### 0.3.3
 

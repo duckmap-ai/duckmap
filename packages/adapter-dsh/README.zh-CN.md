@@ -9,8 +9,9 @@
 - **多 Agent 空间协同编排**——由 Agent 通篇理解对话上下文、预检本地表格与空间文件、串联调用 60+ `webgis_*` 空间工具并经视觉模型复核成图效果，每一次工具调用的产物都会立即成为可交互精修的实时地图图层。
 - **本地优先 DuckDB + MapLibre v5 引擎**——基于 `@duckdb/node-api`、GeoArrow、MapLibre GL v5（内置自托管 CSP Worker）与 deck.gl，本地分级渲染 10 万行以上要素图层，不依赖任何 DuckMap 云端后端。
 - **8-Chunk 按需懒加载客户端**——轻量壳 `lib/client.js` 让普通对话会话保持轻快；地图、deck.gl、3D Tiles、手绘、出图、SQL Console 与看板等 7 个重型模块仅在进入 Web 地图模式或启用对应功能时按需加载。
-- **桌面级制图与多图层并排/卷帘对比**——单一符号预设、分级设色连续色带、高清饼图/柱状图叠加、自托管 Draco WASM 的 OGC 3D Tiles、动态轨迹回放、双图同步的多图层并排/卷帘对比，以及出版级多版式 PNG 出图。
-- **SQL Console、笔记本与看板**——在地图内直接编辑 `.sql`、`.nb` 与 `.dash` 文档，将工作区文件及本地 DuckDB/SQLite 挂载为只读外部表，一键将查询结果送上地图。
+- **桌面级制图与多图层并排/卷帘对比**——单一符号预设、分级设色连续色带（支持语义自动分类 `method: "auto"` 与 `gnbu`/`bluered`/`set2` 色带）、高清饼图/柱状图叠加、自托管 Draco WASM 的 OGC 3D Tiles、动态轨迹回放、双图同步的多图层并排/卷帘对比（含双图例叠加与对比出图），以及出版级多版式 PNG 出图。
+- **SQL Console、笔记本与看板**——在地图内直接编辑 `.sql`、`.nb` 与 `.dash` 文档，将工作区文件、本地 DuckDB/SQLite 以及远程只读 HTTPS `.duckdb` 数据库挂载为只读表，一键将查询结果送上地图。
+- **AI 可信闭环与会话历史回溯**——支持结构化事实引用（Citation）一键复制、地图内双标签消息抽屉（`操作历史 | 诊断 / 日志`）与会话级 Undo/Redo 时间轴，以及 DuckDB 延迟建表、孤儿表回收与高水位 LRU 内存治理。
 
 ## 快速安装（DSH 0.3+）
 
@@ -56,13 +57,13 @@ pnpm run pack:dsh
 
 | 模块 | 能力说明 |
 | --- | --- |
-| **DSH 0.3 原生集成** | 完整 4 个 UI 槽位（`settings.section`、`shell.overlay`、`conversation.session.header.actions`、`conversation.view` 消息页签）、浅/深/跟随系统外观同步、`zh`/`en` 双语词典注册、8 级会话工作区解析、工作区文件树拖拽与右键入口、DSH 凭据加密存储 |
-| **制图与符号系统** | MapLibre GL v5、单一符号预设、分级设色（自然间断点 / 分位数 / 等间距，8 条色带、反转与单级改色）、饼图/柱状图叠加、地名标注、重合点聚合、`TripsLayer` 轨迹回放、自托管 Draco WASM 的 OGC 3D Tiles |
-| **数据源与格式** | CSV/TSV、Excel（`.xlsx`/`.xls`）、GeoJSON/GeoJSONL、Shapefile（`.shp`/`.zip`）、FlatGeobuf、GeoPackage（`.gpkg`）、GPX、KML/KMZ、TopoJSON、GeoParquet、Trips JSON、本地 MBTiles/PMTiles、在线 WMS/WMTS/OGC/ArcGIS 服务、只读 PostGIS 与 DuckDB |
+| **DSH 0.3 / 0.4 原生集成** | 完成 DSH `0.3.0-rc.5` 与 `0.4.0-rc.1` 双基线兼容校验：完整 4 个 UI 槽位（`settings.section`、`shell.overlay`、`conversation.session.header.actions`、`conversation.view` 消息页签）、浅/深/跟随系统外观同步、`zh`/`en` 双语词典注册、8 级会话工作区解析、工作区文件树拖拽与右键入口、DSH 凭据加密存储 |
+| **制图与符号系统** | MapLibre GL v5、单一符号预设、分级设色（`auto` 语义自动推断 / 自然间断点 / 分位数 / 等间距，含 `gnbu`/`bluered`/`set2` 在内的连续/发散/定性色带、反转与单级改色）、饼图/柱状图叠加、地名标注、重合点聚合、`TripsLayer` 轨迹回放、自托管 Draco WASM 的 OGC 3D Tiles |
+| **数据源与格式** | CSV/TSV、Excel（`.xlsx`/`.xls`）、GeoJSON/GeoJSONL、Shapefile（`.shp`/`.zip`）、FlatGeobuf、GeoPackage（`.gpkg`）、GPX、KML/KMZ、TopoJSON、GeoParquet、Trips JSON、本地 MBTiles/PMTiles、在线 WMS/WMTS/OGC/ArcGIS 服务、只读 PostGIS、本地 DuckDB/SQLite 与远程只读 HTTPS `.duckdb` 数据库 |
 | **工程文件互通** | 原生读写开放格式 `.dmap` 与便携归档 `.dmapkg`，支持 `.rgispkg` 交换包，并兼容只读导入历史 `.rgis` / `.rgisx` 工程（不改写原文件） |
-| **Agent 对话式空间分析** | 几何构造（缓冲区、质心、凸包、融合、抽稀简化、泰森多边形、OD 矩阵）、叠置分析（裁剪、相交、求差、求并）、查询（属性过滤、空间连接、按位置选择、底图要素提取）、重投影与高德 GCJ-02 对齐、空间统计（核密度、平均最近邻、全局莫兰指数、LISA、基尼系数、香农熵、Gi*） |
-| **对比与出图** | 多图层并排/卷帘对比（双图相机同步与双侧属性点选）；多版式高清 PNG 出图（标题、图例、指北针、比例尺） |
-| **SQL Console 与看板** | `.sql` 查询编辑器、`.nb` 笔记本（SQL + Markdown + 图表）、`.dash` 看板、工作区只读外部表挂载与本地 DuckDB/SQLite 附加、查询结果一键上图 |
+| **Agent 对话式空间分析** | 几何构造（缓冲区、质心、凸包、融合、抽稀简化、泰森多边形、OD 矩阵）、叠置分析（裁剪、相交、求差、求并）、查询（属性过滤、空间连接、按位置选择、底图要素提取）、重投影与高德 GCJ-02 对齐、空间统计（核密度、平均最近邻、全局莫兰指数、LISA、基尼系数、香农熵、Gi*），并支持结构化引用与会话级 Undo/Redo |
+| **对比与出图** | 多图层并排/卷帘对比（双图相机同步、双侧属性点选、双图例叠加与对比 PNG 导出）；多版式高清 PNG 出图（标题、图例、指北针、比例尺） |
+| **SQL Console 与看板** | `.sql` 查询编辑器、`.nb` 笔记本（SQL + Markdown + 图表）、`.dash` 看板、工作区只读外部表挂载、本地 DuckDB/SQLite 与远程 HTTPS `.duckdb` 只读附加、查询结果一键上图 |
 
 ## 配置说明
 
@@ -86,7 +87,7 @@ pnpm run pack:dsh
 | 项目 | 要求 |
 | --- | --- |
 | 插件版本 | `0.4.1` |
-| DeepSeek Harness（DSH） | `0.3.x` Web 运行形态（依赖 `webServer` 服务） |
+| DeepSeek Harness（DSH） | `0.3.0-rc.5`+ 与 `0.4.0-rc.1`（Web / 桌面运行形态，依赖 `webServer` 服务） |
 | Node.js | `^24.15.0 \|\| >=26.13.1` |
 | DuckDB 运行时 | `@duckdb/node-api` 预编译平台绑定（无需本机 C++ 编译） |
 
@@ -111,11 +112,12 @@ DuckMap 从架构设计上就是多 Agent 空间分析工作台：Agent 负责�
 
 ### 0.4.1
 
-- **Monorepo 原生 DSH 0.3 适配与独立打包**——基于 DuckMap 统一空间核心与工作台架构构建，打包为完全独立的 `dsh-duckmap` 发布包，直接安装即用。
+- **DSH `0.3.0-rc.5` 与 `0.4.0-rc.1` 双基线单包兼容**——完成 Cordis 4.2.1/4.3.0、全部宿主服务、客户端平台模块表（React 19）、4 个 UI 槽位、工作区文件树拖拽（兼容 `data-files-entry="directory"`）与清单版本门控双基线核验，单包独立打包安装即用。
 - **MapLibre GL v5 与 8-Chunk 单文件产物**——客户端地图资产升级至 MapLibre GL v5（含自托管 CSP Worker），8 份单文件 closure-factory 产物零哈希 `.cjs` 子包、零 `[EVAL]` 构建警告。
-- **4 个原生 DSH 0.3 槽位与宿主能力闭环**——完整接入 `settings.section`、`shell.overlay`、`conversation.session.header.actions` 与 `conversation.view`（消息页签），支持原生视觉看图委托、8 级工作区解析与插件启停工具护栏。
-- **多图层并排/卷帘对比与工程互通**——支持双图同步的多图层并排/卷帘对比、`.dmap` / `.dmapkg` / `.rgispkg` 保存与加载，以及历史 `.rgis` / `.rgisx` 只读兼容导入。
-- **严格 Opt-in 遥测**——默认关闭、零被动系统探测，支持即时终止开关与隐私清理。
+- **AI 可信闭环三件套（引用、语义自动专题、撤销/重做）**——新增结构化事实引用（Citation）与一键复制 Markdown、专题图 `method: "auto"` 语义自动分类（`gnbu`/`bluered`/`set2` 色带与结果回显），以及地图内双标签消息抽屉（`操作历史 | 诊断 / 日志`）与会话级 Undo/Redo 时间轴。
+- **远程只读 HTTPS `.duckdb` 数据库附加**——SQL Console 支持在本地 DuckDB/SQLite 之外附加远程只读 HTTPS `.duckdb` 数据库并统一受只读 SQL 守卫约束。
+- **对比双图例导出与统一顶栏图标**——多图层并排/卷帘对比支持双图例叠加与 PNG 导出；顶栏升级为统一线性图标集，支持 `.dmap` / `.dmapkg` / `.rgispkg` 保存与加载，以及历史 `.rgis` / `.rgisx` 只读兼容导入。
+- **内存治理与生命周期加固**——新增延迟建表、孤儿表回收、高水位 LRU 淘汰、插件热升级锁定、DSH 宿主动态 `.tgz` UI 扩展安全降级提示，以及严格 Opt-in 遥测（默认关闭、零被动系统探测）。
 
 ### 0.3.3
 
