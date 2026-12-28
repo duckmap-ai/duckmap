@@ -197,7 +197,7 @@ for (const file of uniqueScanFiles) {
   const content = readFileSync(file, 'utf8')
   if (content.includes('\0')) continue
   const lines = content.split('\n')
-  const relFile = relative(ROOT, file)
+  const relFile = relative(ROOT, file).replace(/\\/g, '/')
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     for (const term of FORBIDDEN_TERMS) {
