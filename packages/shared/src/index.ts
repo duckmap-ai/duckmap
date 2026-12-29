@@ -11,6 +11,7 @@
  * 浏览器懒 chunk 建议优先按 subpath 导入（如 `@duckmap/shared/basemaps`）以获得最佳 tree-shaking。
  */
 export * from './wire-types.js'
+export * from './agent-status.js'
 export * from './basemaps.js'
 export * from './basemap-layers.js'
 export * from './basemap-schemes.js'

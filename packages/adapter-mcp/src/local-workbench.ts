@@ -29,6 +29,12 @@ import {
   type StandaloneDuckMapServer,
   type WorkDirSource,
 } from '@duckmap/core'
+import {
+  AgentActivityTracker,
+  createLocalAgentDetector,
+  type AgentActivityRecordInput,
+  type LocalAgentDetectorOptions,
+} from './agent-detector.js'
 import { DUCKMAP_MCP_VERSION } from './version.js'
 import type { McpToolProfile } from './profiles.js'
 import { deriveCandidateWorkdir, normalizeSafeWorkdir, resolveSafeClientCwdHint } from './workspace-utils.js'
@@ -185,6 +191,8 @@ export interface McpWorkbenchOptions {
   /** 单会话严格隔离模式（默认 true：启用受控会话白名单，拒绝未知 sessionId 懒建桶）。 */
   strictSession?: boolean
   verbose?: boolean
+  /** 可选本机 Agent 只读探测覆盖项（供 Desktop 运行时注入与测试隔离使用）。 */
+  agentDetectorOptions?: LocalAgentDetectorOptions
 }
 
 /** 当前会话工作区诊断快照（严格按会话维度解析，绝不跨会话共享）。 */
@@ -257,6 +265,10 @@ export interface McpWorkbenchHandle {
   recordCandidateWorkdirFromPath(filePath: string, sessionId?: string): void
   /** 清理已关闭会话的全部工作区绑定与候选目录状态。 */
   disposeSessionWorkdir(sessionId: string): void
+  /** 进程内（--no-daemon）模式记录当前连接的 Agent 活动统计。 */
+  recordAgentActivity(input: AgentActivityRecordInput): string | null
+  /** 进程内（--no-daemon）模式更新当前活跃 Agent 标识（断连时传 null）。 */
+  setActiveAgentLease(agentId: string | null): void
   close(): Promise<void>
 }
 
@@ -362,6 +374,15 @@ export async function startMcpWorkbench(
   const sessionHostWorkdirs = new Map<string, string>()
   const sessionCandidateDirs = new Map<string, string>()
   let mcpRoots: string[] = []
+  const agentActivity = new AgentActivityTracker()
+  const agentDetector = createLocalAgentDetector(opts.agentDetectorOptions)
+  let activeAgentId: string | null = null
+
+  const getAgentsStatus = (statusOpts: { refresh?: boolean } = {}) => {
+    const live = new Map<string, number>()
+    if (activeAgentId) live.set(activeAgentId, 1)
+    return agentActivity.composeResponse(agentDetector.detect({ refresh: statusOpts.refresh }), live)
+  }
 
   const getActiveSessionId = (): string =>
     server?.app.sessionRegistry.activeSessionId ?? initialSessionId
@@ -478,6 +499,7 @@ export async function startMcpWorkbench(
         ...(typeof opts.maxSessions === 'number' ? { maxSessions: opts.maxSessions } : {}),
         ...(typeof opts.sessionDehydrateMs === 'number' ? { sessionDehydrateMs: opts.sessionDehydrateMs } : {}),
         config: { duckdb: { memoryLimit } },
+        getAgentsStatus,
       })
       break
     } catch (err) {
@@ -609,7 +631,14 @@ export async function startMcpWorkbench(
       const setter = runtime.workspace.setSessionWorkdir
       if (typeof setter === 'function') setter.call(runtime.workspace, sid, null)
     },
+    recordAgentActivity(input) {
+      return agentActivity.record(input)
+    },
+    setActiveAgentLease(agentId) {
+      activeAgentId = agentId
+    },
     async close() {
+      activeAgentId = null
       await srv.close()
     },
   }

@@ -236,6 +236,8 @@ async function withAttachedSession<T>(
     ...(opts.explicitSessionId ? { explicitSessionId: opts.explicitSessionId } : {}),
     host: 'cli',
     clientName: 'duckmap-cli',
+    clientVersion: DUCKMAP_MCP_VERSION,
+    transport: 'cli',
     cwd: opts.safeWorkdir,
     bridgePid: process.pid,
   })

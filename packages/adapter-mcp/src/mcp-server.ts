@@ -399,6 +399,17 @@ export async function createDuckMapMcpServer(
         ...(hostName ? { hostName } : {}),
         ...(hostVersion ? { hostVersion } : {}),
       })
+      if (hostName) {
+        const aid = workbench.recordAgentActivity({
+          clientName: clientInfo?.name?.trim(),
+          clientVersion: hostVersion,
+          host: hostContext?.host?.trim(),
+          transport: 'mcp',
+          sessionId: workbench.sessionId,
+          incrementCall: false,
+        })
+        if (aid) workbench.setActiveAgentLease(aid)
+      }
     } catch {
       // ignore
     }
@@ -533,6 +544,21 @@ export async function createDuckMapMcpServer(
         const runCall = async () => {
           // 执行前捕获归属会话；若为空回退调用后的活跃会话。
           const sessionAtStart = workbench.sessionId
+          try {
+            const clientInfo = mcpServer.getClientVersion()
+            const aid = workbench.recordAgentActivity({
+              clientName: clientInfo?.name?.trim(),
+              clientVersion: hostContext?.hostVersion?.trim() || clientInfo?.version?.trim(),
+              host: hostContext?.host?.trim(),
+              transport: 'mcp',
+              sessionId: sessionAtStart || workbench.sessionId,
+              toolName: request.params.name,
+              incrementCall: true,
+            })
+            if (aid) workbench.setActiveAgentLease(aid)
+          } catch {
+            // fail-open
+          }
           try {
             const result = await handleToolCall(request.params.name, cleanArgs, activeHostKey)
             const resultOk = result.isError !== true
@@ -1162,6 +1188,8 @@ export interface DuckMapDaemonMcpBridgeOptions extends McpWorkbenchOptions {
   daemon: DaemonDiscovery
   /** 可选的 clientInfo 名称覆盖（测试注入用；默认使用 MCP initialize 上报的 clientInfo.name）。 */
   clientName?: string
+  /** 可选的 clientInfo 版本覆盖（测试注入用；默认使用 MCP initialize 上报的 clientInfo.version）。 */
+  clientVersion?: string
 }
 
 export interface DuckMapMcpDaemonBridge {
@@ -1235,7 +1263,7 @@ export async function createDuckMapDaemonMcpBridge(
   let attached = false
   let attachPromise: Promise<void> | null = null
   let clientName: string | undefined = opts.clientName
-  let clientVersion: string | undefined
+  let clientVersion: string | undefined = opts.clientVersion
   let mcpRoots: string[] = []
   let rootsSupported = false
   let promptsCache: Record<string, string> | null = null
@@ -1404,6 +1432,8 @@ export async function createDuckMapDaemonMcpBridge(
       {
         ...(explicit ? { explicitSessionId: explicit } : {}),
         ...(clientName ? { clientName } : {}),
+        ...(clientVersion ? { clientVersion } : {}),
+        transport: 'mcp',
         ...(cliCwd ? { cwd: cliCwd } : {}),
         leaseId: sessionLease,
         bridgePid: process.pid,
@@ -1428,6 +1458,8 @@ export async function createDuckMapDaemonMcpBridge(
       {
         explicitSessionId: sessionId,
         ...(clientName ? { clientName } : {}),
+        ...(clientVersion ? { clientVersion } : {}),
+        transport: 'mcp',
         ...(cliCwd ? { cwd: cliCwd } : {}),
         leaseId: sessionLease,
         bridgePid: process.pid,
@@ -1463,6 +1495,8 @@ export async function createDuckMapDaemonMcpBridge(
       {
         explicitSessionId: targetSid,
         ...(clientName ? { clientName } : {}),
+        ...(clientVersion ? { clientVersion } : {}),
+        transport: 'mcp',
         ...(cliCwd ? { cwd: cliCwd } : {}),
         leaseId: targetLease,
         bridgePid: process.pid,
@@ -1497,6 +1531,8 @@ export async function createDuckMapDaemonMcpBridge(
         {
           explicitSessionId: mapped,
           ...(clientName ? { clientName } : {}),
+          ...(clientVersion ? { clientVersion } : {}),
+          transport: 'mcp',
           ...(cliCwd ? { cwd: cliCwd } : {}),
           leaseId: leaseFor(mapped),
           bridgePid: process.pid,
@@ -1515,6 +1551,8 @@ export async function createDuckMapDaemonMcpBridge(
         {
           explicitSessionId: freshId,
           ...(clientName ? { clientName } : {}),
+          ...(clientVersion ? { clientVersion } : {}),
+          transport: 'mcp',
           ...(cliCwd ? { cwd: cliCwd } : {}),
           leaseId: leaseFor(freshId),
           bridgePid: process.pid,
@@ -1534,6 +1572,8 @@ export async function createDuckMapDaemonMcpBridge(
         host: route.host,
         hostSessionId: route.hostSessionId,
         ...(clientName ? { clientName } : {}),
+        ...(clientVersion ? { clientVersion } : {}),
+        transport: 'mcp',
         ...(cliCwd ? { cwd: cliCwd } : {}),
         leaseId: `lease-${randomBytes(8).toString('hex')}`,
         bridgePid: process.pid,
