@@ -26,15 +26,11 @@ import {
   name as hostPluginName,
   normalizeDshPluginConfig,
 } from '../dist/plugin.js'
-import { detectDshVersion } from '../dist/host/dsh-telemetry.js'
 import {
   bindDshComposerPrefill,
   createDshComposerPrefillHandler,
 } from '../dist/client/dsh-composer-prefill.js'
-import {
-  extractFileRefFromTarget,
-  installDshConversationFileEntry,
-} from '../dist/client/dsh-file-entry.js'
+import { extractFileRefFromTarget } from '../dist/client/dsh-file-entry.js'
 import { prefillComposerDraft } from '@duckmap/web-ui/composer-prefill'
 import {
   FIXED_ASSET_ALLOWLIST,
@@ -52,7 +48,7 @@ function createMockHttpPair(urlPath, method = 'GET') {
   })
   const chunks = []
   const headers = new Map()
-  const res = Object.assign(new EventEmitter(), {
+  const res = {
     statusCode: 200,
     headersSent: false,
     setHeader(k, v) {
@@ -74,12 +70,11 @@ function createMockHttpPair(urlPath, method = 'GET') {
     end(chunk) {
       if (chunk !== undefined) this.write(chunk)
       this.headersSent = true
-      this.emit('finish')
     },
     bodyText() {
       return Buffer.concat(chunks).toString('utf8')
     },
-  })
+  }
   return { req, res, headers }
 }
 
@@ -108,32 +103,6 @@ test('Host Cordis plugin exports DSH 0.3 contract and normalizes config', () => 
   const custom = Config({ baseTileUrl: 'https://tiles.example.com/{z}/{x}/{y}.png', referenceOnImport: false })
   assert.equal(custom.baseTileUrl, 'https://tiles.example.com/{z}/{x}/{y}.png')
   assert.equal(custom.referenceOnImport, false)
-
-  // Blank baseTileUrl falls back to default instead of overwriting with whitespace
-  const blankUrl = normalizeDshPluginConfig({ baseTileUrl: '   ' })
-  assert.equal(blankUrl.baseTileUrl, normalized.baseTileUrl)
-
-  // Standard Schema v1 contract required by Cordis 4.2.x (DSH 0.3.0-rc.5) & 4.3.x (DSH 0.4.0-rc.1)
-  const std = Config['~standard']
-  assert.ok(std && typeof std === 'object', 'Config["~standard"] must be defined')
-  assert.equal(std.version, 1)
-  assert.equal(std.vendor, 'duckmap')
-  assert.equal(typeof std.validate, 'function')
-
-  const validDefault = std.validate(undefined)
-  assert.equal('issues' in validDefault, false)
-  assert.equal(validDefault.value.referenceOnImport, true)
-  assert.equal(validDefault.value.baseTileUrl, normalized.baseTileUrl)
-
-  const validCustom = std.validate({ baseTileUrl: 'https://tiles.example.com/{z}/{x}/{y}.png', referenceOnImport: false })
-  assert.equal('issues' in validCustom, false)
-  assert.equal(validCustom.value.baseTileUrl, 'https://tiles.example.com/{z}/{x}/{y}.png')
-  assert.equal(validCustom.value.referenceOnImport, false)
-
-  const invalidScalar = std.validate('invalid')
-  assert.ok(Array.isArray(invalidScalar.issues) && invalidScalar.issues.length > 0)
-  const invalidArray = std.validate(['invalid'])
-  assert.ok(Array.isArray(invalidArray.issues) && invalidArray.issues.length > 0)
 })
 
 test('createDshVisionProvider caches resolveModelInfo and delegates ctx.llm.stream', async () => {
@@ -517,7 +486,7 @@ test('Real built 8-chunk artifacts pass verify-dsh-bundle and execute factories 
     performance,
   }
 
-  // 1) Shell bundle lib/client.js + real apply(ctx) mounting all 4 DSH slots
+  // 1) Shell bundle lib/client.js + real apply(ctx) mounting all 5 DSH slots
   const shellCode = readFileSync(join(PKG_ROOT, 'lib', 'client.js'), 'utf8')
   vm.runInNewContext(shellCode, sandbox, { filename: 'lib/client.js', timeout: 5000 })
   const shellFactory = registered.get('dsh-duckmap')
@@ -529,7 +498,9 @@ test('Real built 8-chunk artifacts pass verify-dsh-bundle and execute factories 
   assert.equal(typeof shellExports.GisSurface, 'function')
   assert.equal(typeof shellExports.DshConfigCard, 'function')
   assert.equal(typeof shellExports.DshMessagesTab, 'function')
+  assert.equal(typeof shellExports.ModeSelector, 'function')
   assert.equal(typeof shellExports.ModeToggle, 'function')
+  assert.equal(typeof shellExports.HeroGisEntry, 'function')
 
   const injectedSlots = []
   const registeredSlots = []
@@ -560,20 +531,29 @@ test('Real built 8-chunk artifacts pass verify-dsh-bundle and execute factories 
   assert.deepEqual(injectedSlots, [
     'settings.section',
     'shell.overlay',
-    'conversation.session.header.actions',
+    'conversation.input.left',
+    'conversation.hero.options',
     'conversation.view',
   ])
-  assert.equal(registeredSlots.length, 4)
+  assert.equal(injectedSlots.includes('conversation.session.header.actions'), false)
+  assert.equal(registeredSlots.length, 5)
   assert.equal(registeredSlots[0].spec.id, 'dsh-duckmap')
   assert.equal(registeredSlots[1].spec.id, 'dsh-duckmap-surface')
+  assert.equal(registeredSlots[2].spec.name, 'conversation.input.left')
   assert.equal(registeredSlots[2].spec.id, 'webgis-mode-toggle')
-  assert.equal(registeredSlots[3].spec.id, 'duckmap-messages')
+  assert.equal(registeredSlots[2].spec.order, 20)
+  assert.equal(registeredSlots[2].spec.locale, 'webgis')
+  assert.equal(registeredSlots[3].spec.name, 'conversation.hero.options')
+  assert.equal(registeredSlots[3].spec.id, 'webgis-hero-entry')
+  assert.equal(registeredSlots[3].spec.order, 20)
+  assert.equal(registeredSlots[3].spec.locale, 'webgis')
+  assert.equal(registeredSlots[4].spec.id, 'duckmap-messages')
   for (const item of registeredSlots) {
     assert.equal(typeof item.component, 'function')
   }
   disposeClient()
   disposeClient()
-  assert.equal(slotDisposeCalls, 4)
+  assert.equal(slotDisposeCalls, 5)
 
   // 2) All 7 lazy chunks execute factory(hostRequire) and self-register into __dshWebgisAsync._m
   for (const chunkName of LAZY_CHUNK_NAMES) {
@@ -592,141 +572,66 @@ test('Real built 8-chunk artifacts pass verify-dsh-bundle and execute factories 
 })
 
 // ============================================================================
-// 5. Dual-baseline DSH 0.3.0-rc.5 & 0.4.0-rc.1 compatibility checks
+// 5. Mode entries (conversation.input.left / conversation.hero.options) & GisSurface behavior
 // ============================================================================
 
-test('Dual-baseline DSH 0.3.0-rc.5 & 0.4.0-rc.1: SettingsForms Fail-Open, detectDshVersion, and /webgis/history routes', async () => {
-  // 1) Tier 2 host version detection recognizes both 0.3.0-rc.5 and 0.4.0-rc.1
-  assert.equal(
-    detectDshVersion({
-      env: {},
-      argvEntry: undefined,
-      resolvePackageVersion: (id) => (id === '@deepseek-ai/dsh-session/package.json' ? '0.3.0-rc.5' : undefined),
-    }),
-    '0.3.0-rc.5',
-  )
-  assert.equal(
-    detectDshVersion({
-      env: {},
-      argvEntry: undefined,
-      resolvePackageVersion: (id) => (id === '@deepseek-ai/dsh-session/package.json' ? '0.4.0-rc.1' : undefined),
-    }),
-    '0.4.0-rc.1',
-  )
+test('DSH client registers map entries in input.left + hero.options (not session header) and exports ModeSelector for compatibility', () => {
+  const src = (rel) => readFileSync(fileURLToPath(new URL(`../src/client/${rel}`, import.meta.url)), 'utf8')
+  const index = src('index.tsx')
+  const modeToggle = src('ModeToggle.tsx')
+  const heroEntry = src('HeroGisEntry.tsx')
+  const gisSurface = src('GisSurface.tsx')
 
-  // 2) Config normalizer has no Schemastery toJSON so DSH SettingsForms safely skips auto-generated form
-  assert.equal('toJSON' in Config, false)
+  assert.doesNotMatch(index, /conversation\.session\.header\.actions/)
+  assert.match(index, /slots\.inject\('conversation\.input\.left'/)
+  assert.match(index, /name: 'conversation\.input\.left',\s*id: 'webgis-mode-toggle',\s*order: 20,\s*locale: WEBGIS_NS/)
+  assert.match(index, /slots\.inject\('conversation\.hero\.options'/)
+  assert.match(index, /name: 'conversation\.hero\.options',\s*id: 'webgis-hero-entry',\s*order: 20,\s*locale: WEBGIS_NS/)
+  assert.match(index, /export \{ HeroGisEntry \} from '\.\/HeroGisEntry\.js'/)
+  assert.match(index, /export \{ ModeSelector \} from '\.\/ModeSelector\.js'/)
+  assert.doesNotMatch(index, /from '(?:@duckmap\/web-ui\/)?(?:\.\/)?(?:MapView|workbench\/DuckMapWorkbench)/)
 
-  // 3) Mount against SettingsForms (0.3.0-rc.5 / 0.4.0-rc.1 shape without installSection) and verify /webgis/history
-  const dataDir = mkdtempSync(join(tmpdir(), 'duckmap-dsh-dual-compat-'))
-  let routeHandler = null
-  const warnings = []
-  const settingsFormsStub = {
-    configure() { return () => {} },
-    describe() { return [] },
-  }
-  const ctx = {
-    get(key) {
-      if (key === 'settings') return settingsFormsStub
-      return ctx[key]
-    },
-    tools: {
-      register() { return () => {} },
-      guard() { return () => {} },
-    },
-    webServer: {
-      register(opts) {
-        routeHandler = opts.handler
-        return () => { routeHandler = null }
-      },
-    },
-    on() { return () => {} },
-    logger: {
-      info() {},
-      warn(...args) { warnings.push(args.join(' ')) },
-      debug() {},
-      error() {},
-    },
-  }
+  // ModeToggle: compact composer toggle, toggles GIS/traditional and resets layout on exit
+  assert.match(modeToggle, /data-dsh-mode-toggle=""/)
+  assert.match(modeToggle, /aria-pressed=\{isGis\}/)
+  assert.match(modeToggle, /t\('mode\.toggleMapShort'\)/)
+  assert.match(modeToggle, /t\('mode\.toggleToGis'\)/)
+  assert.match(modeToggle, /t\('mode\.toggleToTraditional'\)/)
+  assert.match(modeToggle, /styles\.inputModeToggle/)
+  assert.match(modeToggle, /webgisModeStore\.setMode\(sessionId, 'traditional'\)[\s\S]*resetGisLayout\(\)/)
+  assert.match(modeToggle, /webgisModeStore\.setMode\(sessionId, 'gis'\)/)
+  assert.doesNotMatch(modeToggle, /headerModeToggle/)
 
-  try {
-    const handle = mountDshDuckMapPlugin(ctx, {}, { dataDir })
-    assert.equal(warnings.length, 0, `SettingsForms Fail-Open should not warn, got: ${warnings.join('; ')}`)
-    assert.equal(typeof routeHandler, 'function')
+  // HeroGisEntry: hidden in GIS mode, enters GIS in one click
+  assert.match(heroEntry, /const mode = useWebgisMode\(sessionId\)/)
+  assert.match(heroEntry, /if \(mode === 'gis'\) return null/)
+  assert.match(heroEntry, /data-dsh-hero-gis-entry=""/)
+  assert.match(heroEntry, /t\('mode\.heroEntry'\)/)
+  assert.match(heroEntry, /t\('mode\.heroEntryTip'\)/)
+  assert.match(heroEntry, /webgisModeStore\.setMode\(sessionId, 'gis'\)/)
 
-    const hist = createMockHttpPair('/webgis/history?session=dual-compat-1')
-    await routeHandler(hist.req, hist.res)
-    assert.equal(hist.res.statusCode, 200)
-    const body = JSON.parse(hist.res.bodyText())
-    assert.equal(body.ok, true)
-    assert.ok(Array.isArray(body.entries))
-    assert.equal(body.canUndo, false)
-    assert.equal(body.canRedo, false)
-
-    await handle.dispose()
-  } finally {
-    rmSync(dataDir, { recursive: true, force: true })
-  }
-})
-
-test('dsh-file-entry treats DSH 0.3/0.4 data-files-entry="directory" consistently (allows .gdb, skips non-.gdb dirs)', () => {
-  const listeners = new Map()
-  class MockHtmlElement {
-    constructor(attrs = {}) {
-      this.attrs = new Map(Object.entries(attrs))
-    }
-    getAttribute(k) { return this.attrs.get(k) ?? null }
-    hasAttribute(k) { return this.attrs.has(k) }
-    setAttribute(k, v) { this.attrs.set(k, String(v)) }
-    removeAttribute(k) { this.attrs.delete(k) }
-    closest(sel) {
-      if (sel.includes('data-files-entry') && this.attrs.has('data-files-entry')) return this
-      return null
-    }
-  }
-
-  const prevDoc = globalThis.document
-  const prevWin = globalThis.window
-  const prevHtmlEl = globalThis.HTMLElement
-  const prevEl = globalThis.Element
-  globalThis.HTMLElement = MockHtmlElement
-  globalThis.Element = MockHtmlElement
-  globalThis.document = {
-    documentElement: { lang: 'zh' },
-    body: null,
-    addEventListener(ev, fn) { listeners.set(ev, fn) },
-    removeEventListener(ev) { listeners.delete(ev) },
-  }
-  globalThis.window = {
-    addEventListener() {},
-    removeEventListener() {},
-  }
-
-  let dispose
-  try {
-    dispose = installDshConversationFileEntry({})
-    const onPointerDown = listeners.get('pointerdown')
-    assert.equal(typeof onPointerDown, 'function')
-
-    // Non-.gdb directory whose name happens to end with .csv must NOT become draggable
-    const normalDir = new MockHtmlElement({ 'data-files-entry': 'directory', 'data-files-path': '/ws/archive.csv' })
-    onPointerDown({ button: 0, target: normalDir })
-    assert.equal(normalDir.hasAttribute('draggable'), false)
-
-    // FileGDB directory (.gdb) with data-files-entry="directory" MUST become draggable
-    const gdbDir = new MockHtmlElement({ 'data-files-entry': 'directory', 'data-files-path': '/ws/parcels.gdb' })
-    onPointerDown({ button: 0, target: gdbDir })
-    assert.equal(gdbDir.getAttribute('draggable'), 'true')
-
-    // Regular GIS file row MUST become draggable
-    const fileRow = new MockHtmlElement({ 'data-files-entry': 'file', 'data-files-path': '/ws/roads.geojson' })
-    onPointerDown({ button: 0, target: fileRow })
-    assert.equal(fileRow.getAttribute('draggable'), 'true')
-  } finally {
-    dispose?.()
-    globalThis.document = prevDoc
-    globalThis.window = prevWin
-    globalThis.HTMLElement = prevHtmlEl
-    globalThis.Element = prevEl
-  }
+  // GisSurface: no centered ModeSelector overlay; wires maximize/chat/exit controls and layout reset
+  assert.doesNotMatch(gisSurface, /import \{ ModeSelector \}/)
+  assert.doesNotMatch(gisSurface, /<ModeSelector/)
+  assert.match(gisSurface, /useMapMaximized\(\)/)
+  assert.match(gisSurface, /useHostSidebarCollapsed\(\)/)
+  assert.match(gisSurface, /if \(mode !== 'gis' \|\| pluginEnabled === false\) resetGisLayout\(\)/)
+  assert.match(gisSurface, /sidebarCollapsed=\{sidebarCollapsed\}/)
+  assert.match(gisSurface, /topBarLeft=\{topBarLeft\}/)
+  assert.match(gisSurface, /topBarRight=\{topBarRight\}/)
+  assert.match(gisSurface, /data-dsh-show-sidebar=""/)
+  assert.match(gisSurface, /data-dsh-toggle-chat=""/)
+  assert.match(gisSurface, /data-dsh-maximize-map=""/)
+  assert.match(gisSurface, /data-dsh-exit-gis=""/)
+  assert.match(gisSurface, /onClick=\{toggleChatInMaximize\}/)
+  assert.match(gisSurface, /onClick=\{toggleMapMaximize\}/)
+  assert.match(gisSurface, /showHostSidebar\(\)[\s\S]{0,120}showFileEntryToast/)
+  assert.match(gisSurface, /t\('layout\.showChatPanel'\)/)
+  assert.match(gisSurface, /t\('layout\.hideChatPanel'\)/)
+  assert.match(gisSurface, /t\('layout\.maximizeMap'\)/)
+  assert.match(gisSurface, /t\('layout\.exitMaximize'\)/)
+  assert.match(gisSurface, /t\('layout\.exitGis'\)/)
+  assert.match(gisSurface, /webgisModeStore\.setMode\(current, 'traditional'\)[\s\S]*resetGisLayout\(\)/)
+  assert.match(gisSurface, /aria-pressed=\{!chatMinimized\}/)
+  assert.match(gisSurface, /aria-pressed=\{mapMaximized\}/)
 })

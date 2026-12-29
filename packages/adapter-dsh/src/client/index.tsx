@@ -10,13 +10,14 @@
  * DSH 0.3 客户端 Shell 主入口（打包产物：`lib/client.js`，模块 ID：`dsh-duckmap`）：
  * - 零静态引入 MapView / MapLibre / Deck.gl / CodeMirror / DuckMapWorkbench，保持 Shell 轻量；
  * - 依次装配主题同步、8-chunk 双通道懒加载器、草稿预填、唯一双语词典、对话文件入口与 opt-in 遥测观测器；
- * - 注册全部 4 个 DSH 槽位：`settings.section`、`shell.overlay`、`conversation.session.header.actions`、`conversation.view`。
+ * - 注册全部 5 个 DSH 槽位：`settings.section`、`shell.overlay`、`conversation.input.left`、`conversation.hero.options`、`conversation.view`。
  */
 import { WEBGIS_NS } from '@duckmap/web-ui/i18n/dictionary'
 import { webgisModeStore } from '@duckmap/web-ui/webgisMode'
 import { DshConfigCard } from './DshConfigCard.js'
 import { DshMessagesTab } from './DshMessagesTab.js'
 import { GisSurface } from './GisSurface.js'
+import { HeroGisEntry } from './HeroGisEntry.js'
 import { ModeToggle } from './ModeToggle.js'
 import { registerWebgisLocaleToDsh, type DshLocaleRuntimeLike } from './dsh-client-bridge.js'
 import { installDshChunkLoader } from './dsh-chunk-loader.js'
@@ -126,7 +127,7 @@ export function apply(ctx: DshClientContextLike): () => void {
   disposers.push(disposeTelemetry)
   ctx.effect?.(() => disposeTelemetry, 'webgis: client telemetry')
 
-  // 7) 注册全部 4 个 DSH 槽位
+  // 7) 注册全部 5 个 DSH 槽位（模式入口接管 DSH 0.3 原生输入栏与首页槽位，不再占用会话标题栏）
   const slots = getClientService<DshSlotsServiceLike>(ctx, 'slots')
   if (slots && typeof slots.inject === 'function' && typeof slots.register === 'function') {
     const offSettings = slots.inject('settings.section', () => {
@@ -157,19 +158,33 @@ export function apply(ctx: DshClientContextLike): () => void {
     })
     if (typeof offOverlay === 'function') disposers.push(offOverlay)
 
-    const offModeToggle = slots.inject('conversation.session.header.actions', () => {
-      console.info('[webgis] header mode toggle registered')
+    const offModeToggle = slots.inject('conversation.input.left', () => {
+      console.info('[webgis] input mode toggle registered')
       return slots.register(
         {
-          name: 'conversation.session.header.actions',
+          name: 'conversation.input.left',
           id: 'webgis-mode-toggle',
-          order: 10,
+          order: 20,
           locale: WEBGIS_NS,
         },
         ModeToggle,
       )
     })
     if (typeof offModeToggle === 'function') disposers.push(offModeToggle)
+
+    const offHeroEntry = slots.inject('conversation.hero.options', () => {
+      console.info('[webgis] hero gis entry registered')
+      return slots.register(
+        {
+          name: 'conversation.hero.options',
+          id: 'webgis-hero-entry',
+          order: 20,
+          locale: WEBGIS_NS,
+        },
+        HeroGisEntry,
+      )
+    })
+    if (typeof offHeroEntry === 'function') disposers.push(offHeroEntry)
 
     const offMessagesTab = slots.inject('conversation.view', () => {
       console.info('[webgis] conversation messages tab registered')
@@ -204,6 +219,7 @@ export function apply(ctx: DshClientContextLike): () => void {
 export { DshConfigCard } from './DshConfigCard.js'
 export { DshMessagesTab } from './DshMessagesTab.js'
 export { GisSurface } from './GisSurface.js'
+export { HeroGisEntry } from './HeroGisEntry.js'
 export { ModeSelector } from './ModeSelector.js'
 export { ModeToggle } from './ModeToggle.js'
 export { PLUGIN_ID } from './plugin-id.js'

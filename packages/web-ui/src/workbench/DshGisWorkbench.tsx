@@ -43,12 +43,30 @@ export interface DshGisWorkbenchProps {
   t?: WebgisT
   /** 是否显示紧凑型 DSH 地图顶栏（默认 true）。 */
   showTopBar?: boolean
+  /** 宿主左侧任务栏是否收起（用于 macOS 红绿灯安全间距）。 */
+  sidebarCollapsed?: boolean
   /** 顶栏左侧宿主扩展槽（如左侧栏重开按钮）。 */
   topBarLeft?: ReactNode
-  /** 顶栏右侧宿主扩展槽（如全屏切换按钮）。 */
+  /** 顶栏右侧宿主扩展槽（如最大化 / 右侧会话 / 退出地图按钮）。 */
   topBarRight?: ReactNode
   onPrefillPrompt?: (text: string) => boolean
   onConnectionStateChange?: (state: ConnectionState) => void
+}
+
+/** DuckMap C2「灵眸针孔」品牌标（深浅主题自动切换二元色，22×16）。 / DuckMap C2 dual-eye-and-pin brand mark (auto theme binary colors, 22×16). */
+function DshBrandMark(): ReactNode {
+  return (
+    <span className={styles.dshBrandMark} aria-hidden="true">
+      <svg width="22" height="16" viewBox="0 0 100 72" fill="none">
+        <ellipse cx="29" cy="35.5" rx="16" ry="22.8" fill="var(--dm-brand-gold, #ffc83d)" />
+        <path
+          d="M56.96,37.08 A16.2,16.2 0 1 1 85.04,37.08 L72.49,58.90 Q71.00,62.00 69.51,58.90 Z M76.60,29.20 A5.6,5.6 0 1 0 65.40,29.20 A5.6,5.6 0 1 0 76.60,29.20 Z"
+          fill="var(--dm-brand-cyan, #2ed3c6)"
+          fillRule="evenodd"
+        />
+      </svg>
+    </span>
+  )
 }
 
 export function DshGisWorkbench({
@@ -60,6 +78,7 @@ export function DshGisWorkbench({
   theme: themeProp,
   t: tProp,
   showTopBar = true,
+  sidebarCollapsed = false,
   topBarLeft,
   topBarRight,
   onPrefillPrompt,
@@ -131,9 +150,15 @@ export function DshGisWorkbench({
             <header
               data-surface-mode={surface.mode}
               data-dsh-gis-topbar=""
-              className={`${styles.workbenchHeader} ${styles.workbenchHeaderCompact}`}
+              data-sidebar-collapsed={sidebarCollapsed ? 'true' : undefined}
+              className={`${styles.workbenchHeader} ${styles.dshGisTopbar}`}
             >
               {topBarLeft}
+              <div className={styles.dshBrandAnchor} title="DuckMap">
+                <DshBrandMark />
+                <span className={styles.dshBrandText}>DuckMap</span>
+              </div>
+              <span className={styles.dshBrandSep} aria-hidden="true" />
               <WorkbenchTopbarSlotTarget
                 className={styles.workbenchMapMenuSlot}
                 data-workbench-map-menu-slot=""

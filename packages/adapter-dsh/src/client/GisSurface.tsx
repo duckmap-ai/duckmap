@@ -10,7 +10,7 @@
  * DSH `shell.overlay` 全帧 GIS 表面组件（GisSurface）：
  * - 严格按需经 `ensure('gis')` 懒加载 `DshGisWorkbench`（零静态引入 MapView / MapLibre / DuckMapWorkbench）；
  * - 实时测算 DSH 左/右侧栏轨道宽度与拖拽分隔条（`--webgis-chat-width`）；
- * - 承载新对话空白页 `ModeSelector`、拖拽唤醒热区、工程打开模式确认弹窗、多图层选层弹窗、Toast 与遥测提示。
+ * - 承载地图顶栏控制按钮、拖拽唤醒热区、工程打开模式确认弹窗、多图层选层弹窗、Toast 与遥测提示。
  */
 import {
   useEffect,
@@ -30,13 +30,22 @@ import {
   hasFileDragPayload,
   resolveLayerSelection,
   resolveProjectImportMode,
+  showFileEntryToast,
   signalHostDragEnd,
   syncActiveSessionForFileEntry,
   useFileEntryToast,
   usePendingLayerSelection,
   usePendingProjectImport,
 } from '@duckmap/web-ui/file-entry'
-import { useChatMinimized } from '@duckmap/web-ui/gis-layout-store'
+import {
+  resetGisLayout,
+  showHostSidebar,
+  toggleChatInMaximize,
+  toggleMapMaximize,
+  useChatMinimized,
+  useHostSidebarCollapsed,
+  useMapMaximized,
+} from '@duckmap/web-ui/gis-layout-store'
 import { iframePanesStore } from '@duckmap/web-ui/html-panes-store'
 import type { WebgisLocale, WebgisT } from '@duckmap/web-ui/i18n/keys'
 import { MultiLayerSelectDialog } from '@duckmap/web-ui/MultiLayerSelectDialog'
@@ -45,7 +54,6 @@ import { DUCKMAP_THEME_ATTR, type DuckmapTheme } from '@duckmap/web-ui/theme'
 import { useWebgisMode, webgisModeStore } from '@duckmap/web-ui/webgisMode'
 import styles from '@duckmap/web-ui/webgis.module.css'
 import { readSyncedDshTheme } from './dsh-theme-sync.js'
-import { ModeSelector } from './ModeSelector.js'
 
 const CHAT_W_DEFAULT = 360
 const CHAT_W_MIN = 300
@@ -102,6 +110,70 @@ function resolveCurrentLocale(t: WebgisT): WebgisLocale {
   return 'zh'
 }
 
+/* 顶栏纯图标按钮的简洁线条 SVG（16×16，统一 1.75 线宽）。 / Minimal 16×16 line icons for icon-only topbar buttons. */
+function ShowSidebarGlyph(): ReactNode {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </svg>
+  )
+}
+
+function ShowChatGlyph(): ReactNode {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+      <path d="m10 15-3-3 3-3" />
+      <path d="M7 12h6" />
+    </svg>
+  )
+}
+
+function HideChatGlyph(): ReactNode {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+      <path d="m8 9 3 3-3 3" />
+      <path d="M17 12h-6" />
+    </svg>
+  )
+}
+
+function MaximizeGlyph(): ReactNode {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+      <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+      <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+      <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+    </svg>
+  )
+}
+
+function ExitMaximizeGlyph(): ReactNode {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 9h5V4" />
+      <path d="M20 9h-5V4" />
+      <path d="M4 15h5v5" />
+      <path d="M20 15h-5v5" />
+    </svg>
+  )
+}
+
+function ExitGisGlyph(): ReactNode {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 15a2 2 0 0 1-2 2H8l-4 3V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z" />
+      <path d="M8 9h8" />
+      <path d="M8 13h5" />
+    </svg>
+  )
+}
+
 export function GisSurface({ useSessions, t }: GisSurfaceProps): ReactNode {
   const current = useSessions(
     (s) => Object.values(s.byId).find((r) => (r?.retainedBy?.mainView ?? 0) > 0)?.id ?? null,
@@ -155,6 +227,8 @@ export function GisSurface({ useSessions, t }: GisSurfaceProps): ReactNode {
   const lastRightbar = useRef<number | null>(null)
   const chatWidthRef = useRef(CHAT_W_DEFAULT)
   const chatMinimized = useChatMinimized()
+  const mapMaximized = useMapMaximized()
+  const sidebarCollapsed = useHostSidebarCollapsed()
   const chatMinimizedRef = useRef(false)
 
   const applyChatWidth = (): void => {
@@ -286,6 +360,13 @@ export function GisSurface({ useSessions, t }: GisSurfaceProps): ReactNode {
     if (pluginEnabled === false && current) webgisModeStore.clearMode(current)
   }, [pluginEnabled, current])
 
+  // 退出 GIS 模式或插件禁用时重置最大化/对话最小化状态，防止 --webgis-chat-width 残留 0px
+  // Reset maximize / minimized state when leaving GIS mode or disabling the plugin so --webgis-chat-width never stays 0px
+  useEffect(() => {
+    if (mode !== 'gis' || pluginEnabled === false) resetGisLayout()
+  }, [mode, pluginEnabled])
+  useEffect(() => () => resetGisLayout(), [])
+
   useEffect(() => {
     const prev = prevCurrent.current
     if (prev && prev !== current && (!sessions.byId[prev] || sessions.byId[prev]?.blank)) {
@@ -407,15 +488,25 @@ export function GisSurface({ useSessions, t }: GisSurfaceProps): ReactNode {
     const startX = e.clientX
     const startW = chatWidthRef.current
     let last = startW
+    let rafId = 0
     handle.dataset.dragging = 'true'
     handle.setPointerCapture(e.pointerId)
     iframePanesStore.setFileDragging(true)
+    const flushWidth = (): void => {
+      rafId = 0
+      root.style.setProperty(CHAT_W_VAR, `${last}px`)
+    }
     const onMove = (ev: PointerEvent): void => {
       last = clampChatWidth(startW + (startX - ev.clientX))
       chatWidthRef.current = last
-      root.style.setProperty(CHAT_W_VAR, `${last}px`)
+      if (!rafId) rafId = window.requestAnimationFrame(flushWidth)
     }
     const onUp = (): void => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+      root.style.setProperty(CHAT_W_VAR, `${last}px`)
       handle.removeEventListener('pointermove', onMove)
       handle.removeEventListener('pointerup', onUp)
       handle.removeEventListener('pointercancel', onUp)
@@ -461,6 +552,64 @@ export function GisSurface({ useSessions, t }: GisSurfaceProps): ReactNode {
   if (pluginEnabled === false) return null
 
   if (mode === 'gis') {
+    const onShowSidebar = (): void => {
+      if (!showHostSidebar()) showFileEntryToast('fail', t('layer.showSidebarFailed'), 4000)
+    }
+    const topBarLeft = sidebarCollapsed ? (
+      <button
+        type="button"
+        className={styles.dshTopbarBtn}
+        title={t('layer.showSidebar')}
+        aria-label={t('layer.showSidebar')}
+        data-dsh-show-sidebar=""
+        onClick={onShowSidebar}
+      >
+        <ShowSidebarGlyph />
+      </button>
+    ) : undefined
+    const chatToggleTitle = chatMinimized ? t('layout.showChatPanel') : t('layout.hideChatPanel')
+    const maximizeTitle = mapMaximized ? t('layout.exitMaximize') : t('layout.maximizeMap')
+    const topBarRight = (
+      <>
+        {mapMaximized && (
+          <button
+            type="button"
+            className={`${styles.dshTopbarBtn}${!chatMinimized ? ` ${styles.dshTopbarBtnActive}` : ''}`}
+            title={chatToggleTitle}
+            aria-label={chatToggleTitle}
+            aria-pressed={!chatMinimized}
+            data-dsh-toggle-chat=""
+            onClick={toggleChatInMaximize}
+          >
+            {chatMinimized ? <ShowChatGlyph /> : <HideChatGlyph />}
+          </button>
+        )}
+        <button
+          type="button"
+          className={`${styles.dshTopbarBtn}${mapMaximized ? ` ${styles.dshTopbarBtnActive}` : ''}`}
+          title={maximizeTitle}
+          aria-label={maximizeTitle}
+          aria-pressed={mapMaximized}
+          data-dsh-maximize-map=""
+          onClick={toggleMapMaximize}
+        >
+          {mapMaximized ? <ExitMaximizeGlyph /> : <MaximizeGlyph />}
+        </button>
+        <button
+          type="button"
+          className={styles.dshTopbarBtn}
+          title={t('layout.exitGis')}
+          aria-label={t('layout.exitGis')}
+          data-dsh-exit-gis=""
+          onClick={() => {
+            webgisModeStore.setMode(current, 'traditional')
+            resetGisLayout()
+          }}
+        >
+          <ExitGisGlyph />
+        </button>
+      </>
+    )
     const onMapDragOver = (e: ReactDragEvent<HTMLDivElement>): void => {
       if (!hasFileDragPayload(e.dataTransfer)) return
       e.preventDefault()
@@ -496,6 +645,9 @@ export function GisSurface({ useSessions, t }: GisSurfaceProps): ReactNode {
             locale={locale}
             theme={theme}
             t={t}
+            sidebarCollapsed={sidebarCollapsed}
+            topBarLeft={topBarLeft}
+            topBarRight={topBarRight}
           />
         ) : (
           <div className={styles.gisLoading}>{mapLoading ? t('gis.mapLoading') : t('gis.mapLoadFailed')}</div>
@@ -607,14 +759,9 @@ export function GisSurface({ useSessions, t }: GisSurfaceProps): ReactNode {
     </div>
   ) : null
 
-  if (blank && mode === null) {
-    return (
-      <>
-        <ModeSelector onPick={(m) => webgisModeStore.setMode(current, m)} t={t} />
-        {wakeZone}
-      </>
-    )
-  }
-
+  // 空白页入口已迁移到宿主原生槽位 `conversation.hero.options` + `conversation.input.left`，
+  // GisSurface 不再在页面中央渲染 ModeSelector 遮罩卡片。
+  // Blank-page entry now lives in the native `conversation.hero.options` + `conversation.input.left` slots;
+  // GisSurface no longer overlays a centered ModeSelector card.
   return wakeZone
 }

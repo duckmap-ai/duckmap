@@ -19,4 +19,4 @@ export * from './map-top-inset.js'
 export * from './icons/ChevronDownIcon.js'
 export * from './workbench/DuckMapWorkbench.js'
 
-export const DUCKMAP_WEB_UI_VERSION = '0.4.1' as const
+export const DUCKMAP_WEB_UI_VERSION = '0.4.2' as const

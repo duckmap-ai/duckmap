@@ -262,6 +262,18 @@
   pointer-events: auto;
 }
 
+/* 最大化且对话最小化时地图真正铺满整个窗口（忽略宿主左右侧栏与残余列宽） */
+:global(html[data-webgis-maximized]) .gisLayer {
+  inset: 0;
+}
+
+:global(html[data-webgis-maximized][data-webgis-gis]) [data-slot="conversation"] > [data-phase],
+:global(html[data-webgis-maximized][data-webgis-gis]) [data-slot="main.conversation"] > [data-phase] {
+  width: 0;
+  border-left: 0;
+  overflow: hidden;
+}
+
 .mapView {
   position: absolute;
   inset: 0;
@@ -435,6 +447,219 @@
    Mode toggle in the session title bar (ModeToggle -> conversation.session.header.actions).
    Compact two-character label: in GIS mode the chat column is only 360px wide, so longer copy would crowd out the title.
    */
+/* 输入框左下角模式开关（ModeToggle → conversation.input.left） */
+.inputModeToggle {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  margin-right: 2px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--dm-text-secondary));
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.inputModeToggle:hover {
+  color: var(--dsw-alias-label-primary, var(--dm-text-strong, var(--dm-text)));
+  background: var(--dm-surface-hover);
+  border-color: var(--dm-btn-border);
+}
+
+.inputModeToggle:focus-visible {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 1px;
+}
+
+.inputModeToggleActive {
+  color: var(--dm-brand-cyan-text, #2ed3c6);
+  background: var(--dm-brand-cyan-soft);
+  border-color: var(--dm-brand-cyan-border);
+}
+
+.inputModeToggleActive:hover {
+  color: var(--dm-brand-cyan-text, #2ed3c6);
+  background: var(--dm-brand-cyan-soft);
+  border-color: var(--dm-brand-cyan-border);
+}
+
+.inputModeToggle svg {
+  flex: none;
+}
+
+.inputModeToggleLabel {
+  line-height: 1;
+}
+
+/* 新对话首页 GIS 入口胶囊（HeroGisEntry → conversation.hero.options） */
+.heroGisEntry {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--dm-brand-cyan-border);
+  background: var(--dm-brand-cyan-soft);
+  color: var(--dm-brand-cyan-text, #2ed3c6);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.heroGisEntry:hover {
+  border-color: var(--dm-brand-cyan);
+  background: var(--dm-brand-cyan);
+  color: var(--dm-brand-cyan-ink, #0b1220);
+}
+
+.heroGisEntry:active {
+  transform: scale(0.98);
+}
+
+.heroGisEntry:focus-visible {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 1px;
+}
+
+.heroGisEntry svg {
+  flex: none;
+}
+
+.heroGisEntryLabel {
+  line-height: 1;
+}
+
+/* DSH 内嵌地图顶栏（DshGisWorkbench） */
+.dshGisTopbar {
+  height: var(--dsh-frame-top-clearance, 44px);
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  container-type: inline-size;
+  container-name: dsh-gis-topbar;
+}
+
+.dshGisTopbar .mapMenuGroup {
+  height: 32px;
+}
+
+.dshGisTopbar .layerMapSwitcherBtn,
+.dshGisTopbar .mapMenuTrigger,
+.dshGisTopbar .mapMenuGroup .autoSavePill {
+  height: 28px;
+  font-size: 12px;
+}
+
+:global(html[data-platform="darwin"]) .dshGisTopbar[data-sidebar-collapsed="true"],
+:global(html[data-platform="darwin"][data-webgis-sidebar-collapsed]) .dshGisTopbar {
+  padding-left: 78px;
+}
+
+.dshBrandAnchor {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 2px;
+  color: var(--dm-text-strong, var(--dm-text));
+  user-select: none;
+}
+
+.dshBrandMark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 16px;
+  color: var(--dm-text-strong, var(--dm-text));
+}
+
+.dshBrandMark svg {
+  display: block;
+  width: 22px;
+  height: 16px;
+}
+
+.dshBrandText {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--dm-text-strong, var(--dm-text));
+}
+
+.dshBrandSep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 1px;
+  background: var(--wb-bar-border, var(--dm-border));
+  opacity: 0.9;
+}
+
+@container dsh-gis-topbar (max-width: 780px) {
+  .dshBrandText {
+    display: none;
+  }
+}
+
+.dshTopbarBtn {
+  appearance: none;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dm-text-secondary, var(--wb-text-muted, #94a3b8));
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.dshTopbarBtn:hover {
+  background: var(--wb-hover, var(--dm-surface-hover));
+  color: var(--dm-text-strong, var(--dm-text));
+}
+
+.dshTopbarBtn:active {
+  transform: scale(0.96);
+}
+
+.dshTopbarBtn:focus-visible {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 1px;
+}
+
+.dshTopbarBtnActive,
+.dshTopbarBtnActive:hover {
+  background: var(--dm-brand-cyan-soft);
+  color: var(--dm-brand-cyan-text, #2ed3c6);
+}
+
+/* 兼容保留旧样式名 */
 .headerModeToggle {
   appearance: none;
   font: inherit;
