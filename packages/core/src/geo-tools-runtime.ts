@@ -175,6 +175,7 @@ export const ISOLATED_NOTE = '计算在独立任务中执行：大图层不会�
 
 /** 展示方式中文名。points/plane/hex=maplibre 原生；arc/trips/wall/radial/tile3d=deck.gl 出图。 / Chinese display names for display modes. points/plane/hex = maplibre native; arc/trips/wall/radial/tile3d = deck.gl rendering. */
 import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
+import { localizeDerivedLayerName } from '@duckmap/shared/layer-name-i18n'
 import { opLabelEn } from './runtime-error-i18n.js'
 
 export const MODE_LABEL: Record<DisplayMode, string> = {
@@ -311,9 +312,10 @@ function pushResultTo(
 ): PushResultOutput {
   const id = `result_${++resultSeq}`
   const localizedOp = locale === 'en' ? opLabelEn(opLabel) : opLabel
+  const localizedName = localizeDerivedLayerName(`${localizedOp} - ${inputLabel}`, locale)
   const layer = makeResultLayer({
     id,
-    name: `${localizedOp} - ${inputLabel}`,
+    name: localizedName,
     geojson,
     source: 'gis-result',
     color: RESULT_COLORS[resultSeq % RESULT_COLORS.length] ?? '#3b82f6',

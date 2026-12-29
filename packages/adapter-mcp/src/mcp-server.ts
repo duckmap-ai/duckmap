@@ -1033,7 +1033,7 @@ export async function createDuckMapMcpServer(
       }
       const result = await coreTool.execute(args, {
         agent: { id: workbench.sessionId },
-        locale: opts.lang ?? 'zh',
+        ...(opts.lang ? { locale: opts.lang } : {}),
       })
       const afterInfo = workbench.getWorkspaceInfo(workbench.sessionId)
       const workspaceHint = afterInfo.dir === null && afterInfo.candidateDir
@@ -2119,7 +2119,7 @@ export async function createDuckMapDaemonMcpBridge(
         sessionId: sid,
         toolName: name,
         args,
-        locale: lang,
+        ...(opts.lang ? { locale: opts.lang } : {}),
         ...(hostContext
           ? {
             hostContext: {

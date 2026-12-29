@@ -15,6 +15,7 @@
  */
 import type { HostRuntime } from './host-runtime.js'
 import type { JsonValue } from './tool-def.js'
+import { localizeDerivedLayerName } from '@duckmap/shared/layer-name-i18n'
 import type { DuckMapLocale } from '@duckmap/shared/locale'
 import { localizeRuntimeText } from '../runtime-error-i18n.js'
 
@@ -139,14 +140,17 @@ export interface InMemoryCoreToolRegistrarOptions {
   observer?: CoreToolExecutionObserver
   /** 宿主未显式传入 exec.locale 时使用的默认界面语言。 */
   defaultLocale?: DuckMapLocale
+  /** 可选动态语言解析器（优先级：exec.locale > resolveLocale(exec) > defaultLocale）。 */
+  resolveLocale?: (exec: CoreToolExecContext) => DuckMapLocale | undefined
 }
 
 const TOOL_MESSAGE_KEYS = new Set([
   'message', 'summary', 'title', 'detail', 'note', 'notes', 'notice', 'notices', 'warning',
   'warnings', 'truncatedReason', 'skipped', 'missingLayers', 'error', 'errors',
+  'reason', 'hint', 'advice', 'tip', 'label', 'labels',
 ])
 
-/** 仅本地化工具结果中的用户可见消息字段，避免误改业务数据。 */
+/** 仅本地化工具结果中的用户可见消息字段与派生图层名，避免误改业务数据。 */
 function localizeToolResultValue(value: unknown, locale: DuckMapLocale, depth = 0): unknown {
   if (depth > 4 || value === null || value === undefined) return value
   if (typeof value === 'string') return localizeRuntimeText(value, locale)
@@ -155,10 +159,15 @@ function localizeToolResultValue(value: unknown, locale: DuckMapLocale, depth = 
   const obj = value as Record<string, unknown>
   let changed = false
   const out: Record<string, unknown> = {}
+  const isLayerLike = typeof obj.layerId === 'string' || typeof obj.source === 'string' || (typeof obj.id === 'string' && /^(result|duck|layer|csv|geojson)_/.test(obj.id))
   for (const [k, v] of Object.entries(obj)) {
     if (k === 'message' && locale === 'en' && typeof obj.messageEn === 'string' && obj.messageEn) {
       if (v !== obj.messageEn) changed = true
       out[k] = obj.messageEn
+    } else if (k === 'name' && typeof v === 'string' && (isLayerLike || v.includes(' - '))) {
+      const next = localizeDerivedLayerName(v, locale)
+      if (next !== v) changed = true
+      out[k] = next
     } else if (TOOL_MESSAGE_KEYS.has(k)) {
       const next = typeof v === 'string' || Array.isArray(v) || (v && typeof v === 'object')
         ? localizeToolResultValue(v, locale, depth + 1)
@@ -217,20 +226,23 @@ export class InMemoryCoreToolRegistrar implements CoreToolRegistrar {
   private readonly map = new Map<string, CoreToolSpec<any, any>>()
   private readonly observer?: CoreToolExecutionObserver
   private readonly defaultLocale?: DuckMapLocale
+  private readonly resolveLocale?: (exec: CoreToolExecContext) => DuckMapLocale | undefined
 
   constructor(opts: InMemoryCoreToolRegistrarOptions = {}) {
     this.observer = opts.observer
     this.defaultLocale = opts.defaultLocale
+    this.resolveLocale = opts.resolveLocale
   }
 
   register(tool: CoreToolSpec<any, any>): void {
     // 在注册时包装 execute：DSH 适配层直接调用 tool.execute，MCP 也直接调用 coreTool.execute，
     // 只有包装注册后的规格才能覆盖全部宿主（而非仅 tools.invoke）。
     const defaultLocale = this.defaultLocale
+    const resolveLocale = this.resolveLocale
     const base: CoreToolSpec<any, any> = {
       ...tool,
       async execute(args, exec) {
-        const locale = exec.locale ?? defaultLocale
+        const locale = exec.locale ?? resolveLocale?.(exec) ?? defaultLocale
         const effectiveExec = locale && locale !== exec.locale ? { ...exec, locale } : exec
         try {
           const result = await tool.execute(args, effectiveExec)

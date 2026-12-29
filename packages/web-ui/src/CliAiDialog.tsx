@@ -7,17 +7,21 @@
  * This file is part of duckmap and is licensed under the MIT License.
  * See the LICENSE file in the repository root for the full license text.
  *
- * 「本机 Agent 接入控制台」（保持 `CliAiDialog` 导出兼容，同时导出别名 `AgentConsoleDialog`）：
- * - 顶部概况栏：已接入 / 在线 / 已安装未接入计数 + 当前工作目录（Desktop 支持原生切换）+ 手动刷新；
- * - Desktop 按需一键启用本地 `duckmap` 命令横幅（绝不在启动时静默写盘，未启用前自动用内置绝对路径回退）；
- * - 三态 Agent 列表：已接入（在线/已配置）· 已安装未接入（主推免写盘双复制）· 未检测到（默认折叠 + 通用配置）；
- * - 窗口 `focus` 节流自动刷新，接入 Agent 后切回窗口即时翻绿。
+ * 「命令行与 AI」弹窗（保持 `CliAiDialog` / `AgentConsoleDialog` 双导出兼容）：
+ * - 上下双区彻底分离：
+ *   1. 终端命令（DuckMap CLI）：独立管理本机 `duckmap` 命令安装/重装状态（Desktop 免 Node wrapper；非 Desktop 给出 npm 安装命令）；
+ *   2. 本机 Agent 接入推荐：按运行环境自动分流默认推荐（Desktop → CLI + Skill「复制说明」；其他环境 → 本地 MCP「复制 JSON」），
+ *      统一展示「轻量版 Lite (16) / 标准版 Standard (71)」，备选方案默认折叠；
+ * - 中英文各精选 Top 8 主流 Agent（表格清爽呈现，零重复按钮，支持单行展开专属配置）；
+ * - 底部附更多 Agent 与多 Agent 调度环境（如 Orca）通用接入说明；
+ * - 严格保持 P0 安全红线：Desktop 模式下零 `npm` / `npx` / `workspace:` 输出，仅只读探测本机状态。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentsStatusResponse, AgentStatusEntry, LocalCliEnvironment } from '@duckmap/shared'
 import { apiFetch } from './api-client.js'
 import type { ClientHostKind } from './bridge/types.js'
 import {
+  DUCKMAP_CLI_INSTALL_CMD,
   buildAgentChatPrompt,
   buildAgentCliAddCommand,
   buildAgentMcpJsonSnippet,
@@ -57,6 +61,40 @@ export interface CliAiDialogProps {
 
 export type AgentConsoleDialogProps = CliAiDialogProps
 
+type FitKind = 'plugin' | 'cli' | 'mcp' | 'both'
+
+interface CatalogAgentSpec {
+  id: string
+  displayName: string
+  icon: string
+  fit: FitKind
+  /** Optional KnownAgentId matching `/webgis/agents/status` live detector results. */
+  detectedId?: string
+}
+
+const ZH_TOP8_AGENTS: readonly CatalogAgentSpec[] = [
+  { id: 'dsh', displayName: 'DSH', icon: 'D', fit: 'plugin' },
+  { id: 'workbuddy', displayName: 'WorkBuddy', icon: 'W', fit: 'mcp' },
+  { id: 'qwencode', displayName: 'QwenCode', icon: 'Q', fit: 'cli' },
+  { id: 'doubao-work', displayName: '豆包工作', icon: '豆', fit: 'mcp' },
+  { id: 'kimi-work', displayName: 'Kimi Work', icon: 'K', fit: 'both' },
+  { id: 'baidu-dazi', displayName: '百度搭子', icon: '度', fit: 'mcp' },
+  { id: 'claude-code', displayName: 'Claude Code', icon: 'C', fit: 'cli', detectedId: 'claude-code' },
+  { id: 'codex', displayName: 'Codex CLI', icon: 'X', fit: 'cli', detectedId: 'codex' },
+]
+
+const EN_TOP8_AGENTS: readonly CatalogAgentSpec[] = [
+  { id: 'claude-code', displayName: 'Claude Code', icon: 'C', fit: 'cli', detectedId: 'claude-code' },
+  { id: 'cursor', displayName: 'Cursor', icon: '⌘', fit: 'both', detectedId: 'cursor' },
+  { id: 'codex', displayName: 'Codex CLI', icon: 'X', fit: 'cli', detectedId: 'codex' },
+  { id: 'antigravity', displayName: 'Antigravity', icon: 'AG', fit: 'both' },
+  { id: 'gemini-desktop', displayName: 'Gemini Desktop', icon: 'G', fit: 'mcp', detectedId: 'gemini-desktop' },
+  { id: 'claude-desktop', displayName: 'Claude Desktop', icon: 'A', fit: 'mcp', detectedId: 'claude-desktop' },
+  { id: 'windsurf', displayName: 'Windsurf', icon: 'W', fit: 'both' },
+  { id: 'vscode-copilot', displayName: 'VS Code Copilot', icon: 'V', fit: 'mcp' },
+  { id: 'cline', displayName: 'Cline', icon: 'L', fit: 'both' },
+]
+
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -82,17 +120,6 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function formatRelativeTime(ts: number | null, t: WebgisT): string {
-  if (!ts || !Number.isFinite(ts)) return ''
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
-  if (diffSec < 45) return t('cliAi.timeJustNow')
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return t('cliAi.timeMinutesAgo', { n: diffMin })
-  const diffHour = Math.floor(diffMin / 60)
-  if (diffHour < 24) return t('cliAi.timeHoursAgo', { n: diffHour })
-  return t('cliAi.timeDaysAgo', { n: Math.floor(diffHour / 24) })
-}
-
 function mergeCliEnvironment(
   base: LocalCliEnvironment | null | undefined,
   override: Partial<LocalCliEnvironment> | null | undefined,
@@ -106,6 +133,13 @@ function mergeCliEnvironment(
     wrapperInPath: override?.wrapperInPath ?? base?.wrapperInPath ?? false,
     desktopRuntime: override?.desktopRuntime !== undefined ? override.desktopRuntime : (base?.desktopRuntime ?? null),
   }
+}
+
+function shortenPath(p: string): string {
+  const normalized = p.trim()
+  const parts = normalized.split(/[\\/]/).filter(Boolean)
+  if (parts.length <= 3) return normalized
+  return `…/${parts.slice(-2).join('/')}`
 }
 
 export function CliAiDialog({
@@ -123,18 +157,19 @@ export function CliAiDialog({
   onClose,
 }: CliAiDialogProps) {
   const [status, setStatus] = useState<AgentsStatusResponse | null>(initialStatus)
-  const [loading, setLoading] = useState<boolean>(!initialStatus)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [resolvedWorkDir, setResolvedWorkDir] = useState<string | null>(() => workDirProp?.trim() || null)
   const [switchingWorkdir, setSwitchingWorkdir] = useState<boolean>(false)
   const [installingCli, setInstallingCli] = useState<boolean>(false)
   const [cliBannerNotice, setCliBannerNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [mcpProfile, setMcpProfile] = useState<'lite' | 'full'>('lite')
+  const [altOpen, setAltOpen] = useState<boolean>(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
-  const [expandedPreviewId, setExpandedPreviewId] = useState<string | null>(null)
-  const [notDetectedExpanded, setNotDetectedExpanded] = useState<boolean>(false)
+  const [expandedRowId, setExpandedRowId] = useState<string | null>(null)
   const lastRefreshAtRef = useRef<number>(0)
 
   const isDesktop = String(hostKind).trim().toLowerCase() === 'desktop'
+  const effectiveLocale: WebgisLocale = locale ?? (t('meta.lang') === 'en' ? 'en' : 'zh')
   const apiPrefix = apiBaseUrl.replace(/\/$/, '')
 
   useEffect(() => {
@@ -146,13 +181,11 @@ export function CliAiDialog({
   useEffect(() => {
     if (initialStatus) {
       setStatus(initialStatus)
-      setLoading(false)
     }
   }, [initialStatus])
 
   const fetchAgentsStatus = useCallback(async (forceRefresh: boolean) => {
-    const now = Date.now()
-    lastRefreshAtRef.current = now
+    lastRefreshAtRef.current = Date.now()
     if (forceRefresh) setRefreshing(true)
     try {
       const url = `${apiPrefix}/webgis/agents/status${forceRefresh ? '?refresh=1' : ''}`
@@ -164,9 +197,8 @@ export function CliAiDialog({
         onStatusUpdated?.(data)
       }
     } catch {
-      // Keep previous snapshot or fall back gracefully to generic snippets
+      // Keep previous snapshot gracefully
     } finally {
-      setLoading(false)
       setRefreshing(false)
     }
   }, [apiPrefix, onStatusUpdated])
@@ -175,7 +207,6 @@ export function CliAiDialog({
     void fetchAgentsStatus(true)
   }, [fetchAgentsStatus])
 
-  // If parent did not supply a workDir (e.g. MCP browser opened without ?cwd=), probe current session workDir once
   useEffect(() => {
     if (workDirProp?.trim()) return
     let cancelled = false
@@ -193,7 +224,6 @@ export function CliAiDialog({
     }
   }, [apiPrefix, sessionId, workDirProp])
 
-  // Throttled auto-refresh when user returns to DuckMap after connecting an Agent
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onFocus = () => {
@@ -226,39 +256,37 @@ export function CliAiDialog({
   const contentOptions = useMemo<CliContentOptions>(() => ({
     hostKind,
     cli: effectiveCli,
-    profile: 'lite',
+    profile: mcpProfile,
     sessionId,
     workDir: resolvedWorkDir,
-    locale: locale ?? (t('meta.lang') === 'en' ? 'en' : 'zh'),
-  }), [effectiveCli, hostKind, locale, resolvedWorkDir, sessionId, t])
+    locale: effectiveLocale,
+  }), [effectiveCli, effectiveLocale, hostKind, mcpProfile, resolvedWorkDir, sessionId])
 
-  const genericMcpJson = useMemo(() => buildAgentMcpJsonSnippet(contentOptions), [contentOptions])
-  const genericChatPrompt = useMemo(() => buildAgentChatPrompt(contentOptions), [contentOptions])
+  const mcpJsonSnippet = useMemo(() => buildAgentMcpJsonSnippet(contentOptions), [contentOptions])
+  const mcpJsonOneLine = useMemo(() => mcpJsonSnippet.replace(/\s+/g, ' ').trim(), [mcpJsonSnippet])
+  const cliGuidePrompt = useMemo(() => buildAgentChatPrompt(contentOptions), [contentOptions])
 
-  const { connectedAgents, installedAgents, notDetectedAgents } = useMemo(() => {
-    const all = status?.agents ?? []
-    const connected: AgentStatusEntry[] = []
-    const installed: AgentStatusEntry[] = []
-    const notDetected: AgentStatusEntry[] = []
-    for (const entry of all) {
-      if (entry.state === 'online' || entry.state === 'configured') {
-        connected.push(entry)
-      } else if (entry.state === 'installed') {
-        installed.push(entry)
-      } else {
-        notDetected.push(entry)
-      }
+  const detectedById = useMemo(() => {
+    const map = new Map<string, AgentStatusEntry>()
+    for (const entry of status?.agents ?? []) {
+      map.set(entry.id, entry)
     }
-    connected.sort((a, b) => {
-      if (a.state !== b.state) return a.state === 'online' ? -1 : 1
-      return (b.runtime.lastSeenAt ?? 0) - (a.runtime.lastSeenAt ?? 0)
-    })
-    return {
-      connectedAgents: connected,
-      installedAgents: installed,
-      notDetectedAgents: notDetected,
-    }
+    return map
   }, [status?.agents])
+
+  const catalog = effectiveLocale === 'zh' ? ZH_TOP8_AGENTS : EN_TOP8_AGENTS
+
+  const summaryCounts = useMemo(() => {
+    let connected = 0
+    let installed = 0
+    for (const spec of catalog) {
+      const entry = spec.detectedId ? detectedById.get(spec.detectedId) : undefined
+      if (!entry) continue
+      if (entry.state === 'online' || entry.state === 'configured') connected += 1
+      else if (entry.state === 'installed') installed += 1
+    }
+    return { connected, installed }
+  }, [catalog, detectedById])
 
   const handleCopy = async (key: string, value: string): Promise<void> => {
     const ok = await copyText(value)
@@ -307,155 +335,48 @@ export function CliAiDialog({
     }
   }
 
-  const showDesktopCliBanner = isDesktop && Boolean(onInstallCli) && !effectiveCli?.wrapperExists
+  const wrapperInstalled = Boolean(effectiveCli?.wrapperExists)
+  const wrapperPathLabel = effectiveCli?.wrapperPath
+    ?? (effectiveCli?.platform === 'win32' ? '%LOCALAPPDATA%\\DuckMap\\bin\\duckmap.cmd' : '~/.local/bin/duckmap')
 
-  const copyLabel = (key: string, fallback: string) =>
-    copiedKey === key ? t('cliAi.copied') : fallback
-
-  const copyClass = (key: string, variant: 'default' | 'primary' | 'ghost' = 'default') => {
-    const parts = [styles.copyBtn]
-    if (variant === 'primary') parts.push(styles.copyBtnPrimary)
-    if (variant === 'ghost') parts.push(styles.copyBtnGhost)
-    if (copiedKey === key) parts.push(styles.copyBtnDone)
-    return parts.join(' ')
+  const fitLabel = (fit: FitKind) => {
+    if (fit === 'plugin') return t('cliAi.fitPlugin')
+    if (fit === 'cli') return t('cliAi.fitCli')
+    if (fit === 'mcp') return t('cliAi.fitMcp')
+    return t('cliAi.fitBoth')
   }
 
-  const renderAgentCard = (agent: AgentStatusEntry, emphasizeConnect: boolean) => {
-    const cliCmd = agent.supportsCliAdd || agent.id === 'duckmap-cli'
-      ? buildAgentCliAddCommand(agent.id, contentOptions)
-      : null
-    const primaryCopyText = cliCmd ?? genericMcpJson
-    const primaryCopyLabel = cliCmd ? t('cliAi.copyCliCmd') : t('cliAi.copyMcpJson')
-    const primaryKey = `primary:${agent.id}`
-    const promptKey = `prompt:${agent.id}`
-    const previewOpen = expandedPreviewId === agent.id
-
-    const isOnline = agent.state === 'online'
-    const isConfigured = agent.state === 'configured'
-    const dotClass = isOnline
-      ? `${styles.statusDot} ${styles.statusDotOnline}`
-      : isConfigured
-        ? `${styles.statusDot} ${styles.statusDotConfigured}`
-        : agent.state === 'installed'
-          ? `${styles.statusDot} ${styles.statusDotInstalled}`
-          : `${styles.statusDot} ${styles.statusDotNone}`
-
-    const statePillClass = isOnline
-      ? `${styles.stateBadge} ${styles.stateBadgeOnline}`
-      : isConfigured
-        ? `${styles.stateBadge} ${styles.stateBadgeConfigured}`
-        : `${styles.stateBadge} ${styles.stateBadgeMuted}`
-
-    const statePillText = isOnline
-      ? [
-          t('cliAi.stateOnline'),
-          agent.runtime.sessionIds.length > 0 ? t('cliAi.statsSessions', { count: agent.runtime.sessionIds.length }) : null,
-          t('cliAi.statsCalls', { count: agent.runtime.callCount }),
-        ].filter(Boolean).join(' · ')
-      : isConfigured
-        ? t('cliAi.stateConfigured')
-        : agent.state === 'installed'
-          ? t('cliAi.stateInstalled')
-          : t('cliAi.stateNotDetected')
-
-    const relativeTime = formatRelativeTime(agent.runtime.lastSeenAt, t)
-    const hintText = agent.id === 'duckmap-cli'
-      ? t('cliAi.hintCliDirect')
-      : cliCmd
-        ? t('cliAi.hintCliAdd')
-        : t('cliAi.hintMcpJson')
-
-    return (
-      <div
-        key={agent.id}
-        className={isOnline ? `${styles.agentCard} ${styles.agentCardOnline}` : styles.agentCard}
-        data-agent-id={agent.id}
-        data-agent-state={agent.state}
+  const renderProfileSeg = () => (
+    <div className={styles.seg} role="group" aria-label={t('cliAi.colProfile')}>
+      <button
+        type="button"
+        aria-pressed={mcpProfile === 'lite'}
+        onClick={() => setMcpProfile('lite')}
       >
-        <div className={styles.agentRow}>
-          <div className={styles.agentIdentity}>
-            <span className={dotClass} aria-hidden="true" />
-            <span className={styles.agentName}>{agent.displayName}</span>
-            {agent.runtime.clientVersion && (
-              <span className={styles.versionPill}>v{agent.runtime.clientVersion.replace(/^v/i, '')}</span>
-            )}
-          </div>
-          <span className={statePillClass}>{statePillText}</span>
-        </div>
+        {t('cliAi.profileLite')}
+      </button>
+      <button
+        type="button"
+        aria-pressed={mcpProfile === 'full'}
+        onClick={() => setMcpProfile('full')}
+      >
+        {t('cliAi.profileStandard')}
+      </button>
+    </div>
+  )
 
-        <div className={styles.agentMetaRow}>
-          <div className={styles.agentMeta}>
-            {isOnline ? (
-              <>
-                {relativeTime && <span>{t('cliAi.lastActive', { time: relativeTime })}</span>}
-                {agent.runtime.lastToolName && (
-                  <>
-                    {relativeTime ? ' · ' : ''}
-                    <span>
-                      {t('cliAi.lastTool', { tool: '' })}
-                      <code className={styles.agentMetaCode}>{agent.runtime.lastToolName}</code>
-                    </span>
-                  </>
-                )}
-              </>
-            ) : isConfigured ? (
-              <span>{t('cliAi.waitingForCalls')}</span>
-            ) : (
-              <span>{hintText}</span>
-            )}
-          </div>
-
-          <div className={styles.actionRow}>
-            {emphasizeConnect && (
-              <button
-                type="button"
-                className={copyClass(primaryKey, 'primary')}
-                onClick={() => void handleCopy(primaryKey, primaryCopyText)}
-              >
-                {copyLabel(primaryKey, primaryCopyLabel)}
-              </button>
-            )}
-            <button
-              type="button"
-              className={copyClass(promptKey, 'default')}
-              onClick={() => void handleCopy(promptKey, genericChatPrompt)}
-            >
-              {copyLabel(promptKey, t('cliAi.copyForAgent'))}
-            </button>
-            <button
-              type="button"
-              className={copyClass(`toggle:${agent.id}`, 'ghost')}
-              aria-expanded={previewOpen}
-              onClick={() => setExpandedPreviewId((cur) => (cur === agent.id ? null : agent.id))}
-            >
-              {previewOpen ? t('cliAi.hideConfig') : t('cliAi.showConfig')}
-            </button>
-          </div>
-        </div>
-
-        {previewOpen && (
-          <div>
-            <pre className={styles.previewPre}>{primaryCopyText}</pre>
-            {!emphasizeConnect && (
-              <div className={styles.actionRow} style={{ marginTop: 6 }}>
-                <button
-                  type="button"
-                  className={copyClass(primaryKey, 'default')}
-                  onClick={() => void handleCopy(primaryKey, primaryCopyText)}
-                >
-                  {copyLabel(primaryKey, primaryCopyLabel)}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    )
+  const rowSnippetFor = (spec: CatalogAgentSpec, entry?: AgentStatusEntry): { text: string; copyable: boolean } => {
+    if (spec.id === 'dsh') {
+      return { text: t('cliAi.snippetDsh'), copyable: false }
+    }
+    if (spec.fit === 'cli') {
+      const addCmd = entry?.supportsCliAdd ? buildAgentCliAddCommand(entry.id, contentOptions) : null
+      return { text: addCmd ?? t('cliAi.snippetCliGuide'), copyable: Boolean(addCmd) }
+    }
+    return { text: mcpJsonOneLine, copyable: true }
   }
 
-  const connectedCount = status?.summary.connectedCount ?? connectedAgents.length
-  const onlineCount = status?.summary.onlineCount ?? connectedAgents.filter((a) => a.state === 'online').length
-  const installedCount = status?.summary.installedOnlyCount ?? installedAgents.length
+  const workdirLabel = resolvedWorkDir ? shortenPath(resolvedWorkDir) : t('cliAi.workdirUnbound')
 
   return (
     <div
@@ -473,23 +394,32 @@ export function CliAiDialog({
       >
         <div className={styles.header}>
           <div className={styles.headerTitleWrap}>
+            <span className={styles.brandDots} aria-hidden="true">
+              <i />
+              <i />
+            </span>
             <h2 id="duckmap-agent-console-title" className={styles.title}>
-              {t('cliAi.consoleTitle')}
+              {t('cliAi.title')}
             </h2>
+            <span className={styles.envChip}>
+              {isDesktop ? t('cliAi.envDesktop') : t('cliAi.envOther')}
+            </span>
           </div>
           <div className={styles.headerActions}>
             <button
               type="button"
-              className={styles.refreshBtn}
+              className={styles.iconBtn}
               disabled={refreshing}
               onClick={() => void fetchAgentsStatus(true)}
+              title={refreshing ? t('cliAi.refreshing') : t('cliAi.refresh')}
+              aria-label={t('cliAi.refresh')}
               data-agent-console-refresh=""
             >
-              {refreshing ? t('cliAi.refreshing') : t('cliAi.refresh')}
+              ↻
             </button>
             <button
               type="button"
-              className={styles.closeBtn}
+              className={styles.iconBtn}
               onClick={onClose}
               aria-label={t('cliAi.close')}
             >
@@ -501,144 +431,297 @@ export function CliAiDialog({
           </div>
         </div>
 
-        <div className={styles.summaryBar} data-agent-console-summary="">
-          <div className={styles.summaryCounts}>
-            <span>{t('cliAi.summaryConnected', { count: connectedCount })}</span>
-            {onlineCount > 0 && (
-              <span className={styles.summaryOnlineTag}>({t('cliAi.summaryOnline', { count: onlineCount })})</span>
-            )}
-            <span className={styles.summaryDot} aria-hidden="true">·</span>
-            <span>{t('cliAi.summaryInstalled', { count: installedCount })}</span>
-          </div>
-          <div className={styles.workdirWrap}>
-            <span
-              className={styles.workdirPath}
-              title={resolvedWorkDir ?? t('cliAi.workdirUnbound')}
-            >
-              {t('cliAi.workdirLabel')}: {resolvedWorkDir ?? t('cliAi.workdirUnbound')}
-            </span>
-            {onSwitchWorkspace && (
-              <button
-                type="button"
-                className={styles.inlineActionBtn}
-                disabled={switchingWorkdir}
-                onClick={() => void handleSwitchWorkspaceClick()}
-                data-agent-console-switch-workdir=""
-              >
-                {switchingWorkdir ? t('cliAi.workdirSwitching') : t('cliAi.workdirSwitch')}
-              </button>
-            )}
-          </div>
-        </div>
-
         <div className={styles.body}>
-          {showDesktopCliBanner && (
-            <div className={styles.desktopBanner} data-desktop-cli-banner="">
-              <div className={styles.desktopBannerText}>
-                <span className={styles.desktopBannerTitle}>{t('cliAi.desktopCliBannerTitle')}</span>
-                <span className={styles.desktopBannerDesc}>{t('cliAi.desktopCliBannerDesc')}</span>
-              </div>
-              <button
-                type="button"
-                className={styles.desktopBannerBtn}
-                disabled={installingCli}
-                onClick={() => void handleInstallCliClick()}
-                data-desktop-cli-install-btn=""
-              >
-                {installingCli ? t('cliAi.desktopCliEnabling') : t('cliAi.desktopCliEnableBtn')}
-              </button>
-            </div>
-          )}
-
-          {cliBannerNotice && (
-            <div className={cliBannerNotice.kind === 'ok' ? styles.noticeOk : styles.noticeErr} role="status">
-              {cliBannerNotice.text}
-            </div>
-          )}
-
-          {loading ? (
-            <p className={styles.emptyHint}>{t('cliAi.loadingStatus')}</p>
-          ) : (
-            <>
-              <section className={styles.groupSection} data-agent-group="connected">
-                <div className={styles.groupHead}>
-                  <h3 className={styles.groupTitle}>
-                    <span>{t('cliAi.groupConnected')}</span>
-                    <span className={styles.groupCount}>({connectedAgents.length})</span>
-                  </h3>
-                </div>
-                {connectedAgents.length > 0 ? (
-                  <div className={styles.agentList}>
-                    {connectedAgents.map((agent) => renderAgentCard(agent, false))}
-                  </div>
-                ) : (
-                  <p className={styles.emptyHint}>{t('cliAi.emptyConnected')}</p>
-                )}
-              </section>
-
-              {installedAgents.length > 0 && (
-                <section className={styles.groupSection} data-agent-group="installed">
-                  <div className={styles.groupHead}>
-                    <h3 className={styles.groupTitle}>
-                      <span>{t('cliAi.groupInstalled')}</span>
-                      <span className={styles.groupCount}>({installedAgents.length})</span>
-                    </h3>
-                    <p className={styles.groupHint}>{t('cliAi.groupInstalledHint')}</p>
-                  </div>
-                  <div className={styles.agentList}>
-                    {installedAgents.map((agent) => renderAgentCard(agent, true))}
-                  </div>
-                </section>
-              )}
-
-              <section className={styles.groupSection} data-agent-group="not-detected">
+          {/* ===== Section 1: 终端命令（DuckMap CLI）—— 与 Agent 彻底分离 ===== */}
+          <section className={styles.section} data-cli-section="">
+            <div className={styles.sectionHead}>
+              <h3 className={styles.sectionTitle}>{t('cliAi.cliSectionTitle')}</h3>
+              {onSwitchWorkspace ? (
                 <button
                   type="button"
-                  className={styles.collapseToggle}
-                  aria-expanded={notDetectedExpanded}
-                  onClick={() => setNotDetectedExpanded((v) => !v)}
-                  data-agent-not-detected-toggle=""
+                  className={styles.workdirPill}
+                  disabled={switchingWorkdir}
+                  onClick={() => void handleSwitchWorkspaceClick()}
+                  title={resolvedWorkDir ?? t('cliAi.workdirUnbound')}
+                  data-agent-console-switch-workdir=""
                 >
-                  <span>
-                    {notDetectedExpanded ? '▾ ' : '▸ '}
-                    {t('cliAi.groupNotDetectedToggle', { count: notDetectedAgents.length })}
-                  </span>
+                  {switchingWorkdir ? t('cliAi.workdirSwitching') : `${workdirLabel} ▾`}
                 </button>
+              ) : (
+                <span
+                  className={`${styles.workdirPill} ${styles.workdirStatic}`}
+                  title={resolvedWorkDir ?? t('cliAi.workdirUnbound')}
+                >
+                  {workdirLabel}
+                </span>
+              )}
+            </div>
+            <p className={styles.sectionDesc}>
+              {isDesktop ? t('cliAi.cliSectionDescDesktop') : t('cliAi.cliSectionDescOther')}
+            </p>
+            <div className={styles.kvRow}>
+              {isDesktop ? (
+                <>
+                  <span className={wrapperInstalled ? styles.statusLine : `${styles.statusLine} ${styles.statusLineWarn}`}>
+                    <span className={styles.checkCircle} aria-hidden="true">
+                      {wrapperInstalled ? '✓' : '!'}
+                    </span>
+                    <span>
+                      {wrapperInstalled ? t('cliAi.cliInstalledAt') : t('cliAi.cliNotInstalledAt')}{' '}
+                      <code>{wrapperPathLabel}</code>
+                    </span>
+                  </span>
+                  {onInstallCli && (
+                    <button
+                      type="button"
+                      className={wrapperInstalled ? styles.btnOutline : styles.btnPrimary}
+                      disabled={installingCli}
+                      onClick={() => void handleInstallCliClick()}
+                      data-desktop-cli-install-btn=""
+                    >
+                      {installingCli
+                        ? t('cliAi.desktopCliEnabling')
+                        : (wrapperInstalled ? t('cliAi.cliReinstallBtn') : t('cliAi.cliInstallBtn'))}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className={`${styles.statusLine} ${styles.statusLineWarn}`}>
+                    <code className={styles.cmdChip}>{DUCKMAP_CLI_INSTALL_CMD}</code>
+                  </span>
+                  <button
+                    type="button"
+                    className={copiedKey === 'npm-install' ? `${styles.btnOutline} ${styles.btnDone}` : styles.btnOutline}
+                    onClick={() => void handleCopy('npm-install', DUCKMAP_CLI_INSTALL_CMD)}
+                  >
+                    {copiedKey === 'npm-install' ? t('cliAi.copied') : t('cliAi.cliCopyInstallBtn')}
+                  </button>
+                </>
+              )}
+            </div>
+            {cliBannerNotice && (
+              <div className={cliBannerNotice.kind === 'ok' ? styles.noticeOk : styles.noticeErr} role="status">
+                {cliBannerNotice.text}
+              </div>
+            )}
+          </section>
 
-                {notDetectedExpanded && (
-                  <div className={styles.agentList}>
-                    {notDetectedAgents.map((agent) => renderAgentCard(agent, true))}
-                    <div className={styles.agentCard} data-agent-generic-setup="">
-                      <div className={styles.agentRow}>
-                        <span className={styles.agentName}>{t('cliAi.genericTitle')}</span>
-                        <div className={styles.actionRow}>
-                          <button
-                            type="button"
-                            className={copyClass('generic:mcp', 'primary')}
-                            onClick={() => void handleCopy('generic:mcp', genericMcpJson)}
-                          >
-                            {copyLabel('generic:mcp', t('cliAi.copyMcpJson'))}
-                          </button>
-                          <button
-                            type="button"
-                            className={copyClass('generic:prompt', 'default')}
-                            onClick={() => void handleCopy('generic:prompt', genericChatPrompt)}
-                          >
-                            {copyLabel('generic:prompt', t('cliAi.copyForAgent'))}
-                          </button>
-                        </div>
-                      </div>
-                      <span className={styles.agentMeta}>{t('cliAi.genericDesc')}</span>
-                      <pre className={styles.previewPre}>{genericMcpJson}</pre>
+          {/* ===== Section 2: 本机 Agent 接入推荐（自动按 Desktop -> CLI / 其他 -> MCP 分流） ===== */}
+          <section className={styles.section} data-agent-section="">
+            <div className={styles.sectionHead}>
+              <h3 className={styles.sectionTitle}>
+                <span>{t('cliAi.consoleTitle')}</span>
+                <span className={styles.recBadge}>
+                  {isDesktop ? t('cliAi.recBadgeCli') : t('cliAi.recBadgeMcp')}
+                </span>
+              </h3>
+            </div>
+            <p className={styles.sectionDesc}>{t('cliAi.agentTagline')}</p>
+
+            {isDesktop ? (
+              <>
+                <div className={styles.recActionRow}>
+                  <div className={styles.recActionText}>
+                    <span className={styles.recActionTitle}>
+                      {t('cliAi.primaryCliTitle')}
+                      <span className={`${styles.modeBadge} ${styles.modeCli}`}>CLI · Skill</span>
+                    </span>
+                    <span className={styles.recActionSub}>{t('cliAi.primaryCliDesc')}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={copiedKey === 'primary:cli' ? `${styles.btnPrimary} ${styles.btnDone}` : styles.btnPrimary}
+                    onClick={() => void handleCopy('primary:cli', cliGuidePrompt)}
+                  >
+                    {copiedKey === 'primary:cli' ? t('cliAi.copied') : t('cliAi.copySkill')}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className={styles.altToggle}
+                  aria-expanded={altOpen}
+                  onClick={() => setAltOpen((v) => !v)}
+                >
+                  <span>{altOpen ? '▾' : '▸'}</span>
+                  <span>{t('cliAi.altToggleToMcp')}</span>
+                </button>
+                {altOpen && (
+                  <div className={styles.altBox}>
+                    <div className={styles.altBoxHead}>
+                      <span>{t('cliAi.altMcpHint')}</span>
+                      {renderProfileSeg()}
+                    </div>
+                    <div className={styles.altCodeRow}>
+                      <code className={styles.altCode}>{mcpJsonOneLine}</code>
+                      <button
+                        type="button"
+                        className={styles.tinyBtn}
+                        onClick={() => void handleCopy('alt:mcp', mcpJsonSnippet)}
+                      >
+                        {copiedKey === 'alt:mcp' ? t('cliAi.copied') : t('cliAi.copyMcpJson')}
+                      </button>
                     </div>
                   </div>
                 )}
-              </section>
-            </>
-          )}
+              </>
+            ) : (
+              <>
+                <div className={styles.recActionRow}>
+                  <div className={styles.recActionText}>
+                    <span className={styles.recActionTitle}>
+                      {t('cliAi.primaryMcpTitle')}
+                      <span className={`${styles.modeBadge} ${mcpProfile === 'lite' ? styles.modeLite : styles.modeStandard}`}>
+                        {mcpProfile === 'lite' ? t('cliAi.profileLite') : t('cliAi.profileStandard')}
+                      </span>
+                    </span>
+                    <span className={styles.recActionSub}>
+                      {mcpProfile === 'lite' ? t('cliAi.primaryMcpDescLite') : t('cliAi.primaryMcpDescStd')}
+                    </span>
+                  </div>
+                  <div className={styles.recActionControls}>
+                    {renderProfileSeg()}
+                    <button
+                      type="button"
+                      className={copiedKey === 'primary:mcp' ? `${styles.btnPrimary} ${styles.btnDone}` : styles.btnPrimary}
+                      onClick={() => void handleCopy('primary:mcp', mcpJsonSnippet)}
+                    >
+                      {copiedKey === 'primary:mcp' ? t('cliAi.copied') : t('cliAi.copyMcpJson')}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className={styles.altToggle}
+                  aria-expanded={altOpen}
+                  onClick={() => setAltOpen((v) => !v)}
+                >
+                  <span>{altOpen ? '▾' : '▸'}</span>
+                  <span>{t('cliAi.altToggleToCli')}</span>
+                </button>
+                {altOpen && (
+                  <div className={styles.altBox}>
+                    <div className={styles.altCodeRow}>
+                      <code className={styles.altCode}>duckmap open --state</code>
+                      <button
+                        type="button"
+                        className={styles.tinyBtn}
+                        onClick={() => void handleCopy('alt:cli', cliGuidePrompt)}
+                      >
+                        {copiedKey === 'alt:cli' ? t('cliAi.copied') : t('cliAi.copySkill')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className={styles.tableHeader}>
+              <strong>{t('cliAi.tableTitle')}</strong>
+              <span>{t('cliAi.tableSummary', { connected: summaryCounts.connected, installed: summaryCounts.installed })}</span>
+            </div>
+
+            <table className={styles.agentTable} data-agent-top8-table="">
+              <thead>
+                <tr>
+                  <th>{t('cliAi.colAgent')}</th>
+                  <th>{t('cliAi.colFit')}</th>
+                  <th>{t('cliAi.colProfile')}</th>
+                  <th>{t('cliAi.colStatus')}</th>
+                  <th>{t('cliAi.colAction')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {catalog.map((spec) => {
+                  const entry = spec.detectedId ? detectedById.get(spec.detectedId) : undefined
+                  const stateKind = entry?.state ?? 'supported'
+                  const stateClass = stateKind === 'online'
+                    ? styles.stateOnline
+                    : stateKind === 'configured'
+                      ? styles.stateConfigured
+                      : stateKind === 'installed'
+                        ? styles.stateInstalled
+                        : stateKind === 'not_detected'
+                          ? styles.stateNotDetected
+                          : styles.stateSupported
+                  const stateLabel = stateKind === 'online'
+                    ? t('cliAi.stateOnline')
+                    : stateKind === 'configured'
+                      ? t('cliAi.stateConfigured')
+                      : stateKind === 'installed'
+                        ? t('cliAi.stateInstalled')
+                        : stateKind === 'not_detected'
+                          ? t('cliAi.stateNotDetected')
+                          : t('cliAi.stateSupported')
+                  const isOpen = expandedRowId === spec.id
+                  const snippet = rowSnippetFor(spec, entry)
+                  const profileBadge = spec.fit === 'plugin'
+                    ? <span className={`${styles.modeBadge} ${styles.modeStandard}`}>{t('cliAi.fitPlugin')}</span>
+                    : spec.fit === 'cli'
+                      ? <span className={`${styles.modeBadge} ${styles.modeCli}`}>CLI</span>
+                      : <span className={`${styles.modeBadge} ${styles.modeLite}`}>{t('cliAi.profileLite')}</span>
+
+                  return (
+                    <Fragment key={spec.id}>
+                      <tr data-agent-id={spec.id} data-agent-state={stateKind}>
+                        <td>
+                          <div className={styles.agentCell}>
+                            <span className={styles.agentIcon} aria-hidden="true">{spec.icon}</span>
+                            <span>{spec.displayName}</span>
+                          </div>
+                        </td>
+                        <td><span className={styles.fitText}>{fitLabel(spec.fit)}</span></td>
+                        <td>{profileBadge}</td>
+                        <td>
+                          <span className={`${styles.statePill} ${stateClass}`}>
+                            <span className={styles.stateDot} aria-hidden="true" />
+                            <span>{stateLabel}</span>
+                          </span>
+                        </td>
+                        <td className={styles.actionCell}>
+                          <button
+                            type="button"
+                            className={styles.rowLink}
+                            aria-expanded={isOpen}
+                            onClick={() => setExpandedRowId((cur) => (cur === spec.id ? null : spec.id))}
+                          >
+                            {isOpen ? t('cliAi.rowHide') : t('cliAi.rowView')}
+                          </button>
+                        </td>
+                      </tr>
+                      {isOpen && (
+                        <tr>
+                          <td colSpan={5} className={styles.expandTd}>
+                            <div className={styles.expandBox}>
+                              <code className={styles.expandCode} title={snippet.text}>{snippet.text}</code>
+                              {snippet.copyable && (
+                                <button
+                                  type="button"
+                                  className={styles.tinyBtn}
+                                  onClick={() => void handleCopy(`row:${spec.id}`, snippet.text === mcpJsonOneLine ? mcpJsonSnippet : snippet.text)}
+                                >
+                                  {copiedKey === `row:${spec.id}` ? t('cliAi.copied') : t('cliAi.copy')}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  )
+                })}
+              </tbody>
+            </table>
+
+            <p className={styles.moreNote}>{t('cliAi.moreAgentsNote')}</p>
+          </section>
         </div>
 
-        <div className={styles.footer}>{t('cliAi.footerNote')}</div>
+        <div className={styles.footer}>
+          <span>{t('cliAi.footerNote')}</span>
+        </div>
       </div>
     </div>
   )

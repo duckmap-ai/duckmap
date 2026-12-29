@@ -37,6 +37,7 @@ import { buildLegendModel, legendDisplayRows } from './legend-model.js'
 import { isSelectionLayerId } from './map-highlight.js'
 import { sessionUrl } from './sessionUrl.js'
 import type { DisplayMode, FeaturePayload, LayerSummary } from './gis-types.js'
+import { localizeDerivedLayerName } from '@duckmap/shared/layer-name-i18n'
 import type { WebgisT } from './webgis-i18n.js'
 import styles from './webgis.module.css'
 
@@ -394,9 +395,11 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
     [leftIsGcj02, rightIsGcj02, mode, showBasemap],
   )
 
+  const uiLocale: 'zh' | 'en' = t('meta.lang') === 'en' ? 'en' : 'zh'
+  const dispLayerName = (raw: string): string => localizeDerivedLayerName(raw, uiLocale)
   const nameSeparator = t('compare.nameSeparator')
-  const leftNames = leftSummaries.map((l) => l.name).join(nameSeparator)
-  const rightNames = rightSummaries.map((l) => l.name).join(nameSeparator)
+  const leftNames = leftSummaries.map((l) => dispLayerName(l.name)).join(nameSeparator)
+  const rightNames = rightSummaries.map((l) => dispLayerName(l.name)).join(nameSeparator)
 
   const captureInfoRef = useRef<CompareCaptureInfo>({
     mode,
@@ -1187,13 +1190,13 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
   const leftSummaryLabel = leftSummaries.length === 0
     ? t('compare.leftEmpty')
     : leftSummaries.length > 1
-      ? `${leftSummaries[0]!.name} +${leftSummaries.length - 1}`
-      : leftSummaries[0]!.name
+      ? `${dispLayerName(leftSummaries[0]!.name)} +${leftSummaries.length - 1}`
+      : dispLayerName(leftSummaries[0]!.name)
   const rightSummaryLabel = rightSummaries.length === 0
     ? t('compare.rightEmpty')
     : rightSummaries.length > 1
-      ? `${rightSummaries[0]!.name} +${rightSummaries.length - 1}`
-      : rightSummaries[0]!.name
+      ? `${dispLayerName(rightSummaries[0]!.name)} +${rightSummaries.length - 1}`
+      : dispLayerName(rightSummaries[0]!.name)
   const leftActiveBaseMapName = (leftBaseMap ?? baseMap).name
   const rightActiveBaseMapName = (rightBaseMap ?? baseMap).name
 

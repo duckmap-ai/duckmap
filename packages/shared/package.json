@@ -51,6 +51,10 @@
       "types": "./dist/history.d.ts",
       "default": "./dist/history.js"
     },
+    "./layer-name-i18n": {
+      "types": "./dist/layer-name-i18n.d.ts",
+      "default": "./dist/layer-name-i18n.js"
+    },
     "./locale": {
       "types": "./dist/locale.d.ts",
       "default": "./dist/locale.js"

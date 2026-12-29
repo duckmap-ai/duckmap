@@ -1638,15 +1638,6 @@
   display: inline;
 }
 
-.duckMapMark {
-  flex: none;
-  display: block;
-}
-
-.layerPanelPill .duckMapMark {
-  margin-right: -3px;
-}
-
 /* 标题行右侧的窗口按钮：尺寸、圆角、颜色和悬停背景都与 DSH 主程序左上角的按钮一致 / Window buttons at the right of the title row: size, radius, color, and hover background match the DSH host's top-left buttons */
 .layerChromeBtn {
   appearance: none;

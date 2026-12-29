@@ -59,12 +59,23 @@ async function run(): Promise<void> {
     const explicitPort = portEnv !== undefined && /^\d+$/.test(portEnv) ? Number(portEnv) : undefined
     const dataDir = process.env.DUCKMAP_DATA_DIR || undefined
     const rememberedWorkdir = await resolveRememberedWorkspaceDir({ dataDir }).catch(() => null)
+    const explicitLang = process.env.DUCKMAP_LANG?.trim().toLowerCase()
+    const osLang = (process.env.LC_ALL ?? process.env.LC_MESSAGES ?? process.env.LANG ?? '').trim().toLowerCase()
+    const detectedLang: 'zh' | 'en' =
+      explicitLang === 'en' || explicitLang === 'zh'
+        ? explicitLang
+        : osLang.startsWith('zh')
+          ? 'zh'
+          : osLang
+            ? 'en'
+            : 'zh'
     handle = await startLocalDaemon({
       hostKind: 'desktop',
       dataDir,
       spaDir: process.env.DUCKMAP_SPA_DIR || undefined,
       workdir: rememberedWorkdir,
       port: explicitPort,
+      lang: detectedLang,
       idleTimeoutMs: 0,
       verbose: process.env.DUCKMAP_VERBOSE === '1',
     })

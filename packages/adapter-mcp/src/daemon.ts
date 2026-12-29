@@ -1422,7 +1422,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         }
       }
 
-      const locale = body.locale === 'en' ? 'en' : body.locale === 'zh' ? 'zh' : lang
+      const locale: 'zh' | 'en' | undefined = body.locale === 'en' ? 'en' : body.locale === 'zh' ? 'zh' : undefined
       const beforeSeq = app.routeApi.activateGisSessions.get(sessionId) ?? 0
       const startedAt = Date.now()
       let output: CallToolResult
@@ -1432,7 +1432,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
           let thrownErr: unknown
           let failedFromThrow = false
           try {
-            const execRes = await app.executor.executeTool(sessionId, toolName, args, { locale })
+            const execRes = await app.executor.executeTool(sessionId, toolName, args, locale ? { locale } : {})
             const result = execRes.result
             const afterInfo = workspaceInfo(sessionId)
             const hint = afterInfo.dir === null && afterInfo.candidateDir

@@ -1074,6 +1074,10 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   // ---- 注册 50+ 跨宿主工具 ----
   const tools = new InMemoryCoreToolRegistrar({
     defaultLocale: opts.defaultLocale,
+    resolveLocale: (exec) => {
+      const sid = exec.agent?.id?.trim() || 'anon'
+      return exec.locale ?? sessionLocales.get(sid) ?? opts.defaultLocale
+    },
     observer: {
       beforeExecute(info) {
         const sessionId = info.exec.agent?.id

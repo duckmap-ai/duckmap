@@ -50,6 +50,7 @@ import {
 } from './plugins/runtime-loader.js'
 import { saveExportBlob } from './save-adapter.js'
 import type { WebgisKey, WebgisT } from './webgis-i18n.js'
+import { localizeDerivedLayerName } from '@duckmap/shared/layer-name-i18n'
 import { readMapTopInsetPx } from './map-top-inset.js'
 import {
   useWorkbenchDocSlot,
@@ -201,25 +202,6 @@ function HostIcon({ name }: { name: HostIconName }): JSX.Element {
   )
 }
 
-/** DuckMap 标志（黄色定位标里有一只鸭子），与品牌图标 duckmap-mark.svg 相同。 / DuckMap mark (a duck inside a yellow location pin), identical to the brand icon duckmap-mark.svg. */
-function DuckMapMark(): JSX.Element {
-  return (
-    <svg
-      className={styles.duckMapMark}
-      width="14"
-      height="18"
-      viewBox="0 0 240 300"
-      aria-hidden="true"
-    >
-      <path
-        fill="#FFC83D"
-        fillRule="evenodd"
-        d="M32.93,177.22 A110,110 0 1 1 207.07,177.22 L120,290 Z M142.5,96.3 A55,55 0 1 0 131.3,137.9 C154,144 178,145 198,142 C212,140 212,110 198,108 C178,104 158,99 142.5,96.3 Z M111,90 A9,9 0 1 0 93,90 A9,9 0 1 0 111,90 Z"
-      />
-    </svg>
-  )
-}
-
 /** 图层折叠悬浮图标：三层堆叠的图层符号。 / Collapsed-panel floating icon: a three-layer stacked layers symbol. */
 function LayersIcon(): JSX.Element {
   return (
@@ -344,6 +326,8 @@ export function LayerPanel(props: {
   const docSlot = useWorkbenchDocSlot()
   const hudTop = useWorkbenchHudTop()
   const defaultPanelPos = { x: PANEL_POS_DEFAULT.x, y: hudTop }
+  const uiLocale: 'zh' | 'en' = props.t('meta.lang') === 'en' ? 'en' : 'zh'
+  const dispLayerName = (raw: string): string => localizeDerivedLayerName(raw, uiLocale)
   const layerPanelMenuExtensions = listUiExtensions(hostBridge, 'layer-panel-menu')
   const layerLayerMenuExtensions = listUiExtensions(hostBridge, 'layer-panel-layer-menu')
   /** 新开会话默认收起为精致 36px 胶囊；数据加载成功（图层数增加）时自动展开（内嵌窄屏保持收起）。 / New sessions start collapsed as a compact 36px pill; expands automatically when data loads successfully (stays collapsed in embedded compact mode). */
@@ -2013,7 +1997,6 @@ export function LayerPanel(props: {
             }}
             title={props.t('layer.panelIconTitle')}
           >
-            <DuckMapMark />
             <LayersIcon />
             <span>{props.t('layer.panelToggle', { n: String(props.layers.length) })}</span>
             <span className={styles.layerPanelPillArrow} aria-hidden="true">▸</span>
@@ -2177,7 +2160,7 @@ export function LayerPanel(props: {
                     />
                   </label>
                   <div className={styles.layerRowMain}>
-                    <div className={styles.layerRowName} title={l.name}>{l.name}</div>
+                    <div className={styles.layerRowName} title={dispLayerName(l.name)}>{dispLayerName(l.name)}</div>
                     <div className={styles.layerRowMeta}>
                       {l.mode === 'tile3d' ? (
                         <>
@@ -2821,8 +2804,8 @@ export function LayerPanel(props: {
               style={{ left: menu.x, top: menu.y }}
               onPointerDown={(e) => e.stopPropagation()}
             >
-              <div className={styles.layerMenuTitle} title={l.name}>
-                {l.name}
+              <div className={styles.layerMenuTitle} title={dispLayerName(l.name)}>
+                {dispLayerName(l.name)}
               </div>
 
               {(isVector || isTile3d || isTile) && (

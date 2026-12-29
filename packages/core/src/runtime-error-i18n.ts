@@ -10,26 +10,13 @@
  * 业务模块以中文为内部稳定原文；在路由/接口边界按界面语言映射英文。
  * 已提供结构化英文文案（messageEn / pickLocalized）的路径优先，不依赖本表。
  */
+import { opLabelToEn } from '@duckmap/shared/layer-name-i18n'
 import { pickLocalized, type DuckMapLocale } from '@duckmap/shared/locale'
 
 type Rule = [RegExp, (...args: string[]) => string]
 
-const OP_LABEL_EN: Record<string, string> = {
-  '创建点': 'Create point', '创建线': 'Create line', '创建面': 'Create polygon',
-  '缓冲': 'Buffer', '质心': 'Centroids', '凸包': 'Convex hull', '外接矩形': 'Bounding box',
-  '溶解': 'Dissolve', '简化': 'Simplify', '拆分': 'Explode', '平滑': 'Smooth', '重投影': 'Reproject',
-  '规则格网': 'Regular grid', '泰森多边形': 'Voronoi', '属性连接': 'Attribute join', '位置筛选': 'Location filter',
-  '筛选': 'Filter', '空间连接': 'Spatial join', '核密度': 'Kernel density', '平均最近邻': 'Average nearest neighbor', 'Gi*热点': 'Gi* Hotspot',
-  '裁剪': 'Clip', '求交': 'Intersect', '差集': 'Difference', '并集': 'Union',
-  '叠加': 'Overlay', '编辑字段': 'Edit field', 'OD 矩阵': 'OD matrix',
-}
-
-export function opLabelEn(op: string): string {
-  if (op.startsWith('属性连接（') && op.endsWith('）')) {
-    return `Attribute join (${op.slice(5, -1)})`
-  }
-  return OP_LABEL_EN[op] ?? op
-}
+/** Re-export from `@duckmap/shared/layer-name-i18n` (single source of truth). */
+export const opLabelEn = opLabelToEn
 
 const RULES: Rule[] = [
   // ---- 格式 / 数据集 / CRS / 工具文案补充（优先于通用规则） ----
@@ -887,6 +874,24 @@ const RULES: Rule[] = [
   [/^strokeWidth 必须是 0~50 的非负数（像素）$/, () => 'strokeWidth must be a non-negative number from 0 to 50 (pixels)'],
   [/^无法识别的填充颜色，请用十六进制 #rrggbb\/#rgb 或颜色名$/, () => 'Unrecognized fill color; use hex #rrggbb/#rgb or a color name'],
   [/^(.+?)完成：生成图层 (.+)（(\d+) 个要素）$/, (op, id, n) => `${opLabelEn(op)} complete: created layer ${id} (${n} features)`],
+  [/^当前 (\d+) 个图层$/, (n) => `${n} layer(s) currently loaded`],
+  [/^图层 (.+) 已移除$/, (id) => `Layer ${id} removed`],
+  [/^已清除 (\d+) 个图层$/, (n) => `Cleared ${n} layer(s)`],
+  [/^仅矢量瓦片图层支持按 sublayer 切换子图层显隐$/, () => 'Only vector tile layers support toggling sublayer visibility'],
+  [/^尚无地图截图（需先在地图上点击一次）$/, () => 'No map screenshot available yet (click the map once first)'],
+  [/^坐标越界$/, () => 'Coordinates out of bounds'],
+  [/^已换算: (.+)$/, (rest) => `Converted: ${rest}`],
+  [/^至少需要 (\d+) 个要素（当前 (\d+) 个）$/, (min, cur) => `At least ${min} features required (currently ${cur})`],
+  [/^文件路径不能为空$/, () => 'File path cannot be empty'],
+  [/^文件不存在：(.+)$/, (p) => `File does not exist: ${p}`],
+  [/^找不到本地文件：(.+)$/, (p) => `Local file not found: ${p}`],
+  [/^扩展未加载$/, () => 'Extension not loaded'],
+  [/^对象不存在$/, () => 'Object not found'],
+  [/^语法错误$/, () => 'Syntax error'],
+  [/^列\/表不存在或有歧义$/, () => 'Column/table not found or ambiguous'],
+  [/^单层数据文件超过 128 MB，默认推荐不打包$/, () => 'Layer file exceeds 128 MB; excluded from bundle by default'],
+  [/^瓦片包$/, () => 'Tile package'],
+  [/^数据库大图层$/, () => 'Large database layer'],
   [/^图层没有可用的几何（缺 duckCoords\/duckGeom 句柄）$/, () => 'Layer has no usable geometry (missing duckCoords/duckGeom handles)'],
   [/^limit 必须是正整数$/, () => 'limit must be a positive integer'],
   [/^lonField\/latField 必须同时指定且为实际列名$/, () => 'lonField/latField must be specified together and be actual column names'],
