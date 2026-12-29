@@ -86,6 +86,12 @@ export interface WebgisConfigCardProps {
   onLocaleChange?: (locale: WebgisLocale) => void
   /** 切换外观主题（未提供时不在设置项中显示外观切换）。 */
   onThemeChange?: (theme: DuckmapTheme) => void
+  /** 当前宿主标识（仅用于双保险门禁：DSH 端绝不展示本机 Agent 接入入口）。 */
+  hostKind?: string
+  /** 本机已接入 Agent 数量（仅非 DSH 设置抽屉顶部展示紧凑摘要）。 */
+  connectedAgentCount?: number
+  /** 打开「本机 Agent 接入控制台」回调（仅 `variant === 'drawer'` 且 `hostKind !== 'dsh'` 时渲染）。 */
+  onOpenAgentConsole?: () => void
   /** `drawer` 形态下的关闭回调。 */
   onClose?: () => void
 }
@@ -105,6 +111,9 @@ export function WebgisConfigCard({
   theme,
   onLocaleChange,
   onThemeChange,
+  hostKind,
+  connectedAgentCount = 0,
+  onOpenAgentConsole,
   onClose,
 }: WebgisConfigCardProps) {
   const isDrawer = variant === 'drawer'
@@ -171,6 +180,29 @@ export function WebgisConfigCard({
 
   const content = (
     <>
+      {isDrawer && onOpenAgentConsole && hostKind !== 'dsh' && (
+        <div className={styles.settingsAgentCard} data-settings-agent-entry="">
+          <div className={styles.settingsTutorText}>
+            <span className={styles.settingsTutorTitle}>{t('settings.agentsTitle')}</span>
+            <span className={styles.settingsTutorState}>
+              {connectedAgentCount > 0
+                ? t('settings.agentsConnectedSummary', { count: connectedAgentCount })
+                : t('settings.agentsNoneConnected')}
+            </span>
+          </div>
+          <button
+            type="button"
+            className={styles.settingsTutorBtn}
+            onClick={() => {
+              onClose?.()
+              onOpenAgentConsole()
+            }}
+            data-settings-agent-open=""
+          >
+            {t('settings.agentsManageBtn')}
+          </button>
+        </div>
+      )}
       {(onLocaleChange || onThemeChange) && (
         <div className={styles.settingsPrefs}>
           <div className={styles.settingsSectionLabel}>{t('settings.displaySection')}</div>

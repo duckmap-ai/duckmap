@@ -15,7 +15,7 @@
  *   在系统浏览器打开，避免 Electron 内新建浏览器窗口。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { DuckMapWorkbench } from '@duckmap/web-ui/workbench'
+import { DuckMapWorkbench, type DuckMapWorkbenchProps } from '@duckmap/web-ui/workbench'
 import type { WebgisLocale } from '@duckmap/web-ui/i18n/keys'
 import type { DuckmapTheme } from '@duckmap/web-ui/theme'
 import {
@@ -26,6 +26,7 @@ import {
   isExternalHttpUrl,
   openDesktopExternal,
   shouldShowWorkspaceOnboarding,
+  type DesktopRuntimeInfo,
   type DesktopWorkspacePrefs,
 } from './desktop-client-bridge.js'
 import { WorkspaceOnboardingModal } from './WorkspaceOnboardingModal.js'
@@ -53,6 +54,7 @@ export function DesktopWorkbench({
   const [resolvedSessionId, setResolvedSessionId] = useState<string>(() => sessionId?.trim() || '')
   const [activeWorkdir, setActiveWorkdir] = useState<string | undefined>(() => sessionCwd?.trim() || undefined)
   const [prefs, setPrefs] = useState<DesktopWorkspacePrefs | null>(null)
+  const [desktopInfo, setDesktopInfo] = useState<DesktopRuntimeInfo | null>(null)
   const [selectedDir, setSelectedDir] = useState<string>('')
   const [rememberWorkspace, setRememberWorkspace] = useState<boolean>(true)
   const [missingPreviousDir, setMissingPreviousDir] = useState<string | null>(null)
@@ -75,10 +77,13 @@ export function DesktopWorkbench({
 
     const bootstrap = async (): Promise<void> => {
       const preload = getDesktopPreloadApi()
-      const [sessionResult, loadedPrefs] = await Promise.all([
+      const [sessionResult, loadedPrefs, loadedInfo] = await Promise.all([
         ensureDesktopSession({ apiBaseUrl, initialSessionId: sessionId }),
         preload && typeof preload.getWorkspacePrefs === 'function'
           ? preload.getWorkspacePrefs().catch(() => null)
+          : Promise.resolve(null),
+        preload && typeof preload.getInfo === 'function'
+          ? preload.getInfo().catch(() => null)
           : Promise.resolve(null),
       ])
       if (cancelled) return
@@ -86,6 +91,7 @@ export function DesktopWorkbench({
       const sid = sessionResult.sessionId
       setResolvedSessionId(sid)
       setPrefs(loadedPrefs)
+      if (loadedInfo) setDesktopInfo(loadedInfo)
 
       if (sessionResult.managed && sid !== 'standalone' && typeof window !== 'undefined') {
         try {
@@ -232,6 +238,60 @@ export function DesktopWorkbench({
     }
   }, [apiBaseUrl, effectiveSessionId, rememberWorkspace, selectedDir])
 
+  const desktopCliOverride = useMemo<DuckMapWorkbenchProps['desktopCliOverride']>(() => {
+    if (!desktopInfo) return null
+    return {
+      ...(desktopInfo.cliTarget?.platform ? { platform: desktopInfo.cliTarget.platform } : {}),
+      ...(desktopInfo.cliWrapperPath !== undefined ? { wrapperPath: desktopInfo.cliWrapperPath } : {}),
+      ...(desktopInfo.cliWrapperExists !== undefined ? { wrapperExists: desktopInfo.cliWrapperExists } : {}),
+      ...(desktopInfo.cliWrapperInPath !== undefined ? { wrapperInPath: desktopInfo.cliWrapperInPath } : {}),
+      ...(desktopInfo.cliWrapperExists && desktopInfo.cliWrapperInPath ? { cliOnPath: true } : {}),
+      ...(desktopInfo.desktopRuntime !== undefined ? { desktopRuntime: desktopInfo.desktopRuntime } : {}),
+    }
+  }, [desktopInfo])
+
+  const handleSwitchWorkspace = useCallback(async () => {
+    const preload = getDesktopPreloadApi()
+    if (!preload || typeof preload.pickWorkspaceDir !== 'function') return
+    const picked = await preload.pickWorkspaceDir({ defaultPath: activeWorkdir || prefs?.defaultDir })
+    if (picked.canceled || !picked.dir) return
+    let finalDir = picked.dir
+    if (typeof preload.setWorkspaceDir === 'function') {
+      const saved = await preload.setWorkspaceDir({
+        dir: picked.dir,
+        remember: rememberWorkspace,
+      })
+      if (!saved.ok || !saved.dir) return
+      finalDir = saved.dir
+      if (saved.prefs) setPrefs(saved.prefs)
+    }
+    const sid = effectiveSessionId || 'standalone'
+    const bound = await bindDesktopSessionWorkdir({
+      apiBaseUrl,
+      sessionId: sid,
+      dir: finalDir,
+    })
+    if (bound.ok) {
+      setActiveWorkdir(bound.workDir ?? finalDir)
+    }
+  }, [activeWorkdir, apiBaseUrl, effectiveSessionId, prefs?.defaultDir, rememberWorkspace])
+
+  const handleInstallDesktopCli = useCallback(async () => {
+    const preload = getDesktopPreloadApi()
+    if (!preload || typeof preload.installCli !== 'function') return null
+    const res = await preload.installCli()
+    if (typeof preload.getInfo === 'function') {
+      const refreshed = await preload.getInfo().catch(() => null)
+      if (refreshed) setDesktopInfo(refreshed)
+    }
+    return {
+      ok: Boolean(res?.ok),
+      installedPath: res?.installedPath,
+      inPath: res?.target?.inPath,
+      message: res?.message,
+    }
+  }, [])
+
   if (phase === 'booting') {
     return (
       <div
@@ -276,6 +336,9 @@ export function DesktopWorkbench({
       initialLocale={initialLocale}
       initialTheme={initialTheme}
       showTopBar={showTopBar}
+      desktopCliOverride={desktopCliOverride}
+      onSwitchWorkspace={handleSwitchWorkspace}
+      onInstallDesktopCli={handleInstallDesktopCli}
     />
   )
 }

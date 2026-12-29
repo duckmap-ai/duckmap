@@ -21,6 +21,9 @@ const layerPanel = read('LayerPanel.tsx')
 const mapView = read('MapView.tsx')
 const compareView = read('CompareView.tsx')
 const configCard = read('WebgisConfigCard.tsx')
+const dshWorkbench = read('workbench/DshGisWorkbench.tsx')
+const dshConfigCard = readFileSync(resolve(SRC.pathname, '../../adapter-dsh/src/client/DshConfigCard.tsx'), 'utf8')
+const desktopWorkbench = readFileSync(resolve(SRC.pathname, '../../adapter-desktop/src/client/DesktopWorkbench.tsx'), 'utf8')
 const surfaceProfile = read('bridge/surface-profile.ts')
 const css = read('webgis.module.css')
 
@@ -161,4 +164,34 @@ test('map-panel extensions expose minimized/onMinimize host contract and restore
   assert.match(mapView, /styles\.iframeCollapsedPill\} \$\{styles\.collapsedPillItem\}/)
   assert.match(dictionary, /'plugins\.expandPanelTip': '展开 \{name\}'/)
   assert.match(dictionary, /'plugins\.expandPanelTip': 'Expand \{name\}'/)
+})
+
+test('three-host agent entry matrix: Desktop topbar-primary, MCP settings-low-freq, DSH strictly zero-reference', () => {
+  // DuckMapWorkbench derives placement via resolveAgentEntryPlacement using client hostKind + /webgis/health serverHostKind
+  assert.match(workbench, /import \{ resolveAgentEntryPlacement \} from '\.\.\/agent-entry-policy\.js'/)
+  assert.match(workbench, /resolveAgentEntryPlacement\(\{[\s\S]*?clientHostKind: hostKind,[\s\S]*?serverHostKind,[\s\S]*?sessionManaged,/)
+  assert.match(workbench, /\/webgis\/health/)
+  assert.match(workbench, /\/webgis\/agents\/status/)
+
+  // Topbar button is gated strictly on agentEntryPlacement === 'topbar-primary' (MCP/standalone topbar cleared)
+  assert.match(workbench, /\{agentEntryPlacement === 'topbar-primary' && \(/)
+  assert.match(workbench, /data-workbench-agent-btn=""/)
+  assert.match(workbench, /data-agent-empty=\{connectedAgentCount === 0 \? 'true' : 'false'\}/)
+  assert.doesNotMatch(workbench, /workbench\.cliAi/)
+
+  // Settings drawer low-frequency entry is only wired for settings-low-freq and gated on isDrawer && hostKind !== 'dsh'
+  assert.match(workbench, /onOpenAgentConsole=\{agentEntryPlacement === 'settings-low-freq'/)
+  assert.match(workbench, /\{agentEntryPlacement !== 'hidden' && cliAiOpen && \(/)
+  assert.match(configCard, /isDrawer && onOpenAgentConsole && hostKind !== 'dsh'/)
+  assert.match(configCard, /data-settings-agent-entry=""/)
+
+  // DSH zero-pollution: WebgisConfigCard, DshConfigCard, and DshGisWorkbench NEVER import CliAiDialog / AgentConsoleDialog
+  assert.doesNotMatch(configCard, /CliAiDialog|AgentConsoleDialog|cli-ai-content/)
+  assert.doesNotMatch(dshConfigCard, /CliAiDialog|AgentConsoleDialog|onOpenAgentConsole/)
+  assert.doesNotMatch(dshWorkbench, /CliAiDialog|AgentConsoleDialog|agent-entry-policy|\/webgis\/agents\/status/)
+
+  // DesktopWorkbench forwards workspace switcher, on-demand CLI installer, and preload CLI runtime override
+  assert.match(desktopWorkbench, /desktopCliOverride=\{desktopCliOverride\}/)
+  assert.match(desktopWorkbench, /onSwitchWorkspace=\{handleSwitchWorkspace\}/)
+  assert.match(desktopWorkbench, /onInstallDesktopCli=\{handleInstallDesktopCli\}/)
 })

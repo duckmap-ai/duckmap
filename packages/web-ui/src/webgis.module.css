@@ -894,6 +894,40 @@
   color: var(--dm-text-strong, var(--dm-text));
 }
 
+/* Desktop 顶栏 Agent 接入按钮徽标与待接入温和提醒态 / Desktop topbar Agent console badge and gentle pending emphasis */
+.workbenchAgentBtnPending {
+  border: 1px solid var(--dm-brand-cyan-border);
+  background: var(--dm-brand-cyan-soft);
+  color: var(--dm-brand-cyan);
+}
+
+.workbenchAgentBtnPending:hover {
+  background: var(--dm-brand-cyan-soft);
+  color: var(--dm-brand-cyan);
+}
+
+.workbenchAgentBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dm-surface-subtle);
+  border: 1px solid var(--dm-border);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.workbenchAgentBadgeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dm-success, #34d399);
+}
+
 /* 无边框图标按钮：撤销 / 重做 / 设置（齿轮） / Borderless icon button: undo / redo / settings (gear) */
 .workbenchIconBtn {
   appearance: none;
@@ -3232,6 +3266,19 @@
 }
 .settingsAbout a:hover {
   text-decoration: underline;
+}
+
+/* 设置抽屉顶部低频「本机 Agent 接入」紧凑卡片（仅非 DSH 抽屉展示） / Compact low-frequency Local Agent entry at top of settings drawer (non-DSH only) */
+.settingsAgentCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dm-border));
+  background: var(--dm-surface-subtle);
 }
 
 /* 快速上手向导入口（位于署名行上方）：展示 5 步进度并可随时重新打开向导 / Quick-start tutor entry above the footer row: shows 5-step progress and reopens the tutor */

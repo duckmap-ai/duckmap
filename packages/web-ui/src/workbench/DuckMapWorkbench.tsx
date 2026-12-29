@@ -37,10 +37,12 @@ import {
   postUndo,
   shouldIgnoreUndoKeyTarget,
 } from '../messages/history-api.js'
+import type { AgentsStatusResponse, LocalCliEnvironment } from '@duckmap/shared'
 import type { SessionHistoryActionResponse } from '@duckmap/shared/history'
+import { resolveAgentEntryPlacement } from '../agent-entry-policy.js'
 import { applyDuckmapTheme, getDuckmapTheme, type DuckmapTheme } from '../theme.js'
 import { WebgisConfigCard } from '../WebgisConfigCard.js'
-import { CliAiDialog } from '../CliAiDialog.js'
+import { CliAiDialog, type DesktopCliInstallOutcome } from '../CliAiDialog.js'
 import { CliAiMenuIcon } from '../icons/TopbarIcons.js'
 import styles from '../webgis.module.css'
 import { WorkbenchTopbarSlotProvider, WorkbenchTopbarSlotTarget, WorkbenchTutorSlotTarget } from './topbar-slot.js'
@@ -70,6 +72,12 @@ export interface DuckMapWorkbenchProps {
   initialTheme?: DuckmapTheme
   /** 是否显示顶部控制栏（默认 true；独立桌面 / MCP / DSH 内嵌均显示；DSH 内嵌始终显示，仅 URL ?topbar=0 可显式关闭）。 */
   showTopBar?: boolean
+  /** Desktop 专属：Electron preload 注入的本地 CLI / 内置运行时覆盖信息。 */
+  desktopCliOverride?: Partial<LocalCliEnvironment> | null
+  /** Desktop 专属：切换工作目录（拉起原生目录选择并绑定当前会话）。 */
+  onSwitchWorkspace?: () => Promise<void> | void
+  /** Desktop 专属：按需一键启用本地 `duckmap` CLI wrapper（绝不静默自动触发）。 */
+  onInstallDesktopCli?: () => Promise<DesktopCliInstallOutcome | null | void>
 }
 
 export function DuckMapWorkbench({
@@ -80,6 +88,9 @@ export function DuckMapWorkbench({
   initialLocale,
   initialTheme,
   showTopBar = true,
+  desktopCliOverride = null,
+  onSwitchWorkspace,
+  onInstallDesktopCli,
 }: DuckMapWorkbenchProps) {
   // 在子组件渲染前同步会话工作区，确保 SQL Console 等模块的 /webgis/* 请求自动携带 x-webgis-cwd。
   // Sync session workspace before children render so SQL Console and other /webgis/* requests carry x-webgis-cwd.
@@ -99,12 +110,22 @@ export function DuckMapWorkbench({
   const [theme, setTheme] = useState<DuckmapTheme>(() => initialTheme ?? getDuckmapTheme())
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [cliAiOpen, setCliAiOpen] = useState(false)
+  const [serverHostKind, setServerHostKind] = useState<string | null>(null)
+  const [agentsStatus, setAgentsStatus] = useState<AgentsStatusResponse | null>(null)
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected')
   const [historyView, setHistoryView] = useState<SessionHistoryActionResponse | null>(null)
   const [historyBusy, setHistoryBusy] = useState(false)
   const [historyToast, setHistoryToast] = useState<{ text: string; warn?: boolean; showRedo?: boolean } | null>(null)
   const historyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hostKind = bridgeOverride?.hostKind ?? 'standalone'
+  const agentEntryPlacement = useMemo(
+    () => resolveAgentEntryPlacement({
+      clientHostKind: hostKind,
+      serverHostKind,
+      sessionManaged,
+    }),
+    [hostKind, serverHostKind, sessionManaged],
+  )
   // DSH 内嵌模式始终显示 TopBar（忽略宿主历史传入的 showTopBar=false）；显式 ?topbar=0 仍可关闭。
   const detectedSurface = useSurfaceProfile(hostKind, hostKind === 'dsh' ? true : showTopBar)
   const surface = bridgeOverride?.surface ?? detectedSurface
@@ -159,6 +180,61 @@ export function DuckMapWorkbench({
       window.clearInterval(timer)
     }
   }, [apiBaseUrl, bridgeOverride?.apiBaseUrl, bridgeOverride?.sessionId, sessionIdProp])
+
+  // 读取 /webgis/health 中的 serverHostKind，支撑三端入口矩阵精确分流
+  useEffect(() => {
+    let cancelled = false
+    const apiPrefix = (bridgeOverride?.apiBaseUrl ?? apiBaseUrl).replace(/\/$/, '')
+    void apiFetch(`${apiPrefix}/webgis/health`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; hostKind?: unknown } | null) => {
+        if (!cancelled && data?.ok && typeof data.hostKind === 'string' && data.hostKind.trim()) {
+          setServerHostKind(data.hostKind.trim())
+        }
+      })
+      .catch(() => { /* ignore */ })
+    return () => {
+      cancelled = true
+    }
+  }, [apiBaseUrl, bridgeOverride?.apiBaseUrl])
+
+  // 非 DSH 宿主同步 /webgis/agents/status，驱动 Desktop 顶栏徽标与 MCP 设置抽屉低频摘要
+  useEffect(() => {
+    if (agentEntryPlacement === 'hidden') {
+      setCliAiOpen(false)
+      setAgentsStatus(null)
+      return
+    }
+    let cancelled = false
+    let lastFetchedAt = 0
+    const apiPrefix = (bridgeOverride?.apiBaseUrl ?? apiBaseUrl).replace(/\/$/, '')
+    const syncAgents = async () => {
+      lastFetchedAt = Date.now()
+      try {
+        const res = await apiFetch(`${apiPrefix}/webgis/agents/status`, { cache: 'no-store' })
+        if (!res.ok || cancelled) return
+        const data = (await res.json()) as AgentsStatusResponse
+        if (!cancelled && data?.ok) {
+          setAgentsStatus(data)
+        }
+      } catch { /* ignore */ }
+    }
+    void syncAgents()
+    const timer = window.setInterval(() => { void syncAgents() }, 20_000)
+    const onFocus = () => {
+      if (Date.now() - lastFetchedAt < 3_000) return
+      void syncAgents()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [agentEntryPlacement, apiBaseUrl, bridgeOverride?.apiBaseUrl])
+
+  const connectedAgentCount = agentsStatus?.summary.connectedCount ?? 0
+  const onlineAgentCount = agentsStatus?.summary.onlineCount ?? 0
 
   useEffect(() => {
     applyDuckmapTheme(theme)
@@ -441,20 +517,34 @@ export function DuckMapWorkbench({
                 >
                   ↷
                 </button>
-                <button
-                  type="button"
-                  className={cliAiOpen ? `${styles.workbenchGhostBtn} ${styles.workbenchGhostBtnActive}` : styles.workbenchGhostBtn}
-                  onClick={() => {
-                    setSettingsOpen(false)
-                    setCliAiOpen((v) => !v)
-                  }}
-                  aria-expanded={cliAiOpen}
-                  aria-label={effectiveBridge.t('workbench.cliAi')}
-                  title={effectiveBridge.t('workbench.cliAi')}
-                >
-                  <CliAiMenuIcon />
-                  <span>{effectiveBridge.t('workbench.cliAi')}</span>
-                </button>
+                {agentEntryPlacement === 'topbar-primary' && (
+                  <button
+                    type="button"
+                    className={[
+                      styles.workbenchGhostBtn,
+                      cliAiOpen ? styles.workbenchGhostBtnActive : '',
+                      !cliAiOpen && connectedAgentCount === 0 ? styles.workbenchAgentBtnPending : '',
+                    ].filter(Boolean).join(' ')}
+                    onClick={() => {
+                      setSettingsOpen(false)
+                      setCliAiOpen((v) => !v)
+                    }}
+                    aria-expanded={cliAiOpen}
+                    aria-label={effectiveBridge.t('workbench.agentEntry')}
+                    title={connectedAgentCount > 0
+                      ? effectiveBridge.t('workbench.agentEntryTip', { count: connectedAgentCount })
+                      : effectiveBridge.t('workbench.agentEntryEmptyTip')}
+                    data-workbench-agent-btn=""
+                    data-agent-empty={connectedAgentCount === 0 ? 'true' : 'false'}
+                  >
+                    <CliAiMenuIcon />
+                    <span>{effectiveBridge.t('workbench.agentEntry')}</span>
+                    <span className={styles.workbenchAgentBadge}>
+                      {onlineAgentCount > 0 && <span className={styles.workbenchAgentBadgeDot} aria-hidden="true" />}
+                      {connectedAgentCount > 0 ? connectedAgentCount : effectiveBridge.t('workbench.agentPendingHint')}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className={settingsOpen ? `${styles.workbenchIconBtn} ${styles.workbenchIconBtnActive}` : styles.workbenchIconBtn}
@@ -485,10 +575,19 @@ export function DuckMapWorkbench({
               sessionCwd={sessionCwd}
               t={effectiveBridge.t}
             />
-            {cliAiOpen && (
+            {agentEntryPlacement !== 'hidden' && cliAiOpen && (
               <CliAiDialog
                 t={effectiveBridge.t}
+                locale={effectiveBridge.locale}
+                hostKind={hostKind}
+                apiBaseUrl={effectiveBridge.apiBaseUrl}
                 sessionId={effectiveSessionId}
+                workDir={sessionCwd}
+                agentsStatus={agentsStatus}
+                cliOverride={desktopCliOverride}
+                onSwitchWorkspace={onSwitchWorkspace}
+                onInstallCli={onInstallDesktopCli}
+                onStatusUpdated={setAgentsStatus}
                 onClose={() => setCliAiOpen(false)}
               />
             )}
@@ -533,6 +632,14 @@ export function DuckMapWorkbench({
                 <WebgisConfigCard
                   t={effectiveBridge.t}
                   variant="drawer"
+                  hostKind={hostKind}
+                  connectedAgentCount={connectedAgentCount}
+                  onOpenAgentConsole={agentEntryPlacement === 'settings-low-freq'
+                    ? () => {
+                        setSettingsOpen(false)
+                        setCliAiOpen(true)
+                      }
+                    : undefined}
                   locale={effectiveBridge.locale}
                   theme={effectiveBridge.theme}
                   onLocaleChange={handleLocalePreference}
