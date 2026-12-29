@@ -115,11 +115,11 @@
 /* ===== Floating tutor panel ===== */
 .panel {
   position: absolute;
-  top: 10px;
+  top: calc(var(--dm-map-top-inset, 0px) + 10px);
   right: 12px;
   width: min(392px, calc(100% - 24px));
   /* 底部留出状态条安全区 / Leave bottom clearance for the status bar */
-  max-height: calc(100% - 56px);
+  max-height: calc(100% - var(--dm-map-top-inset, 0px) - 56px);
   display: flex;
   flex-direction: column;
   border-radius: 12px;
@@ -600,7 +600,7 @@
 .chatBubble {
   position: absolute;
   left: 358px;
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   max-width: 280px;
   padding: 9px 12px;
   border-radius: 10px 10px 10px 3px;

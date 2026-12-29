@@ -1311,7 +1311,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
               type="button"
               className={styles.compareBadgeLayersBtn}
               onClick={() => { closeDockMenus(); onEditSelection() }}
-              title={t('compare.adjust')}
+              title={`${sideLabel}: ${names || emptyLabel} — ${t('compare.adjust')}`}
               aria-label={`${sideLabel}: ${names || emptyLabel} — ${t('compare.adjust')}`}
               data-compare-badge-layers={side}
             >
@@ -1327,7 +1327,7 @@ export const CompareView = forwardRef<CompareViewHandle, CompareViewProps>(funct
                     aria-haspopup="menu"
                     aria-expanded={menuOpen}
                     aria-label={`${t('compare.switchBaseMap')}: ${activeBaseMapName}`}
-                    title={t('compare.switchBaseMap')}
+                    title={`${activeBaseMapName} — ${t('compare.switchBaseMap')}`}
                     onClick={() => {
                       setExportMenuOpen(false)
                       setLayerMenuSide((prev) => (prev === side ? null : side))

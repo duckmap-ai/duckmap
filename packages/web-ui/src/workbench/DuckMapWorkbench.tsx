@@ -15,7 +15,7 @@
  * - 完整承载 MapView + LayerPanel + StyleDrawer + SQL Console + Dash + 出版级出图。
  */
 import { apiFetch, setApiSessionCwd } from '../api-client.js'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   createStandaloneBridge,
   HostBridgeProvider,
@@ -41,6 +41,7 @@ import type { AgentsStatusResponse, LocalCliEnvironment } from '@duckmap/shared'
 import type { SessionHistoryActionResponse } from '@duckmap/shared/history'
 import { resolveAgentEntryPlacement } from '../agent-entry-policy.js'
 import { applyDuckmapTheme, getDuckmapTheme, type DuckmapTheme } from '../theme.js'
+import { MAP_TOP_INSET_VAR, observeTopOverlayInset } from '../map-top-inset.js'
 import { WebgisConfigCard } from '../WebgisConfigCard.js'
 import { CliAiDialog, type DesktopCliInstallOutcome } from '../CliAiDialog.js'
 import { CliAiMenuIcon } from '../icons/TopbarIcons.js'
@@ -78,6 +79,8 @@ export interface DuckMapWorkbenchProps {
   onSwitchWorkspace?: () => Promise<void> | void
   /** Desktop 专属：按需一键启用本地 `duckmap` CLI wrapper（绝不静默自动触发）。 */
   onInstallDesktopCli?: () => Promise<DesktopCliInstallOutcome | null | void>
+  /** 地图画布顶部安全区内边距（px）；仅在悬浮顶栏覆盖地图上沿时由宿主传入（普通文档流顶栏保持 0）。 */
+  mapTopInset?: number
 }
 
 export function DuckMapWorkbench({
@@ -91,6 +94,7 @@ export function DuckMapWorkbench({
   desktopCliOverride = null,
   onSwitchWorkspace,
   onInstallDesktopCli,
+  mapTopInset,
 }: DuckMapWorkbenchProps) {
   // 在子组件渲染前同步会话工作区，确保 SQL Console 等模块的 /webgis/* 请求自动携带 x-webgis-cwd。
   // Sync session workspace before children render so SQL Console and other /webgis/* requests carry x-webgis-cwd.
@@ -410,16 +414,30 @@ export function DuckMapWorkbench({
   // only show a warning pill for abnormal states (reconnecting / disconnected).
   const showConnStatus = connectionState !== 'connected'
 
+  const rootRef = useRef<HTMLDivElement>(null)
+
   useEffect(() => {
     if (typeof document === 'undefined') return
     document.title = workbenchTitle
     document.documentElement.lang = effectiveBridge.locale === 'zh' ? 'zh-CN' : 'en'
   }, [effectiveBridge.locale, workbenchTitle])
 
+  // 当存在悬浮覆盖在地图上沿的顶栏（如 Desktop floating islands / [data-map-top-overlay="true"]）时，
+  // 通过 ResizeObserver 实时测量其底边偏移并写入 --dm-map-top-inset；普通文档流顶栏不触发，保持 0px。
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root || mapTopInset !== undefined) return
+    const overlay = root.querySelector<HTMLElement>(
+      ':scope > header[data-desktop-chrome="islands"], :scope > [data-map-top-overlay="true"]',
+    )
+    return observeTopOverlayInset(root, overlay)
+  }, [mapTopInset, renderTopBar])
+
   return (
     <HostBridgeProvider bridge={effectiveBridge}>
       <WorkbenchTopbarSlotProvider>
         <div
+          ref={rootRef}
           className={styles.workbenchRoot}
           data-theme={effectiveBridge.theme}
           data-surface-mode={surface.mode}
@@ -432,7 +450,10 @@ export function DuckMapWorkbench({
             background: 'var(--dm-app-bg)',
             color: 'var(--dm-app-text)',
             overflow: 'hidden',
-          }}
+            ...(mapTopInset !== undefined
+              ? { [MAP_TOP_INSET_VAR]: `${Math.max(0, Math.ceil(mapTopInset))}px` }
+              : {}),
+          } as CSSProperties}
         >
           {renderTopBar && (
             <header
@@ -614,7 +635,7 @@ export function DuckMapWorkbench({
               <aside
                 style={{
                   position: 'absolute',
-                  top: 10,
+                  top: 'calc(var(--dm-map-top-inset, 0px) + 10px)',
                   right: 10,
                   bottom: 10,
                   width: 'min(400px, calc(100% - 20px))',

@@ -50,6 +50,7 @@ import {
 } from './plugins/runtime-loader.js'
 import { saveExportBlob } from './save-adapter.js'
 import type { WebgisKey, WebgisT } from './webgis-i18n.js'
+import { readMapTopInsetPx } from './map-top-inset.js'
 import { useWorkbenchTopbarSlot } from './workbench/topbar-slot.js'
 import {
   AddMenuIcon,
@@ -1433,12 +1434,13 @@ export function LayerPanel(props: {
     }
   }
 
-  /** 拖动位置钳制在地图容器内（以实时 mapWidth / mapHeight 为准，防止拖出右边界压盖对话列）。 / Clamp the dragged position inside the map container (using live mapWidth / mapHeight so the panel cannot be dragged past the right edge onto the chat column). */
+  /** 拖动位置钳制在地图容器内（以实时 mapWidth / mapHeight 与 --dm-map-top-inset 为准，防止拖出右边界压盖对话列或拖入浮岛顶栏下方）。 / Clamp the dragged position inside the map container (using live mapWidth / mapHeight and --dm-map-top-inset so the panel cannot overlap floating chrome or the chat column). */
   const clampPos = (x: number, y: number, w: number): { x: number; y: number } => {
     const { w: aw, h: ah } = availSizeRef.current
+    const minY = readMapTopInsetPx(panelRef.current) + PANEL_POS_DEFAULT.y
     return {
       x: Math.max(0, Math.min(x, Math.max(0, aw - w - PANEL_RIGHT_SAFE))),
-      y: Math.max(0, Math.min(y, Math.max(0, ah - 80))),
+      y: Math.max(minY, Math.min(y, Math.max(minY, ah - 80))),
     }
   }
 
@@ -1448,7 +1450,11 @@ export function LayerPanel(props: {
     e.preventDefault()
     e.stopPropagation()
     didDrag.current = false
-    const base = pos ?? PANEL_POS_DEFAULT
+    const topInset = readMapTopInsetPx(panelRef.current)
+    const defaultY = PANEL_POS_DEFAULT.y + topInset
+    const base = pos
+      ? { x: pos.x, y: Math.max(pos.y, defaultY) }
+      : { x: PANEL_POS_DEFAULT.x, y: defaultY }
     const w = size?.w ?? PANEL_MIN_W
     const sx = e.clientX
     const sy = e.clientY
@@ -1479,7 +1485,11 @@ export function LayerPanel(props: {
     if (e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
-    const base = pos ?? PANEL_POS_DEFAULT
+    const topInset = readMapTopInsetPx(panelRef.current)
+    const defaultY = PANEL_POS_DEFAULT.y + topInset
+    const base = pos
+      ? { x: pos.x, y: Math.max(pos.y, defaultY) }
+      : { x: PANEL_POS_DEFAULT.x, y: defaultY }
     const startW = size?.w ?? panelRef.current?.offsetWidth ?? PANEL_MIN_W
     const startH = size?.h ?? panelRef.current?.offsetHeight ?? 320
     const sx = e.clientX
@@ -1997,7 +2007,12 @@ export function LayerPanel(props: {
       ) : (
       <div
         className={`${styles.layerStack}${closing ? ` ${styles.layerStackClosing}` : ''}`}
-        style={{ left: effPos.x, top: effPos.y }}
+        style={{
+          left: effPos.x,
+          ...(pos
+            ? { top: `max(${pos.y}px, calc(var(--dm-map-top-inset, 0px) + ${PANEL_POS_DEFAULT.y}px))` }
+            : {}),
+        }}
       >
         {!topbarMenuSlot && (
           <div className={styles.mapMenuFallbackCard}>

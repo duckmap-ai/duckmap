@@ -141,7 +141,7 @@ test('compare controls move to corner badges + bottom floating dock without nati
   assert.match(dockCss, /height: 40px;/)
   assert.match(css, /\.compareBadgeLeft \{[^}]*left: 224px;/)
   assert.match(css, /\.compareBadgeLeft\[data-layer-open="true"\] \{[^}]*left: 358px;/)
-  assert.match(css, /\.compareCrsWarn \{[^}]*top: 56px;/)
+  assert.match(css, /\.compareCrsWarn \{[^}]*top: calc\(var\(--dm-map-top-inset, 0px\) \+ 56px\);/)
   // 保留旧导出守卫测试依赖的 .compareBarBtn:disabled / Keep legacy selector required by export hardening test
   assert.match(css, /\.compareBarBtn:disabled\s*\{/)
 })

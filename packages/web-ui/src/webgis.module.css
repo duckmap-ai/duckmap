@@ -11,6 +11,7 @@
 /* ============ DuckMap macOS Sonoma / Sequoia 双套 Vibrancy 色板 / dual Vibrancy palettes ============ */
 
 :global(:root) {
+  --dm-map-top-inset: 0px;
   --dm-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --dm-vibrancy: saturate(180%) blur(20px);
   --dm-app-bg: #050607;
@@ -473,12 +474,17 @@
 /* ============ MapLibre 左侧控件轨（36px 宽 / 10px 圆角 / 12px 边距 / 8px 间距，与工具栏 1:1 像素对齐） / MapLibre left control rail (36px wide / 10px radius / 12px margin / 8px gap, pixel-aligned 1:1 with the toolbar) ============ */
 
 :global(.maplibregl-map .maplibregl-ctrl-top-left) {
-  top: 0;
+  top: var(--dm-map-top-inset, 0px);
   left: 0;
   padding: 12px 0 0 12px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+}
+
+:global(.maplibregl-map .maplibregl-ctrl-top-right) {
+  top: var(--dm-map-top-inset, 0px);
+  right: 0;
 }
 
 :global(.maplibregl-map .maplibregl-ctrl-top-left > .maplibregl-ctrl) {
@@ -686,6 +692,11 @@
   --wb-text-muted: #5f6368;
   --wb-btn-border: #d5dae2;
   --wb-hover: rgba(15, 23, 42, 0.055);
+}
+
+/* 悬浮左右岛 / 全画布浮岛顶栏默认安全偏移（10px 顶距 + 38px 岛高 = 48px；运行时可由 ResizeObserver 实测覆盖） */
+.workbenchRoot[data-desktop-chrome="islands"] {
+  --dm-map-top-inset: 48px;
 }
 
 .workbenchHeader {
@@ -1221,7 +1232,7 @@
 .mapMenuFallbackCardCollapsed {
   position: absolute;
   left: 58px;
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   z-index: 21;
 }
 
@@ -1231,7 +1242,7 @@
 .layerStack {
   position: absolute;
   left: 58px;
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -1251,7 +1262,7 @@
   width: 288px;
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 180px);
+  max-height: calc(100vh - 180px - var(--dm-map-top-inset, 0px));
   border-radius: 12px;
   background: var(--dm-panel-bg);
   border: 1px solid var(--dm-border);
@@ -1915,7 +1926,7 @@
 .attrDrawer {
   position: absolute;
   right: 12px;
-  top: 56px;
+  top: calc(var(--dm-map-top-inset, 0px) + 56px);
   bottom: 12px;
   width: 400px;
   max-width: calc(100% - 24px);
@@ -2119,6 +2130,8 @@
   min-width: 260px;
   max-width: 65%;
   height: 100%;
+  box-sizing: border-box;
+  padding-top: var(--dm-map-top-inset, 0px);
   z-index: 26;
   display: flex;
   flex-direction: column;
@@ -4498,7 +4511,7 @@
 /* 地图顶部上图进度/结果通知条 / Notification bar at the top of the map for map-load progress/results */
 .entryToast {
   position: absolute;
-  top: 14px;
+  top: calc(var(--dm-map-top-inset, 0px) + 14px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 65;
@@ -4694,7 +4707,7 @@
 .layerPanelPill {
   position: absolute;
   left: 58px;
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   z-index: 21;
   appearance: none;
   box-sizing: border-box;
@@ -4728,7 +4741,7 @@
   transform: scale(0.97);
 }
 .layerPanelPillArrow { color: var(--dm-text-secondary); font-size: 10px; }
-.layerPanelPillWithMenu { top: 54px; }
+.layerPanelPillWithMenu { top: calc(var(--dm-map-top-inset, 0px) + 54px); }
 
 /* 行尾「更多」按钮：左键打开菜单，替代遮挡图层名的原生 title 提示 / Row-end "More" button: left-click opens the menu, replacing the native title tooltip that obscured layer names */
 .layerRowMore {
@@ -5100,6 +5113,8 @@
   height: 100%;
   min-width: 260px;
   max-width: 65%;
+  box-sizing: border-box;
+  padding-top: var(--dm-map-top-inset, 0px);
   border-left: 1px solid var(--dm-border);
 }
 
@@ -5336,7 +5351,7 @@
 
 .iframeCollapsedPill {
   position: absolute;
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   right: 12px;
   z-index: 25;
   appearance: none;
@@ -5377,7 +5392,7 @@
 /* 右侧/右下角最小化胶囊统一纵向堆叠容器（SQL Console 在上，看板/网页在下） */
 .collapsedPillsStack {
   position: absolute;
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   right: 12px;
   z-index: 25;
   display: flex;
@@ -6851,11 +6866,11 @@
 
 .compareBadge {
   position: absolute;
-  top: 14px;
+  top: calc(var(--dm-map-top-inset, 0px) + 15px);
   z-index: 46;
   box-sizing: border-box;
   height: 30px;
-  max-width: min(38%, 320px);
+  max-width: min(320px, calc(50% - 26px));
   padding: 0 8px 0 5px;
   display: inline-flex;
   align-items: center;
@@ -6869,20 +6884,37 @@
   font-size: 11.5px;
   line-height: 1;
   pointer-events: auto;
-  transition: left 0.18s ease;
+  transition: left 0.18s ease, max-width 0.18s ease;
 }
 
-/* 左侧标牌避让折叠态图层胶囊（58px 左 + 胶囊宽度）与展开态图层面板（58px + 288px = 346px） / Avoid the collapsed layer pill and the expanded layer panel */
+/* 左侧标牌避让折叠态图层胶囊（58px 左 + 胶囊宽度）与展开态图层面板（58px + 288px = 346px），且严格锁死在左半屏内防与右标牌互压 / Avoid collapsed/expanded layer panel and stay strictly inside left half-pane to prevent left-right collision */
 .compareBadgeLeft {
   left: 224px;
+  max-width: min(320px, max(120px, calc(50% - 236px)));
 }
 
 .compareBadgeLeft[data-layer-open="true"] {
   left: 358px;
+  max-width: min(320px, max(96px, calc(50% - 370px)));
 }
 
 .compareBadgeRight {
   right: 14px;
+  max-width: min(320px, max(120px, calc(50% - 26px)));
+}
+
+/* 无顶栏降级模式（?topbar=0）：顶部存在悬浮菜单卡，对比标牌与导航控件顺移至降级图层胶囊同高 / Fallback no-topbar mode: shift badges below the fallback map-menu card */
+.mapStage[data-fallback-topbar="true"] .compareBadge {
+  top: calc(var(--dm-map-top-inset, 0px) + 57px);
+}
+
+.mapStage[data-fallback-topbar="true"] .compareRoot .compareMapLeft :global(.maplibregl-ctrl-top-right),
+.mapStage[data-fallback-topbar="true"] .compareSideBySide .compareMapRight :global(.maplibregl-ctrl-top-right) {
+  top: calc(var(--dm-map-top-inset, 0px) + 94px);
+}
+
+.mapStage[data-fallback-topbar="true"] .compareCrsWarn {
+  top: calc(var(--dm-map-top-inset, 0px) + 98px);
 }
 
 .compareBadgeTag {
@@ -6911,7 +6943,7 @@
 
 .compareBadgeLayersBtn {
   appearance: none;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   height: 22px;
   display: inline-flex;
@@ -6924,6 +6956,7 @@
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
+  overflow: hidden;
   cursor: pointer;
 }
 
@@ -6933,7 +6966,7 @@
 
 .compareBadgeLayersText {
   min-width: 0;
-  max-width: 150px;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6949,7 +6982,7 @@
 
 .compareBadgeBaseWrap {
   position: relative;
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 120px;
 }
@@ -6957,7 +6990,7 @@
 .compareBadgeBaseBtn {
   appearance: none;
   height: 22px;
-  max-width: 120px;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -6976,6 +7009,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .compareBadgeBaseBtn:hover,
@@ -7010,6 +7044,11 @@
   backdrop-filter: var(--dm-vibrancy);
   box-shadow: var(--dm-specular), var(--dm-shadow);
   color: var(--dm-text);
+}
+
+.compareBadgeLeft .compareBadgeMenu {
+  left: 0;
+  right: auto;
 }
 
 .compareBadgeMenuItem {
@@ -7774,7 +7813,7 @@
 }
 
 .mapLegendOverlay[data-legend-corner="top-right"] {
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   right: 12px;
 }
 
@@ -7789,7 +7828,7 @@
 }
 
 .mapLegendOverlay[data-legend-corner="top-left"] {
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   left: 358px;
 }
 
@@ -8088,8 +8127,8 @@
 }
 
 /* 对比左侧地图控件避让顶栏/裁剪层 / Move left-map controls below the compare topbar */
-.compareMapLeft :global(.maplibregl-ctrl-top-right) {
-  top: 52px;
+.compareRoot .compareMapLeft :global(.maplibregl-ctrl-top-right) {
+  top: calc(var(--dm-map-top-inset, 0px) + 52px);
   right: auto;
   left: 10px;
 }
@@ -8192,7 +8231,7 @@
 }
 
 .compareSideBySide .compareMapRight :global(.maplibregl-ctrl-top-right) {
-  top: 52px;
+  top: calc(var(--dm-map-top-inset, 0px) + 52px);
   right: 10px;
 }
 
@@ -8232,10 +8271,13 @@
   cursor: pointer;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 640px) {
   .compareBadge {
     display: none;
   }
+}
+
+@media (max-width: 720px) {
   .compareDock {
     bottom: 12px;
     min-width: 0;
@@ -8249,7 +8291,7 @@
 
 .compareCrsWarn {
   position: absolute;
-  top: 56px;
+  top: calc(var(--dm-map-top-inset, 0px) + 56px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 32;

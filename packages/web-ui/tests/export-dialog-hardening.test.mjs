@@ -243,7 +243,7 @@ test('CSS: legend corner placement and compare control offsets exist', () => {
   assert.match(css, /\[data-layer-panel="false"\]/)
   assert.match(css, /\.legendPanel\s*\{/)
   assert.match(css, /\.legendPill\s*\{/)
-  assert.match(css, /\.compareMapLeft :global\(\.maplibregl-ctrl-top-right\)\s*\{[^}]*top:\s*52px;[^}]*right:\s*auto;[^}]*left:\s*10px;/)
+  assert.match(css, /\.compareRoot \.compareMapLeft :global\(\.maplibregl-ctrl-top-right\)\s*\{[^}]*top:\s*calc\(var\(--dm-map-top-inset, 0px\) \+ 52px\);[^}]*right:\s*auto;[^}]*left:\s*10px;/)
   assert.match(css, /\.layerCompareBanner\s*\{/)
   assert.match(css, /\.compareBarBtn:disabled\s*\{/)
 })

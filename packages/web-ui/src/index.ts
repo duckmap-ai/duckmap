@@ -15,6 +15,7 @@ export * from './i18n/index.js'
 export * from './theme.js'
 export * from './sessionUrl.js'
 export * from './chunk-loader.js'
+export * from './map-top-inset.js'
 export * from './icons/ChevronDownIcon.js'
 export * from './workbench/DuckMapWorkbench.js'
 

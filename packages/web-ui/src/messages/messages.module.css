@@ -143,7 +143,7 @@
 /* ---- 右侧抽屉 / Right-side drawer ---- */
 .drawer {
   position: absolute;
-  top: 12px;
+  top: calc(var(--dm-map-top-inset, 0px) + 12px);
   right: 12px;
   /* 浮层抽屉避开底部状态条 / Keep the floating drawer clear of the bottom status bar */
   bottom: 46px;
@@ -840,7 +840,7 @@
 
 @media (max-width: 720px) {
   .drawer {
-    top: 8px;
+    top: calc(var(--dm-map-top-inset, 0px) + 8px);
     right: 8px;
     bottom: 46px;
     left: 8px;

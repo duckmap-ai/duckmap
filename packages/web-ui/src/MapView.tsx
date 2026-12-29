@@ -81,6 +81,7 @@ import { QuickStartTutor } from './QuickStartTutor.js'
 import { COMPARE_ALLOW_DECK_OPTS, DEFAULT_COMPARE_CONFIG, effectiveCompareSyncView, pruneCompareIds, type CompareMode } from './compare-logic.js'
 import { SelectByAttrModal, type SelectByAttrResult } from './SelectByAttrModal.js'
 import { useOptionalHostBridge } from './bridge/context.js'
+import { useWorkbenchTopbarSlot } from './workbench/topbar-slot.js'
 import { listUiExtensions } from './bridge/types.js'
 import { PluginErrorBoundary } from './plugins/host-sdk.js'
 import { PluginCenterModal } from './plugins/PluginCenterModal.js'
@@ -403,6 +404,7 @@ export function MapView({
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const [pluginCenterFocusId, setPluginCenterFocusId] = useState<string | null>(null)
   const runtimePluginsState = useRuntimePlugins(hostBridge?.apiBaseUrl ?? '', hostBridge?.hostKind)
+  const topbarMenuSlot = useWorkbenchTopbarSlot()
   const mergedUiExtensions = useMemo(() => {
     const out = [...(hostBridge?.uiExtensions ?? [])]
     const seen = new Set(out.map((e) => e.id))
@@ -3284,7 +3286,10 @@ export function MapView({
   return (
     <div className={mapViewClass}>
       <div className={mapWorkspaceClass}>
-      <div className={`${styles.mapStage}${sqlStudioMode === 'half' ? ` ${styles.mapStageStudioHalf ?? ''}` : ''}`}>
+      <div
+        className={`${styles.mapStage}${sqlStudioMode === 'half' ? ` ${styles.mapStageStudioHalf ?? ''}` : ''}`}
+        data-fallback-topbar={topbarMenuSlot ? undefined : 'true'}
+      >
       <div
         ref={containerRef}
         className={`${styles.mapViewCanvas}${compareState ? ` ${styles.mapViewCanvasHidden}` : ''}`}
@@ -3294,7 +3299,7 @@ export function MapView({
           role="alert"
           style={{
             position: 'absolute',
-            top: 12,
+            top: 'calc(var(--dm-map-top-inset, 0px) + 12px)',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 48,
@@ -3886,7 +3891,7 @@ export function MapView({
           role="alert"
           style={{
             position: 'absolute',
-            top: 14,
+            top: 'calc(var(--dm-map-top-inset, 0px) + 14px)',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 80,
