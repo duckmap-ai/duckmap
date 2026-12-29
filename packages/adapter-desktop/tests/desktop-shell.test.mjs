@@ -8,7 +8,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -283,7 +284,7 @@ test('pack-desktop.mjs uses esbuild JS API (no execFileSync), compiles preload.c
   assert.match(winWorkflow, /pnpm --filter @duckmap\/adapter-desktop\.\.\. build/)
   assert.match(winWorkflow, /pnpm --filter @duckmap\/adapter-desktop\.\.\. typecheck/)
 
-  const tmpStage = mkdtempSync(join(tmpdir(), 'duckmap-desktop-stage-test-'))
+  const tmpStage = mkdtempSync(join(realpathSync(tmpdir()), 'duckmap-desktop-stage-test-'))
   try {
     execFileSync(process.execPath, [scriptPath, '--stage-dir', tmpStage], {
       cwd: repoRoot,
@@ -307,29 +308,66 @@ test('pack-desktop.mjs uses esbuild JS API (no execFileSync), compiles preload.c
     assert.match(builderYml, /"dist\/cli\.js"/)
     assert.match(builderYml, /"dist\/duckmap-cli\.js"/)
 
-    // Verify unpacked runtime simulation (only @duckdb in node_modules, matching app.asar.unpacked)
-    const duckdbSrc = join(repoRoot, 'packages', 'core', 'node_modules', '@duckdb')
-    if (existsSync(duckdbSrc)) {
-      mkdirSync(join(tmpStage, 'node_modules'), { recursive: true })
-      symlinkSync(duckdbSrc, join(tmpStage, 'node_modules', '@duckdb'), 'junction')
-      const cliHelpRes = spawnSync(process.execPath, [cliPath, '--help'], {
-        cwd: tmpStage,
-        encoding: 'utf8',
-      })
-      assert.equal(cliHelpRes.status, 0, cliHelpRes.stderr)
-      const cliHelp = `${cliHelpRes.stdout ?? ''}${cliHelpRes.stderr ?? ''}`
-      assert.match(cliHelp, /duckmap-mcp/)
-      assert.match(cliHelp, /--profile full\|lite/)
-
-      const passthroughRes = spawnSync(process.execPath, [duckmapCliPath, 'mcp', '--help'], {
-        cwd: tmpStage,
-        encoding: 'utf8',
-      })
-      assert.equal(passthroughRes.status, 0, passthroughRes.stderr)
-      const passthroughHelp = `${passthroughRes.stdout ?? ''}${passthroughRes.stderr ?? ''}`
-      assert.match(passthroughHelp, /duckmap-mcp/)
-      assert.match(passthroughHelp, /--profile full\|lite/)
+    // Verify unpacked runtime simulation (flat @duckdb/* packages in node_modules, matching app.asar.unpacked).
+    // Resolve real physical package directories via createRequire + realpathSync instead of symlinking
+    // packages/core/node_modules/@duckdb directly: on Windows NTFS, a junction pointing to a directory
+    // that itself contains pnpm relative symlinks / nested junctions fails ESM package.json resolution.
+    const corePkgJson = join(repoRoot, 'packages', 'core', 'package.json')
+    const coreRequire = createRequire(corePkgJson)
+    let nodeApiRealDir = null
+    try {
+      nodeApiRealDir = realpathSync(dirname(coreRequire.resolve('@duckdb/node-api/package.json')))
+    } catch {
+      nodeApiRealDir = null
     }
+    assert.ok(nodeApiRealDir, '@duckdb/node-api must be resolvable from packages/core')
+
+    const stageDuckdbScope = join(tmpStage, 'node_modules', '@duckdb')
+    mkdirSync(stageDuckdbScope, { recursive: true })
+    symlinkSync(nodeApiRealDir, join(stageDuckdbScope, 'node-api'), 'junction')
+
+    const apiRequire = createRequire(join(nodeApiRealDir, 'package.json'))
+    const nodeBindingsRealDir = realpathSync(dirname(apiRequire.resolve('@duckdb/node-bindings/package.json')))
+    symlinkSync(nodeBindingsRealDir, join(stageDuckdbScope, 'node-bindings'), 'junction')
+
+    const bindingsRequire = createRequire(join(nodeBindingsRealDir, 'package.json'))
+    const nativePkgNames = [
+      `@duckdb/node-bindings-${process.platform}-${process.arch}`,
+      ...(process.platform === 'linux' ? [`@duckdb/node-bindings-${process.platform}-${process.arch}-musl`] : []),
+    ]
+    for (const pkgName of nativePkgNames) {
+      try {
+        const nativeRealDir = realpathSync(dirname(bindingsRequire.resolve(`${pkgName}/package.json`)))
+        const shortName = pkgName.slice('@duckdb/'.length)
+        symlinkSync(nativeRealDir, join(stageDuckdbScope, shortName), 'junction')
+      } catch {
+        // Optional platform-specific binding (e.g. musl on glibc Linux)
+      }
+    }
+
+    assert.equal(
+      existsSync(join(stageDuckdbScope, 'node-api', 'package.json')),
+      true,
+      'simulated unpacked node_modules/@duckdb/node-api/package.json must be readable',
+    )
+
+    const cliHelpRes = spawnSync(process.execPath, [cliPath, '--help'], {
+      cwd: tmpStage,
+      encoding: 'utf8',
+    })
+    assert.equal(cliHelpRes.status, 0, cliHelpRes.stderr)
+    const cliHelp = `${cliHelpRes.stdout ?? ''}${cliHelpRes.stderr ?? ''}`
+    assert.match(cliHelp, /duckmap-mcp/)
+    assert.match(cliHelp, /--profile full\|lite/)
+
+    const passthroughRes = spawnSync(process.execPath, [duckmapCliPath, 'mcp', '--help'], {
+      cwd: tmpStage,
+      encoding: 'utf8',
+    })
+    assert.equal(passthroughRes.status, 0, passthroughRes.stderr)
+    const passthroughHelp = `${passthroughRes.stdout ?? ''}${passthroughRes.stderr ?? ''}`
+    assert.match(passthroughHelp, /duckmap-mcp/)
+    assert.match(passthroughHelp, /--profile full\|lite/)
   } finally {
     rmSync(tmpStage, { recursive: true, force: true })
   }
