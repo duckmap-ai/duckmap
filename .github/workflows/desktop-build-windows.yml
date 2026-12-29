@@ -29,8 +29,8 @@ jobs:
 
       - name: Build, typecheck, and check purity
         run: |
-          pnpm --filter @duckmap/adapter-desktop... --filter @duckmap/web-ui build
-          pnpm --filter @duckmap/adapter-desktop... --filter @duckmap/web-ui typecheck
+          pnpm --filter @duckmap/adapter-desktop... build
+          pnpm --filter @duckmap/adapter-desktop... typecheck
           pnpm run check:purity
 
       - name: Run desktop shell unit tests

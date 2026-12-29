@@ -180,7 +180,7 @@ import {
 } from './runtime/core-tool.js'
 import { ExtensionRegistry, type DuckMapCoreInitContext, type DuckMapExtension } from './runtime/extension.js'
 import { PluginManager, PluginManagerError, PLUGIN_MAX_TGZ_BYTES } from './runtime/plugin-manager.js'
-import { createStandaloneRuntime, type HostRuntime } from './runtime/host-runtime.js'
+import { createStandaloneRuntime, type HostKind, type HostRuntime } from './runtime/host-runtime.js'
 import { createInitialSeqs, type CoreRouteApi } from './runtime/route-types.js'
 import { SessionCommitQueue } from './session-commit.js'
 import { InProcessExecutor, type SessionExecutor } from './session-executor.js'
@@ -292,6 +292,8 @@ export interface DuckMapHealthSnapshot {
   ok: true
   pid: number
   instanceId: string
+  /** 当前宿主运行形态标识（'dsh' | 'mcp' | 'studio' | 'desktop' | 'standalone'）。 */
+  hostKind: HostKind
   /** 当前计算执行面标识（单进程默认等于 instanceId；多实例模式映射具体子 Worker ID）。 */
   workerId: string
   sessionId: string | null
@@ -2608,6 +2610,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       ok: true,
       pid: process.pid,
       instanceId,
+      hostKind: runtime.hostKind,
       workerId: instanceId,
       sessionId: primarySid,
       uptimeMs: Math.max(0, Date.now() - startedAt),

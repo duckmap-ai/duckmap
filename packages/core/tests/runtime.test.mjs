@@ -27,6 +27,7 @@ import {
   routePrefix,
   toolOk,
 } from '../dist/runtime/index.js'
+import { startStandaloneDuckMapServer } from '../dist/index.js'
 
 test('createStandaloneRuntime manages credentials, file config, and exported images', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duckmap-core-test-'))
@@ -233,6 +234,29 @@ test('loadExternalExtensions stays empty by default and loads neutral modules fr
     assert.equal(loaded[0].checkCapability?.('sample.run').allowed, true)
     assert.deepEqual(loaded[0].registerUiSlots?.(), [{ id: 'sample-panel', slot: 'map-panel' }])
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('createStandaloneRuntime accepts hostKind desktop and GET /webgis/health exposes hostKind', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'duckmap-core-health-hostkind-'))
+  const rt = createStandaloneRuntime({ hostKind: 'desktop', dataDir: dir, workdir: dir })
+  assert.equal(rt.hostKind, 'desktop')
+
+  const srv = await startStandaloneDuckMapServer({
+    host: '127.0.0.1',
+    port: 0,
+    runtime: rt,
+  })
+  try {
+    assert.equal(srv.app.getHealth().hostKind, 'desktop')
+    const res = await fetch(`${srv.url}/webgis/health`)
+    assert.equal(res.status, 200)
+    const health = await res.json()
+    assert.equal(health.ok, true)
+    assert.equal(health.hostKind, 'desktop')
+  } finally {
+    await srv.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })

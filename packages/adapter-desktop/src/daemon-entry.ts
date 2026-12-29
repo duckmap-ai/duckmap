@@ -9,6 +9,7 @@
  */
 import { startLocalDaemon, type DaemonHandle } from 'duckmap-mcp'
 import type { DesktopParentPort } from './electron-runtime.js'
+import { resolveRememberedWorkspaceDir } from './workspace-prefs.js'
 
 export type DaemonEntryMessage =
   | { type: 'ready'; port: number; url: string; instanceId: string; version: string; pid: number }
@@ -56,9 +57,13 @@ async function run(): Promise<void> {
   try {
     const portEnv = process.env.DUCKMAP_DESKTOP_PORT
     const explicitPort = portEnv !== undefined && /^\d+$/.test(portEnv) ? Number(portEnv) : undefined
+    const dataDir = process.env.DUCKMAP_DATA_DIR || undefined
+    const rememberedWorkdir = await resolveRememberedWorkspaceDir({ dataDir }).catch(() => null)
     handle = await startLocalDaemon({
-      dataDir: process.env.DUCKMAP_DATA_DIR || undefined,
+      hostKind: 'desktop',
+      dataDir,
       spaDir: process.env.DUCKMAP_SPA_DIR || undefined,
+      workdir: rememberedWorkdir,
       port: explicitPort,
       idleTimeoutMs: 0,
       verbose: process.env.DUCKMAP_VERBOSE === '1',

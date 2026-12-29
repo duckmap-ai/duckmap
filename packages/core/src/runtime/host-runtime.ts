@@ -23,7 +23,7 @@ import type { CoreToolExecContext } from './core-tool.js'
 import { writeFileAtomic } from '../fs-atomic.js'
 import { isInternalDshDir, type ResolvedWorkDir, type WorkDirSource } from '../host-workdir.js'
 
-export type HostKind = 'dsh' | 'mcp' | 'studio' | 'standalone'
+export type HostKind = 'dsh' | 'mcp' | 'studio' | 'desktop' | 'standalone'
 
 export interface HostLogger {
   info?(...args: unknown[]): void

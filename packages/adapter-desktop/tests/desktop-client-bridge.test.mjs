@@ -10,10 +10,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  bindDesktopSessionWorkdir,
   createDesktopClientBridge,
+  ensureDesktopSession,
   getDesktopPreloadApi,
   isExternalHttpUrl,
   openDesktopExternal,
+  shouldShowWorkspaceOnboarding,
 } from '../src/client/desktop-client-bridge.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -160,4 +163,118 @@ test('pack-desktop.mjs stages packages/adapter-desktop/dist-renderer and not web
   const script = readFileSync(resolve(PKG_ROOT, '../..', 'scripts', 'pack-desktop.mjs'), 'utf8')
   assert.match(script, /packages\/adapter-desktop\/dist-renderer/)
   assert.doesNotMatch(script, /packages\/web-ui\/dist-spa/)
+})
+
+test('ensureDesktopSession creates an active agent session on empty managed daemon and reuses existing active session', async () => {
+  const calls = []
+  const emptyManagedFetch = async (url, init) => {
+    calls.push([String(url), init?.method ?? 'GET', init?.body ? JSON.parse(String(init.body)) : null])
+    if ((init?.method ?? 'GET') === 'GET') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, managed: true, activeSessionId: null, sessions: [] }),
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        managed: true,
+        activeSessionId: 'mcp-desktop-01',
+        session: { id: 'mcp-desktop-01', role: 'agent' },
+      }),
+    }
+  }
+
+  const created = await ensureDesktopSession({ apiBaseUrl: 'http://127.0.0.1:18920/', fetchImpl: emptyManagedFetch })
+  assert.deepEqual(created, { sessionId: 'mcp-desktop-01', managed: true, created: true })
+  assert.deepEqual(calls, [
+    ['http://127.0.0.1:18920/webgis/sessions', 'GET', null],
+    [
+      'http://127.0.0.1:18920/webgis/sessions',
+      'POST',
+      { action: 'create', role: 'agent', activate: true, label: 'Desktop' },
+    ],
+  ])
+
+  let postCount = 0
+  const existingManagedFetch = async (_url, init) => {
+    if (init?.method === 'POST') postCount += 1
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, managed: true, activeSessionId: 'mcp-existing-99' }),
+    }
+  }
+  const reused = await ensureDesktopSession({ fetchImpl: existingManagedFetch })
+  assert.deepEqual(reused, { sessionId: 'mcp-existing-99', managed: true, created: false })
+  assert.equal(postCount, 0)
+
+  const explicit = await ensureDesktopSession({ initialSessionId: 'explicit-1', fetchImpl: existingManagedFetch })
+  assert.deepEqual(explicit, { sessionId: 'explicit-1', managed: true, created: false })
+})
+
+test('bindDesktopSessionWorkdir posts bind_workdir action with encoded session query', async () => {
+  const seen = []
+  const okFetch = async (url, init) => {
+    seen.push([String(url), init?.method, JSON.parse(String(init?.body))])
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, workDir: '/tmp/ws-1' }),
+    }
+  }
+  const bound = await bindDesktopSessionWorkdir({
+    apiBaseUrl: 'http://127.0.0.1:18920',
+    sessionId: 'mcp-1',
+    dir: '/tmp/ws-1',
+    fetchImpl: okFetch,
+  })
+  assert.deepEqual(bound, { ok: true, workDir: '/tmp/ws-1' })
+  assert.deepEqual(seen, [
+    ['http://127.0.0.1:18920/webgis/workspace-maps?session=mcp-1', 'POST', { action: 'bind_workdir', dir: '/tmp/ws-1' }],
+  ])
+
+  const failFetch = async () => ({
+    ok: false,
+    status: 400,
+    json: async () => ({ ok: false, error: 'Invalid workdir' }),
+  })
+  const failed = await bindDesktopSessionWorkdir({
+    sessionId: 'mcp-1',
+    dir: '/',
+    fetchImpl: failFetch,
+  })
+  assert.equal(failed.ok, false)
+  assert.match(failed.error ?? '', /Invalid workdir/)
+})
+
+test('shouldShowWorkspaceOnboarding respects explicit sessionCwd, preload absence, and prefs state', () => {
+  const freshPrefs = {
+    version: 1,
+    defaultDir: '/Users/alice/DuckMapWorkspace',
+    lastWorkspaceDir: null,
+    recentWorkspaceDirs: [],
+    rememberWorkspace: true,
+    onboardingCompleted: false,
+    lastWorkspaceDirExists: false,
+    needsOnboarding: true,
+  }
+  const rememberedPrefs = {
+    ...freshPrefs,
+    lastWorkspaceDir: '/Users/alice/DuckMapWorkspace',
+    onboardingCompleted: true,
+    lastWorkspaceDirExists: true,
+    needsOnboarding: false,
+  }
+  assert.equal(shouldShowWorkspaceOnboarding({ prefs: null }), false)
+  assert.equal(shouldShowWorkspaceOnboarding({ sessionCwd: '/data/proj', prefs: freshPrefs }), false)
+  assert.equal(shouldShowWorkspaceOnboarding({ prefs: freshPrefs }), true)
+  assert.equal(shouldShowWorkspaceOnboarding({ prefs: rememberedPrefs }), false)
+  assert.equal(
+    shouldShowWorkspaceOnboarding({ prefs: { ...rememberedPrefs, lastWorkspaceDirExists: false, needsOnboarding: true } }),
+    true,
+  )
 })

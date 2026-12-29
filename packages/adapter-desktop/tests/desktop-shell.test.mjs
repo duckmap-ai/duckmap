@@ -6,13 +6,16 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   buildCliWrapperContent,
+  createDesktopPreloadApi,
+  DESKTOP_IPC_CHANNELS,
   DesktopDaemonHost,
   extractSupportedProjectPath,
   installDesktopCli,
@@ -236,4 +239,98 @@ test('electron-builder.yml configures simultaneous macOS/Windows/Linux targets, 
   assert.match(yml, /-\s*nsis/)
   assert.match(yml, /-\s*AppImage/)
   assert.match(yml, /-\s*deb/)
+})
+
+test('DESKTOP_IPC_CHANNELS and createDesktopPreloadApi expose workspace and runtime IPC channels', async () => {
+  const invoked = []
+  const api = createDesktopPreloadApi({
+    invoke: async (channel, ...args) => {
+      invoked.push([channel, args])
+      return { ok: true }
+    },
+  })
+  await api.getInfo()
+  await api.installCli()
+  await api.uninstallCli()
+  await api.openExternal('https://www.duckmap.app')
+  await api.getWorkspacePrefs()
+  await api.pickWorkspaceDir({ defaultPath: '/tmp/work' })
+  await api.setWorkspaceDir({ dir: '/tmp/work', remember: true })
+
+  assert.deepEqual(invoked, [
+    [DESKTOP_IPC_CHANNELS.getInfo, []],
+    [DESKTOP_IPC_CHANNELS.installCli, []],
+    [DESKTOP_IPC_CHANNELS.uninstallCli, []],
+    [DESKTOP_IPC_CHANNELS.openExternal, ['https://www.duckmap.app']],
+    [DESKTOP_IPC_CHANNELS.getWorkspacePrefs, []],
+    [DESKTOP_IPC_CHANNELS.pickWorkspaceDir, [{ defaultPath: '/tmp/work' }]],
+    [DESKTOP_IPC_CHANNELS.setWorkspaceDir, [{ dir: '/tmp/work', remember: true }]],
+  ])
+})
+
+test('pack-desktop.mjs uses esbuild JS API (no execFileSync), compiles preload.cjs from preload.js, and stages dist/cli.js in asarUnpack', () => {
+  const repoRoot = resolve(PKG_ROOT, '../..')
+  const scriptPath = join(repoRoot, 'scripts', 'pack-desktop.mjs')
+  const scriptSrc = readFileSync(scriptPath, 'utf8')
+  assert.doesNotMatch(scriptSrc, /execFileSync/)
+  assert.doesNotMatch(scriptSrc, /findEsbuild/)
+  assert.doesNotMatch(scriptSrc, /const preloadCjs =/)
+  assert.match(scriptSrc, /createRequire/)
+  assert.match(scriptSrc, /esbuild\.build/)
+
+  const winWorkflow = readFileSync(join(repoRoot, '.github', 'workflows', 'desktop-build-windows.yml'), 'utf8')
+  assert.doesNotMatch(winWorkflow, /--filter @duckmap\/web-ui/)
+  assert.match(winWorkflow, /pnpm --filter @duckmap\/adapter-desktop\.\.\. build/)
+  assert.match(winWorkflow, /pnpm --filter @duckmap\/adapter-desktop\.\.\. typecheck/)
+
+  const tmpStage = mkdtempSync(join(tmpdir(), 'duckmap-desktop-stage-test-'))
+  try {
+    execFileSync(process.execPath, [scriptPath, '--stage-dir', tmpStage], {
+      cwd: repoRoot,
+      stdio: 'pipe',
+    })
+    const cliPath = join(tmpStage, 'dist', 'cli.js')
+    const duckmapCliPath = join(tmpStage, 'dist', 'duckmap-cli.js')
+    const preloadPath = join(tmpStage, 'dist', 'preload.cjs')
+    const builderYmlPath = join(tmpStage, 'electron-builder.yml')
+
+    assert.equal(existsSync(cliPath), true, 'staged dist/cli.js must exist')
+    assert.equal(existsSync(duckmapCliPath), true, 'staged dist/duckmap-cli.js must exist')
+    assert.equal(existsSync(preloadPath), true, 'staged dist/preload.cjs must exist')
+
+    const preloadContent = readFileSync(preloadPath, 'utf8')
+    assert.match(preloadContent, /duckmap:desktop:get-workspace-prefs/)
+    assert.match(preloadContent, /duckmap:desktop:pick-workspace-dir/)
+    assert.match(preloadContent, /duckmap:desktop:set-workspace-dir/)
+
+    const builderYml = readFileSync(builderYmlPath, 'utf8')
+    assert.match(builderYml, /"dist\/cli\.js"/)
+    assert.match(builderYml, /"dist\/duckmap-cli\.js"/)
+
+    // Verify unpacked runtime simulation (only @duckdb in node_modules, matching app.asar.unpacked)
+    const duckdbSrc = join(repoRoot, 'packages', 'core', 'node_modules', '@duckdb')
+    if (existsSync(duckdbSrc)) {
+      mkdirSync(join(tmpStage, 'node_modules'), { recursive: true })
+      symlinkSync(duckdbSrc, join(tmpStage, 'node_modules', '@duckdb'), 'junction')
+      const cliHelpRes = spawnSync(process.execPath, [cliPath, '--help'], {
+        cwd: tmpStage,
+        encoding: 'utf8',
+      })
+      assert.equal(cliHelpRes.status, 0, cliHelpRes.stderr)
+      const cliHelp = `${cliHelpRes.stdout ?? ''}${cliHelpRes.stderr ?? ''}`
+      assert.match(cliHelp, /duckmap-mcp/)
+      assert.match(cliHelp, /--profile full\|lite/)
+
+      const passthroughRes = spawnSync(process.execPath, [duckmapCliPath, 'mcp', '--help'], {
+        cwd: tmpStage,
+        encoding: 'utf8',
+      })
+      assert.equal(passthroughRes.status, 0, passthroughRes.stderr)
+      const passthroughHelp = `${passthroughRes.stdout ?? ''}${passthroughRes.stderr ?? ''}`
+      assert.match(passthroughHelp, /duckmap-mcp/)
+      assert.match(passthroughHelp, /--profile full\|lite/)
+    }
+  } finally {
+    rmSync(tmpStage, { recursive: true, force: true })
+  }
 })

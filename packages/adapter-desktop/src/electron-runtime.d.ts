@@ -70,8 +70,36 @@ export interface ElectronApp {
   on(event: 'activate', listener: () => void): void
 }
 
+export interface ElectronOpenDialogOptions {
+  title?: string
+  defaultPath?: string
+  buttonLabel?: string
+  properties?: Array<
+    | 'openFile'
+    | 'openDirectory'
+    | 'multiSelections'
+    | 'showHiddenFiles'
+    | 'createDirectory'
+    | 'promptToCreate'
+    | 'noResolveAliases'
+    | 'treatPackageAsDirectory'
+    | 'dontAddToRecent'
+  >
+}
+
+export interface ElectronOpenDialogReturnValue {
+  canceled: boolean
+  filePaths: string[]
+}
+
 export interface ElectronModule {
   app: ElectronApp
+  dialog: {
+    showOpenDialog(
+      browserWindowOrOptions: ElectronBrowserWindow | ElectronOpenDialogOptions,
+      options?: ElectronOpenDialogOptions,
+    ): Promise<ElectronOpenDialogReturnValue>
+  }
   BrowserWindow: new (options: {
     width: number
     height: number

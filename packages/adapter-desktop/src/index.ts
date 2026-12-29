@@ -7,3 +7,5 @@
 export * from './constants.js'
 export * from './cli-installer.js'
 export * from './daemon-host.js'
+export * from './preload.js'
+export * from './workspace-prefs.js'

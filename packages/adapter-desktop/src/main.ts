@@ -10,7 +10,8 @@
  * - Loopback-only navigation guard (external links open in system browser)
  * - System tray (hide-on-close keeps external MCP/CLI sessions alive)
  * - `.dmap` / `.dmapkg` / `.rgispkg` file association routing
- * - Zero-sudo user-level CLI installer IPC (`~/.local/bin/duckmap` / `%LOCALAPPDATA%\DuckMap\bin\duckmap.cmd`)
+ * - On-demand zero-sudo user-level CLI installer IPC (`~/.local/bin/duckmap` / `%LOCALAPPDATA%\DuckMap\bin\duckmap.cmd`)
+ * - Native workspace directory picker and persistent workspace preference IPC
  */
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -23,11 +24,22 @@ import {
   DESKTOP_WINDOW_MIN_WIDTH,
   extractSupportedProjectPath,
   isAllowedWorkbenchUrl,
+  resolveCliInstallTarget,
 } from './constants.js'
 import { installDesktopCli, uninstallDesktopCli } from './cli-installer.js'
 import { DesktopDaemonHost } from './daemon-host.js'
-import type { ElectronBrowserWindow, ElectronModule, ElectronTray } from './electron-runtime.js'
+import type {
+  ElectronBrowserWindow,
+  ElectronModule,
+  ElectronOpenDialogOptions,
+  ElectronTray,
+} from './electron-runtime.js'
 import { DESKTOP_IPC_CHANNELS } from './preload.js'
+import {
+  readWorkspacePrefs,
+  saveWorkspacePrefs,
+  validateWorkspaceDir,
+} from './workspace-prefs.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -35,11 +47,13 @@ function resolvePackagedPaths(): {
   entryPath: string
   preloadPath: string
   cliScriptPath: string
+  mcpCliScriptPath: string
   iconPath: string
   spaDir?: string
 } {
   const stagedPreload = join(HERE, 'preload.cjs')
   const stagedCli = join(HERE, 'duckmap-cli.js')
+  const stagedMcpCli = join(HERE, 'cli.js')
   const stagedIcon = join(HERE, '..', 'icon.png')
   const stagedSpa = join(HERE, '..', 'spa')
   const unpacked = (p: string): string => p.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
@@ -48,6 +62,7 @@ function resolvePackagedPaths(): {
     entryPath: join(HERE, 'daemon-entry.js'),
     preloadPath: existsSync(stagedPreload) ? stagedPreload : join(HERE, 'preload.js'),
     cliScriptPath: unpacked(useStaged ? stagedCli : join(HERE, '..', '..', 'adapter-mcp', 'dist', 'duckmap-cli.js')),
+    mcpCliScriptPath: unpacked(useStaged ? stagedMcpCli : join(HERE, '..', '..', 'adapter-mcp', 'dist', 'cli.js')),
     iconPath: unpacked(existsSync(stagedIcon) ? stagedIcon : join(HERE, '..', '..', 'adapter-mcp', 'icon.png')),
     ...(existsSync(stagedSpa) ? { spaDir: unpacked(stagedSpa) } : {}),
   }
@@ -55,7 +70,7 @@ function resolvePackagedPaths(): {
 
 export async function startDesktopApp(): Promise<void> {
   const electron = (await import('electron' as string)) as ElectronModule
-  const { app, BrowserWindow, Tray, Menu, shell, ipcMain, utilityProcess } = electron
+  const { app, BrowserWindow, Tray, Menu, dialog, shell, ipcMain, utilityProcess } = electron
 
   if (!app.requestSingleInstanceLock()) {
     app.quit()
@@ -152,11 +167,25 @@ export async function startDesktopApp(): Promise<void> {
     void createOrFocusWindow(file)
   })
 
-  ipcMain.handle(DESKTOP_IPC_CHANNELS.getInfo, () => ({
-    version: app.getVersion(),
-    isPackaged: app.isPackaged,
-    daemon: daemonHost.getStatus(),
-  }))
+  ipcMain.handle(DESKTOP_IPC_CHANNELS.getInfo, () => {
+    const cliTarget = resolveCliInstallTarget()
+    const cliWrapperExists = existsSync(cliTarget.wrapperPath)
+    const bundledCliReady = existsSync(paths.cliScriptPath) && existsSync(paths.mcpCliScriptPath)
+    return {
+      version: app.getVersion(),
+      isPackaged: app.isPackaged,
+      daemon: daemonHost.getStatus(),
+      cliTarget,
+      cliWrapperPath: cliTarget.wrapperPath,
+      cliWrapperExists,
+      cliWrapperInPath: cliTarget.inPath,
+      desktopRuntime: {
+        electronExecPath: process.execPath,
+        cliScriptPath: paths.cliScriptPath,
+        bundledCliReady,
+      },
+    }
+  })
 
   ipcMain.handle(DESKTOP_IPC_CHANNELS.installCli, () =>
     installDesktopCli({
@@ -172,6 +201,46 @@ export async function startDesktopApp(): Promise<void> {
       return shell.openExternal(rawUrl)
     }
     return undefined
+  })
+
+  ipcMain.handle(DESKTOP_IPC_CHANNELS.getWorkspacePrefs, () => readWorkspacePrefs())
+
+  ipcMain.handle(DESKTOP_IPC_CHANNELS.pickWorkspaceDir, async (_event, rawOpts) => {
+    const opts = rawOpts && typeof rawOpts === 'object' ? (rawOpts as { defaultPath?: unknown }) : {}
+    const defaultPath =
+      typeof opts.defaultPath === 'string' && opts.defaultPath.trim() && existsSync(opts.defaultPath.trim())
+        ? opts.defaultPath.trim()
+        : undefined
+    const dialogOptions: ElectronOpenDialogOptions = {
+      title: 'Select DuckMap Workspace Directory',
+      ...(defaultPath ? { defaultPath } : {}),
+      properties: ['openDirectory', 'createDirectory'],
+    }
+    const result = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showOpenDialog(mainWindow, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions)
+    if (result.canceled || !result.filePaths?.[0]) {
+      return { canceled: true }
+    }
+    const checked = validateWorkspaceDir(result.filePaths[0], { requireExists: true })
+    if (!checked.ok) {
+      return { canceled: false, error: checked.error }
+    }
+    return { canceled: false, dir: checked.dir }
+  })
+
+  ipcMain.handle(DESKTOP_IPC_CHANNELS.setWorkspaceDir, async (_event, rawInput) => {
+    const input = rawInput && typeof rawInput === 'object'
+      ? (rawInput as { dir?: unknown; remember?: unknown })
+      : {}
+    if (typeof input.dir !== 'string') {
+      return { ok: false, error: 'Please provide a workspace directory.' }
+    }
+    return saveWorkspacePrefs({
+      dir: input.dir,
+      remember: typeof input.remember === 'boolean' ? input.remember : undefined,
+      createIfMissing: true,
+    })
   })
 
   app.on('before-quit', () => {

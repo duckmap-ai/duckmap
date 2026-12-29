@@ -32,6 +32,7 @@ import {
   startStandaloneDuckMapServer,
   type DuckMapApp,
   type DuckMapExtension,
+  type HostKind,
   type ResolvedWorkDir,
   type SessionComputeMode,
   type SessionResumeResult,
@@ -93,6 +94,8 @@ const DAEMON_PREFIX = '/webgis/_daemon'
 export interface DaemonOptions {
   dataDir?: string
   env?: NodeJS.ProcessEnv
+  /** 宿主运行形态标识（默认 `'mcp'`；Desktop 薄壳传入 `'desktop'`）。 */
+  hostKind?: HostKind
   /** 显式首选端口；`0` 表示随机端口。未传时读取 `DUCKMAP_DAEMON_PORT` / `DUCKMAP_PORT` > 18920..18939 > 0。 */
   port?: number
   maxSessions?: number
@@ -1564,7 +1567,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
   }
 
   const runtime = createStandaloneRuntime({
-    hostKind: 'mcp',
+    hostKind: opts.hostKind ?? 'mcp',
     dataDir,
     workdir: null,
     logger,

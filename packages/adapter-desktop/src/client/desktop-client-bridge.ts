@@ -10,6 +10,8 @@
  * Desktop renderer 桥接辅助（纯浏览器安全，零 Node 依赖）：
  * - 读取 preload 暴露的强类型 `window.duckmapDesktop` API；
  * - 判定并路由外部 http(s) 链接（Electron 走 preload `openExternal`，浏览器降级 `window.open`）；
+ * - 冷启动会话自举（空受控 Daemon 自动创建活跃 Agent 会话，根治 `SESSION_MISMATCH`）；
+ * - 工作目录绑定与首次引导判定；
  * - 构造 `createDesktopClientBridge()` 最小覆盖对象：只声明 hostKind 等静态字段，
  *   不写死 surface / theme / locale / t，避免覆盖 `DuckMapWorkbench` 的实时状态。
  */
@@ -28,18 +30,29 @@ export interface DesktopDaemonStatus {
   restarts: number
 }
 
-export interface DesktopRuntimeInfo {
-  version: string
-  isPackaged: boolean
-  daemon: DesktopDaemonStatus | null
-}
-
 export interface DesktopCliInstallTarget {
   platform: string
   binDir: string
   wrapperPath: string
   inPath: boolean
   pathHint?: string
+}
+
+export interface DesktopCliRuntimeInfo {
+  electronExecPath: string
+  cliScriptPath: string
+  bundledCliReady: boolean
+}
+
+export interface DesktopRuntimeInfo {
+  version: string
+  isPackaged: boolean
+  daemon: DesktopDaemonStatus | null
+  cliTarget?: DesktopCliInstallTarget
+  cliWrapperPath?: string
+  cliWrapperExists?: boolean
+  cliWrapperInPath?: boolean
+  desktopRuntime?: DesktopCliRuntimeInfo
 }
 
 export interface DesktopCliInstallResult {
@@ -55,18 +68,46 @@ export interface DesktopCliUninstallResult {
   path: string
 }
 
+export interface DesktopWorkspacePrefs {
+  version: 1
+  defaultDir: string
+  lastWorkspaceDir: string | null
+  recentWorkspaceDirs: string[]
+  rememberWorkspace: boolean
+  onboardingCompleted: boolean
+  lastWorkspaceDirExists: boolean
+  needsOnboarding: boolean
+}
+
+export interface DesktopPickWorkspaceDirResult {
+  canceled: boolean
+  dir?: string
+  error?: string
+}
+
+export interface DesktopSetWorkspaceDirResult {
+  ok: boolean
+  dir?: string
+  prefs?: DesktopWorkspacePrefs
+  error?: string
+}
+
 /** preload `contextBridge.exposeInMainWorld('duckmapDesktop', ...)` 暴露的窄接口。 */
 export interface DesktopPreloadApi {
   getInfo(): Promise<DesktopRuntimeInfo>
   installCli(): Promise<DesktopCliInstallResult>
   uninstallCli(): Promise<DesktopCliUninstallResult>
   openExternal(url: string): Promise<void | boolean>
+  getWorkspacePrefs(): Promise<DesktopWorkspacePrefs>
+  pickWorkspaceDir(opts?: { defaultPath?: string }): Promise<DesktopPickWorkspaceDirResult>
+  setWorkspaceDir(input: { dir: string; remember?: boolean }): Promise<DesktopSetWorkspaceDirResult>
 }
 
 interface DesktopWindowLike {
   duckmapDesktop?: unknown
   open?: (url: string, target?: string, features?: string) => unknown
   location?: { origin?: string; href?: string }
+  history?: { replaceState?: (data: unknown, unused: string, url?: string | URL | null) => void }
 }
 
 /** 通过类型化读取访问 `window`，不向 Node 全局类型注入 DOM `Window`。 */
@@ -123,6 +164,155 @@ export async function openDesktopExternal(url: string): Promise<boolean> {
     }
   }
   return false
+}
+
+export interface EnsureDesktopSessionOptions {
+  apiBaseUrl?: string
+  initialSessionId?: string
+  label?: string
+  fetchImpl?: typeof fetch
+}
+
+export interface EnsureDesktopSessionResult {
+  sessionId: string
+  managed: boolean
+  created: boolean
+}
+
+/**
+ * 确保 Desktop 渲染端持有合法会话：
+ * - 显式传入 `initialSessionId` 时直接沿用；
+ * - 否则读取 `GET /webgis/sessions`：
+ *   - 非受控模式回退 `'standalone'`；
+ *   - 受控模式且已有 `activeSessionId` 时直接复用；
+ *   - 受控模式且尚无活跃会话（Desktop 冷启动）时自动调用
+ *     `POST /webgis/sessions { action: 'create', role: 'agent', activate: true }`，根治 `SESSION_MISMATCH`。
+ */
+export async function ensureDesktopSession(
+  opts: EnsureDesktopSessionOptions = {},
+): Promise<EnsureDesktopSessionResult> {
+  const explicit = opts.initialSessionId?.trim()
+  if (explicit) {
+    return { sessionId: explicit, managed: true, created: false }
+  }
+  const fetchFn = opts.fetchImpl ?? globalThis.fetch
+  if (typeof fetchFn !== 'function') {
+    return { sessionId: 'standalone', managed: false, created: false }
+  }
+  const apiPrefix = (opts.apiBaseUrl ?? '').replace(/\/$/, '')
+  try {
+    const listRes = await fetchFn(`${apiPrefix}/webgis/sessions`, { cache: 'no-store' })
+    if (!listRes.ok) {
+      return { sessionId: 'standalone', managed: false, created: false }
+    }
+    const listData = (await listRes.json()) as {
+      ok?: boolean
+      managed?: boolean
+      activeSessionId?: string | null
+    }
+    if (!listData?.ok) {
+      return { sessionId: 'standalone', managed: false, created: false }
+    }
+    if (!listData.managed) {
+      return { sessionId: 'standalone', managed: false, created: false }
+    }
+    if (typeof listData.activeSessionId === 'string' && listData.activeSessionId.trim()) {
+      return { sessionId: listData.activeSessionId.trim(), managed: true, created: false }
+    }
+
+    const createRes = await fetchFn(`${apiPrefix}/webgis/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'create',
+        role: 'agent',
+        activate: true,
+        label: opts.label ?? 'Desktop',
+      }),
+    })
+    if (!createRes.ok) {
+      return { sessionId: 'standalone', managed: true, created: false }
+    }
+    const createData = (await createRes.json()) as {
+      ok?: boolean
+      activeSessionId?: string | null
+      session?: { id?: string } | null
+    }
+    const createdId = createData?.session?.id?.trim() || createData?.activeSessionId?.trim()
+    if (createdId) {
+      return { sessionId: createdId, managed: true, created: true }
+    }
+    return { sessionId: 'standalone', managed: true, created: false }
+  } catch {
+    return { sessionId: 'standalone', managed: false, created: false }
+  }
+}
+
+export interface BindDesktopWorkdirOptions {
+  apiBaseUrl?: string
+  sessionId: string
+  dir: string
+  fetchImpl?: typeof fetch
+}
+
+export interface BindDesktopWorkdirResult {
+  ok: boolean
+  workDir?: string
+  error?: string
+}
+
+/** 调用 `POST /webgis/workspace-maps { action: 'bind_workdir', dir }` 绑定会话工作目录。 */
+export async function bindDesktopSessionWorkdir(
+  opts: BindDesktopWorkdirOptions,
+): Promise<BindDesktopWorkdirResult> {
+  const dir = opts.dir.trim()
+  if (!dir) return { ok: false, error: 'Workspace directory is empty.' }
+  const fetchFn = opts.fetchImpl ?? globalThis.fetch
+  if (typeof fetchFn !== 'function') {
+    return { ok: false, error: 'Fetch API is unavailable.' }
+  }
+  const apiPrefix = (opts.apiBaseUrl ?? '').replace(/\/$/, '')
+  const query = opts.sessionId.trim() ? `?session=${encodeURIComponent(opts.sessionId.trim())}` : ''
+  try {
+    const res = await fetchFn(`${apiPrefix}/webgis/workspace-maps${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'bind_workdir', dir }),
+    })
+    const payload = (await res.json().catch(() => null)) as {
+      ok?: boolean
+      workDir?: string
+      error?: string
+      message?: string
+    } | null
+    if (!res.ok || !payload?.ok) {
+      return {
+        ok: false,
+        error: payload?.error || payload?.message || `Failed to bind workspace directory (HTTP ${res.status}).`,
+      }
+    }
+    return { ok: true, workDir: payload.workDir ?? dir }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+/** 判定 Desktop 启动时是否需要弹出工作目录轻引导弹窗。 */
+export function shouldShowWorkspaceOnboarding(opts: {
+  sessionCwd?: string
+  prefs: DesktopWorkspacePrefs | null
+}): boolean {
+  if (opts.sessionCwd?.trim()) return false
+  if (!opts.prefs) return false
+  return (
+    opts.prefs.needsOnboarding
+    || !opts.prefs.onboardingCompleted
+    || !opts.prefs.lastWorkspaceDir
+    || !opts.prefs.lastWorkspaceDirExists
+  )
 }
 
 export interface CreateDesktopClientBridgeOptions {
