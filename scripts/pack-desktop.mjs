@@ -43,10 +43,23 @@ function readJson(p) {
 }
 
 function findEsbuild() {
-  const candidates = [
-    join(ROOT, 'node_modules/.bin/esbuild'),
-    join(ROOT, 'node_modules/.pnpm/node_modules/.bin/esbuild'),
+  const names = process.platform === 'win32'
+    ? ['esbuild.exe', 'esbuild.cmd', 'esbuild']
+    : ['esbuild']
+  const dirs = [
+    join(ROOT, 'node_modules/.bin'),
+    join(ROOT, 'node_modules/.pnpm/node_modules/.bin'),
   ]
+  const candidates = []
+  if (process.platform === 'win32') {
+    candidates.push(
+      join(ROOT, 'node_modules/.pnpm/node_modules/@esbuild', `win32-${process.arch}`, 'esbuild.exe'),
+      join(ROOT, 'node_modules/@esbuild', `win32-${process.arch}`, 'esbuild.exe'),
+    )
+  }
+  for (const dir of dirs) {
+    for (const name of names) candidates.push(join(dir, name))
+  }
   for (const c of candidates) {
     if (existsSync(c)) return c
   }
@@ -86,7 +99,8 @@ function runEsbuild(esbuildBin, { entry, outfile, format = 'esm', externals = []
     ...externals.map((pkg) => `--external:${pkg}`),
   ]
   if (banner) args.push(`--banner:js=${banner}`)
-  execFileSync(esbuildBin, args, { cwd: ROOT, stdio: 'inherit' })
+  const useShell = process.platform === 'win32' && /\.cmd$/i.test(esbuildBin)
+  execFileSync(esbuildBin, args, { cwd: ROOT, stdio: 'inherit', shell: useShell })
 }
 
 function main() {
