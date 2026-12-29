@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./agent-status": {
+      "types": "./dist/agent-status.d.ts",
+      "default": "./dist/agent-status.js"
+    },
     "./basemaps": {
       "types": "./dist/basemaps.d.ts",
       "default": "./dist/basemaps.js"

@@ -167,6 +167,10 @@ export interface DaemonAttachRequest {
   host?: string
   hostSessionId?: string
   clientName?: string
+  /** 调用方客户端版本号（向后兼容可选字段，供 Agent 接入状态聚合展示）。 */
+  clientVersion?: string
+  /** 调用方传输通道类型（向后兼容可选字段：'mcp' | 'cli'）。 */
+  transport?: 'mcp' | 'cli'
   cwd?: string | null
   label?: string
   leaseId?: string

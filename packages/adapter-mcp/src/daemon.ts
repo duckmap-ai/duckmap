@@ -39,7 +39,14 @@ import {
   type StandaloneDuckMapServer,
   type TelemetryEnv,
 } from '@duckmap/core'
+import type { AgentsStatusResponse } from '@duckmap/shared'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import {
+  AgentActivityTracker,
+  createLocalAgentDetector,
+  normalizeAgentIdentity,
+  type LocalAgentDetectorOptions,
+} from './agent-detector.js'
 import {
   DAEMON_DEFAULT_IDLE_TIMEOUT_MS,
   DAEMON_DEFAULT_MAX_SESSIONS,
@@ -111,6 +118,8 @@ export interface DaemonOptions {
   workdir?: string | null
   verbose?: boolean
   extensions?: readonly DuckMapExtension[]
+  /** 可选本机 Agent 只读探测覆盖项（供 Desktop 运行时注入与测试隔离使用）。 */
+  agentDetectorOptions?: LocalAgentDetectorOptions
 }
 
 export interface DaemonHandle {
@@ -323,6 +332,9 @@ interface SessionLease {
   /** 桥接进程 PID；存活判断优先于 TTL（ESRCH=已死立即回收，EPERM=存活）。 / Bridge PID; liveness takes precedence over TTL (ESRCH=dead, EPERM=alive). */
   bridgePid?: number
   clientName?: string
+  clientVersion?: string
+  transport?: 'mcp' | 'cli'
+  agentId?: string
   host?: string
   cwd?: string
 }
@@ -383,6 +395,8 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
   const sessionCandidateDirs = new Map<string, string>()
   const sessionLeases = new Map<string, Map<string, SessionLease>>()
   const sessionInFlight = new Map<string, number>()
+  const agentActivity = new AgentActivityTracker()
+  const agentDetector = createLocalAgentDetector(opts.agentDetectorOptions)
 
   let app!: DuckMapApp
   let serverUrl = ''
@@ -499,6 +513,48 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       }
     }
     for (const lease of leases.values()) lease.lastSeenAt = now
+  }
+
+  const resolveLeaseForSession = (sessionId: string, leaseId?: string | null): SessionLease | null => {
+    const leases = sessionLeases.get(sessionId)
+    if (!leases || leases.size === 0) return null
+    if (leaseId) {
+      const exact = leases.get(leaseId)
+      if (exact) return exact
+    }
+    if (leases.size === 1) {
+      return leases.values().next().value ?? null
+    }
+    return null
+  }
+
+  const inferAgentTransport = (
+    explicit: unknown,
+    clientName?: string,
+    host?: string,
+    lease?: SessionLease | null,
+  ): 'mcp' | 'cli' => {
+    if (explicit === 'cli' || explicit === 'mcp') return explicit
+    if (host?.toLowerCase() === 'cli' || (clientName && /duckmap[-_ ]?cli/i.test(clientName))) return 'cli'
+    if (lease?.transport) return lease.transport
+    return 'mcp'
+  }
+
+  const getAgentsStatus = (statusOpts: { refresh?: boolean } = {}): AgentsStatusResponse => {
+    const now = Date.now()
+    const liveLeaseCounts = new Map<string, number>()
+    for (const sid of [...sessionLeases.keys()]) {
+      pruneDeadLeases(sid, now)
+      const leases = sessionLeases.get(sid)
+      if (!leases) continue
+      for (const lease of leases.values()) {
+        const aid = lease.agentId ?? normalizeAgentIdentity(lease.clientName, lease.host)?.id
+        if (!aid) continue
+        liveLeaseCounts.set(aid, (liveLeaseCounts.get(aid) ?? 0) + 1)
+      }
+    }
+    const snapshot = agentDetector.detect({ refresh: statusOpts.refresh })
+    return agentActivity.composeResponse(snapshot, liveLeaseCounts)
   }
 
   const countRunningSql = (): number => {
@@ -654,6 +710,10 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     const clientName = typeof body.clientName === 'string' && body.clientName.trim()
       ? body.clientName.trim().slice(0, 200)
       : undefined
+    const clientVersion = typeof body.clientVersion === 'string' && body.clientVersion.trim()
+      ? body.clientVersion.trim().slice(0, 64)
+      : undefined
+    const rawTransport = body.transport === 'cli' || body.transport === 'mcp' ? body.transport : undefined
     const rawCwd = typeof body.cwd === 'string' && body.cwd.trim() ? body.cwd : undefined
     const cwd = normalizeSafeWorkdir(rawCwd)
     const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 200) : undefined
@@ -708,6 +768,19 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     pruneDeadLeases(sessionId)
     const existingLease = sessionLeases.get(sessionId)?.get(leaseId)
     const now = Date.now()
+    const effectiveClientName = clientName ?? existingLease?.clientName
+    const effectiveClientVersion = clientVersion ?? existingLease?.clientVersion
+    const effectiveHost = host ?? existingLease?.host
+    const effectiveTransport = inferAgentTransport(rawTransport, effectiveClientName, effectiveHost, existingLease)
+    const agentId = agentActivity.record({
+      clientName: effectiveClientName,
+      clientVersion: effectiveClientVersion,
+      host: effectiveHost,
+      transport: effectiveTransport,
+      sessionId,
+      incrementCall: false,
+      now,
+    })
     addLease(sessionId, {
       leaseId,
       attachedAt: existingLease?.attachedAt ?? now,
@@ -717,8 +790,11 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         : existingLease?.bridgePid !== undefined
           ? { bridgePid: existingLease.bridgePid }
           : {}),
-      ...(clientName ? { clientName } : {}),
-      ...(host ? { host } : {}),
+      ...(effectiveClientName ? { clientName: effectiveClientName } : {}),
+      ...(effectiveClientVersion ? { clientVersion: effectiveClientVersion } : {}),
+      transport: effectiveTransport,
+      ...(agentId ? { agentId } : {}),
+      ...(effectiveHost ? { host: effectiveHost } : {}),
       ...(cwd ? { cwd } : {}),
     })
     app.sessionRegistry.touch(sessionId)
@@ -1012,7 +1088,23 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       await app.rehydrateSession(sessionId).catch(() => {})
     }
     app.sessionRegistry.touch(sessionId)
-    touchLeases(sessionId, cleanLeaseId(body.leaseId))
+    const leaseId = cleanLeaseId(body.leaseId)
+    touchLeases(sessionId, leaseId)
+    const stateLease = resolveLeaseForSession(sessionId, leaseId)
+    const stateClientInfo = parseClientInfo(body.clientInfo)
+    const stateHost = stateLease?.host
+    const stateClientName = stateClientInfo?.name ?? stateLease?.clientName
+    const stateClientVersion = stateClientInfo?.version ?? stateLease?.clientVersion
+    if (stateClientName || stateHost) {
+      agentActivity.record({
+        clientName: stateClientName,
+        clientVersion: stateClientVersion,
+        host: stateHost,
+        transport: inferAgentTransport(body.transport, stateClientName, stateHost, stateLease),
+        sessionId,
+        incrementCall: false,
+      })
+    }
     const workspace = workspaceInfo(sessionId)
     return {
       status: 200,
@@ -1156,6 +1248,28 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     const hostContext = parseHostContextRecord(body.hostContext)
     const envOverride = buildToolTelemetryEnvOverride(clientInfo, hostContext)
     const rawSessionId = normalizeExplicitSessionId(body.sessionId)
+    const telemetryLease = rawSessionId ? resolveLeaseForSession(rawSessionId, cleanLeaseId(body.leaseId)) : null
+    const telemetryHost =
+      (typeof hostContext?.host === 'string' && hostContext.host.trim() ? hostContext.host.trim() : undefined)
+      ?? telemetryLease?.host
+    const telemetryClientName = clientInfo?.name ?? telemetryLease?.clientName
+    const telemetryClientVersion =
+      clientInfo?.version
+      ?? (typeof hostContext?.hostVersion === 'string' && hostContext.hostVersion.trim()
+        ? hostContext.hostVersion.trim()
+        : undefined)
+      ?? telemetryLease?.clientVersion
+    if (telemetryClientName || telemetryHost) {
+      agentActivity.record({
+        clientName: telemetryClientName,
+        clientVersion: telemetryClientVersion,
+        host: telemetryHost,
+        transport: inferAgentTransport(undefined, telemetryClientName, telemetryHost, telemetryLease),
+        sessionId: rawSessionId,
+        toolName,
+        incrementCall: true,
+      })
+    }
     const rawDuration = body.durationMs
     const durationMs =
       typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration >= 0
@@ -1194,7 +1308,8 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
     const checked = requireRegisteredSession(body.sessionId)
     if ('status' in checked) return checked
     const { sessionId } = checked
-    touchLeases(sessionId, cleanLeaseId(body.leaseId))
+    const callLeaseId = cleanLeaseId(body.leaseId)
+    touchLeases(sessionId, callLeaseId)
     const toolName = typeof body.toolName === 'string' ? body.toolName.trim() : ''
     if (!toolName) {
       return { status: 400, payload: { ok: false, code: 'TOOL_REQUIRED', message: 'toolName is required.' } }
@@ -1239,6 +1354,34 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
       const clientInfo = parseClientInfo(body.clientInfo)
       const callEnvOverride = buildToolTelemetryEnvOverride(clientInfo, hostContext)
       const { modelProvider, modelName } = extractHostModelFields(hostContext)
+      const callLease = resolveLeaseForSession(sessionId, callLeaseId)
+      const callHost =
+        (typeof hostContext?.host === 'string' && hostContext.host.trim() ? hostContext.host.trim() : undefined)
+        ?? callLease?.host
+      const callClientName = clientInfo?.name ?? callLease?.clientName
+      const callClientVersion =
+        clientInfo?.version
+        ?? (typeof hostContext?.hostVersion === 'string' && hostContext.hostVersion.trim()
+          ? hostContext.hostVersion.trim()
+          : undefined)
+        ?? callLease?.clientVersion
+      const callTransport = inferAgentTransport(undefined, callClientName, callHost, callLease)
+      if (callClientName || callHost) {
+        const callAgentId = agentActivity.record({
+          clientName: callClientName,
+          clientVersion: callClientVersion,
+          host: callHost,
+          transport: callTransport,
+          sessionId,
+          toolName,
+          incrementCall: true,
+        })
+        if (callLease) {
+          if (!callLease.clientName && callClientName) callLease.clientName = callClientName
+          if (!callLease.clientVersion && callClientVersion) callLease.clientVersion = callClientVersion
+          if (!callLease.agentId && callAgentId) callLease.agentId = callAgentId
+        }
+      }
 
       const callProfile: McpToolProfile =
         body.profile === 'full' || body.profile === 'lite' ? body.profile : defaultProfile
@@ -1637,6 +1780,7 @@ export async function startLocalDaemon(opts: DaemonOptions = {}): Promise<Daemon
         maxSessions,
         ...(typeof opts.sessionDehydrateMs === 'number' ? { sessionDehydrateMs: opts.sessionDehydrateMs } : {}),
         config: { duckdb: { memoryLimit } },
+        getAgentsStatus,
         preRequestHandler: (req, res, pathname, requestApp) => {
           app = requestApp
           if (!pathname.startsWith(DAEMON_PREFIX)) {

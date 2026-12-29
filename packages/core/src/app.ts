@@ -23,6 +23,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   AMAP_VEC_TILES,
   emptyBasemapSchemesState,
+  type AgentsStatusResponse,
   type BasemapSchemesState,
   type CustomMapService,
 } from '@duckmap/shared'
@@ -286,6 +287,11 @@ export interface CreateDuckMapAppOptions {
   assetDirs?: readonly string[]
   /** 后台孤儿内存表定时扫描间隔（毫秒；默认 5 分钟；传 0 关闭后台定时扫描但仍支持手动调用 sweepOrphanTables）。 */
   orphanGcIntervalMs?: number
+  /**
+   * 可选本机 Agent 状态与连接统计提供器（供 `GET /webgis/agents/status[?refresh=1]` 使用）。
+   * 未注入时（例如嵌入式宿主）返回 `{ ok: true, supported: false, ..., agents: [], cli: null }`，零探测零泄露。
+   */
+  getAgentsStatus?: (opts: { refresh?: boolean }) => Promise<AgentsStatusResponse> | AgentsStatusResponse
 }
 
 export interface DuckMapHealthSnapshot {
@@ -371,6 +377,7 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
   const startedAt = Date.now()
   const instanceId = `proc-${process.pid}-${randomBytes(4).toString('hex')}`
   const strictSessionId = opts.strictSessionId?.trim() || undefined
+  const getAgentsStatus = opts.getAgentsStatus
   const sessionRegistry = new SessionRegistry({
     ...(strictSessionId ? { primarySessionId: strictSessionId } : {}),
     ...(opts.sessionWhitelist === true ? { enforceWhitelist: true } : {}),
@@ -2447,6 +2454,41 @@ export function createDuckMapApp(opts: CreateDuckMapAppOptions = {}): DuckMapApp
       STATIC_ASSET_PATHS.has(pathname)
       || isTokenStaticRead
       || pathname === '/webgis/status'
+      || pathname === '/webgis/agents/status'
+
+    if (pathname === '/webgis/agents/status') {
+      if (reqMethod !== 'GET') {
+        jsonError(res, 405, 'method not allowed', 'METHOD_NOT_ALLOWED')
+        return
+      }
+      if (!getAgentsStatus) {
+        const unsupported: AgentsStatusResponse = {
+          ok: true,
+          supported: false,
+          cachedAt: Date.now(),
+          summary: {
+            connectedCount: 0,
+            onlineCount: 0,
+            installedOnlyCount: 0,
+            notDetectedCount: 0,
+            totalCalls: 0,
+          },
+          cli: null,
+          agents: [],
+        }
+        json(res, unsupported)
+        return
+      }
+      const refreshRaw = url.searchParams.get('refresh')?.trim().toLowerCase()
+      const refresh = refreshRaw === '1' || refreshRaw === 'true'
+      try {
+        const payload = await getAgentsStatus({ refresh })
+        json(res, payload)
+      } catch (err) {
+        jsonError(res, 500, err instanceof Error ? err.message : String(err))
+      }
+      return
+    }
 
     if (sessionRegistry.enabled && !isSessionExempt) {
       if (!sessionId) {

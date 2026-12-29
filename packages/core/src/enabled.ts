@@ -81,6 +81,7 @@ export const ENABLED_ALLOWLIST: ReadonlySet<string> = new Set([
   '/webgis/plugin-config',
   '/webgis/render-config',
   '/webgis/status',
+  '/webgis/agents/status',
   '/webgis/messages',
   '/webgis/messages/ack',
   '/webgis/messages/clear',
