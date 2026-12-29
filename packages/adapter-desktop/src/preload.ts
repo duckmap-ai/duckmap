@@ -19,6 +19,9 @@ export const DESKTOP_IPC_CHANNELS = {
   getWorkspacePrefs: 'duckmap:desktop:get-workspace-prefs',
   pickWorkspaceDir: 'duckmap:desktop:pick-workspace-dir',
   setWorkspaceDir: 'duckmap:desktop:set-workspace-dir',
+  getChromeState: 'duckmap:desktop:get-chrome-state',
+  setChromeTheme: 'duckmap:desktop:set-chrome-theme',
+  chromeStateEvent: 'duckmap:desktop:chrome-state',
 } as const
 
 export function createDesktopPreloadApi(ipcRenderer: ElectronModule['ipcRenderer']) {
@@ -32,6 +35,17 @@ export function createDesktopPreloadApi(ipcRenderer: ElectronModule['ipcRenderer
       ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.pickWorkspaceDir, opts),
     setWorkspaceDir: (input: { dir: string; remember?: boolean }) =>
       ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.setWorkspaceDir, input),
+    getChromeState: () => ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.getChromeState),
+    setChromeTheme: (theme: 'dark' | 'light') =>
+      ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.setChromeTheme, theme),
+    onChromeStateChange: (listener: (state: unknown) => void): (() => void) => {
+      if (typeof ipcRenderer.on !== 'function') return () => {}
+      const handler = (_event: unknown, payload: unknown) => listener(payload)
+      ipcRenderer.on(DESKTOP_IPC_CHANNELS.chromeStateEvent, handler)
+      return () => {
+        ipcRenderer.removeListener?.(DESKTOP_IPC_CHANNELS.chromeStateEvent, handler)
+      }
+    },
   }
 }
 

@@ -3294,7 +3294,7 @@ export function MapView({
           role="alert"
           style={{
             position: 'absolute',
-            top: 12,
+            top: 'var(--dm-hud-top, 12px)',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 48,
@@ -3886,7 +3886,7 @@ export function MapView({
           role="alert"
           style={{
             position: 'absolute',
-            top: 14,
+            top: 'var(--dm-hud-top, 14px)',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 80,

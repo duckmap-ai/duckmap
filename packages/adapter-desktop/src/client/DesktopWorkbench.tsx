@@ -25,7 +25,9 @@ import {
   getDesktopPreloadApi,
   isExternalHttpUrl,
   openDesktopExternal,
+  resolveRendererChromeMode,
   shouldShowWorkspaceOnboarding,
+  type DesktopChromeState,
   type DesktopRuntimeInfo,
   type DesktopWorkspacePrefs,
 } from './desktop-client-bridge.js'
@@ -55,6 +57,7 @@ export function DesktopWorkbench({
   const [activeWorkdir, setActiveWorkdir] = useState<string | undefined>(() => sessionCwd?.trim() || undefined)
   const [prefs, setPrefs] = useState<DesktopWorkspacePrefs | null>(null)
   const [desktopInfo, setDesktopInfo] = useState<DesktopRuntimeInfo | null>(null)
+  const [chromeState, setChromeState] = useState<DesktopChromeState | null>(null)
   const [selectedDir, setSelectedDir] = useState<string>('')
   const [rememberWorkspace, setRememberWorkspace] = useState<boolean>(true)
   const [missingPreviousDir, setMissingPreviousDir] = useState<string | null>(null)
@@ -91,7 +94,10 @@ export function DesktopWorkbench({
       const sid = sessionResult.sessionId
       setResolvedSessionId(sid)
       setPrefs(loadedPrefs)
-      if (loadedInfo) setDesktopInfo(loadedInfo)
+      if (loadedInfo) {
+        setDesktopInfo(loadedInfo)
+        if (loadedInfo.chrome) setChromeState(loadedInfo.chrome)
+      }
 
       if (sessionResult.managed && sid !== 'standalone' && typeof window !== 'undefined') {
         try {
@@ -238,6 +244,52 @@ export function DesktopWorkbench({
     }
   }, [apiBaseUrl, effectiveSessionId, rememberWorkspace, selectedDir])
 
+  useEffect(() => {
+    const preload = getDesktopPreloadApi()
+    if (!preload || typeof preload.onChromeStateChange !== 'function') return
+    return preload.onChromeStateChange((next) => {
+      if (next && typeof next === 'object') {
+        setChromeState(next)
+      }
+    })
+  }, [])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const preload = getDesktopPreloadApi()
+    if (!preload || typeof preload.setChromeTheme !== 'function') return
+    const sync = () => {
+      const attr = document.documentElement.getAttribute('data-duckmap-theme')
+      const theme: 'dark' | 'light' = attr === 'light' ? 'light' : 'dark'
+      void preload.setChromeTheme?.(theme)
+    }
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-duckmap-theme'],
+    })
+    return () => observer.disconnect()
+  }, [])
+
+  const desktopChrome = useMemo<DuckMapWorkbenchProps['desktopChrome']>(() => {
+    const search = typeof window !== 'undefined' ? window.location?.search : ''
+    const mode = resolveRendererChromeMode(chromeState, search)
+    const fallbackPlatform =
+      desktopInfo?.cliTarget?.platform
+      ?? (typeof navigator !== 'undefined' && /win/i.test(navigator.userAgent)
+        ? 'win32'
+        : typeof navigator !== 'undefined' && /linux/i.test(navigator.userAgent)
+          ? 'linux'
+          : 'darwin')
+    return {
+      mode,
+      platform: chromeState?.platform ?? fallbackPlatform,
+      isFullscreen: Boolean(chromeState?.isFullscreen),
+      compactBrand: true,
+    }
+  }, [chromeState, desktopInfo?.cliTarget?.platform])
+
   const desktopCliOverride = useMemo<DuckMapWorkbenchProps['desktopCliOverride']>(() => {
     if (!desktopInfo) return null
     return {
@@ -336,6 +388,7 @@ export function DesktopWorkbench({
       initialLocale={initialLocale}
       initialTheme={initialTheme}
       showTopBar={showTopBar}
+      desktopChrome={desktopChrome}
       desktopCliOverride={desktopCliOverride}
       onSwitchWorkspace={handleSwitchWorkspace}
       onInstallDesktopCli={handleInstallDesktopCli}

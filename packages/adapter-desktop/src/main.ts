@@ -22,9 +22,12 @@ import {
   DESKTOP_WINDOW_DEFAULT_WIDTH,
   DESKTOP_WINDOW_MIN_HEIGHT,
   DESKTOP_WINDOW_MIN_WIDTH,
+  buildDesktopWindowChromeOptions,
   extractSupportedProjectPath,
+  getDesktopTitleBarOverlayColors,
   isAllowedWorkbenchUrl,
   resolveCliInstallTarget,
+  resolveDesktopChromeMode,
 } from './constants.js'
 import { installDesktopCli, uninstallDesktopCli } from './cli-installer.js'
 import { DesktopDaemonHost } from './daemon-host.js'
@@ -78,10 +81,23 @@ export async function startDesktopApp(): Promise<void> {
   }
 
   const paths = resolvePackagedPaths()
+  const chromeMode = resolveDesktopChromeMode()
   let mainWindow: ElectronBrowserWindow | null = null
   let tray: ElectronTray | null = null
   let quitting = false
   let pendingProjectFile: string | null = extractSupportedProjectPath(process.argv)
+
+  const getChromeState = () => ({
+    mode: chromeMode,
+    platform: process.platform,
+    isFullscreen: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen?.()),
+  })
+
+  const emitChromeState = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send?.(DESKTOP_IPC_CHANNELS.chromeStateEvent, getChromeState())
+    }
+  }
 
   const daemonHost = new DesktopDaemonHost({
     expectedVersion: app.getVersion(),
@@ -110,12 +126,19 @@ export async function startDesktopApp(): Promise<void> {
       return
     }
 
+    const chromeOptions = buildDesktopWindowChromeOptions({
+      platform: process.platform,
+      mode: chromeMode,
+      theme: 'dark',
+    })
+
     const win = new BrowserWindow({
       width: DESKTOP_WINDOW_DEFAULT_WIDTH,
       height: DESKTOP_WINDOW_DEFAULT_HEIGHT,
       minWidth: DESKTOP_WINDOW_MIN_WIDTH,
       minHeight: DESKTOP_WINDOW_MIN_HEIGHT,
       title: DESKTOP_APP_NAME,
+      ...chromeOptions,
       webPreferences: {
         preload: paths.preloadPath,
         nodeIntegration: false,
@@ -124,6 +147,9 @@ export async function startDesktopApp(): Promise<void> {
         webSecurity: true,
       },
     })
+
+    win.on('enter-full-screen', () => emitChromeState())
+    win.on('leave-full-screen', () => emitChromeState())
 
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (!isAllowedWorkbenchUrl(url, status.port)) {
@@ -184,7 +210,24 @@ export async function startDesktopApp(): Promise<void> {
         cliScriptPath: paths.cliScriptPath,
         bundledCliReady,
       },
+      chrome: getChromeState(),
     }
+  })
+
+  ipcMain.handle(DESKTOP_IPC_CHANNELS.getChromeState, () => getChromeState())
+
+  ipcMain.handle(DESKTOP_IPC_CHANNELS.setChromeTheme, (_event, rawTheme) => {
+    const theme = rawTheme === 'light' ? 'light' : 'dark'
+    if (
+      chromeMode !== 'native'
+      && process.platform !== 'darwin'
+      && mainWindow
+      && !mainWindow.isDestroyed()
+      && typeof mainWindow.setTitleBarOverlay === 'function'
+    ) {
+      mainWindow.setTitleBarOverlay(getDesktopTitleBarOverlayColors(theme, chromeMode))
+    }
+    return { ok: true, theme }
   })
 
   ipcMain.handle(DESKTOP_IPC_CHANNELS.installCli, () =>

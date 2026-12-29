@@ -14,13 +14,16 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   buildCliWrapperContent,
+  buildDesktopWindowChromeOptions,
   createDesktopPreloadApi,
   DESKTOP_IPC_CHANNELS,
   DesktopDaemonHost,
   extractSupportedProjectPath,
+  getDesktopTitleBarOverlayColors,
   installDesktopCli,
   isAllowedWorkbenchUrl,
   resolveCliInstallTarget,
+  resolveDesktopChromeMode,
   uninstallDesktopCli,
 } from '../dist/index.js'
 
@@ -333,4 +336,63 @@ test('pack-desktop.mjs uses esbuild JS API (no execFileSync), compiles preload.c
   } finally {
     rmSync(tmpStage, { recursive: true, force: true })
   }
+})
+
+test('resolveDesktopChromeMode and buildDesktopWindowChromeOptions support isolated rollback modes', () => {
+  assert.equal(resolveDesktopChromeMode({}), 'islands')
+  assert.equal(resolveDesktopChromeMode({ DUCKMAP_DESKTOP_CHROME: 'unified' }), 'unified')
+  assert.equal(resolveDesktopChromeMode({ DUCKMAP_DESKTOP_CHROME: 'native' }), 'native')
+  assert.equal(resolveDesktopChromeMode({ DUCKMAP_DESKTOP_CHROME: 'NATIVE' }), 'native')
+  assert.equal(resolveDesktopChromeMode({ DUCKMAP_DESKTOP_CHROME: 'unknown' }), 'islands')
+
+  const macIslands = buildDesktopWindowChromeOptions({ platform: 'darwin', mode: 'islands', theme: 'dark' })
+  assert.equal(macIslands.titleBarStyle, 'hiddenInset')
+  assert.deepEqual(macIslands.trafficLightPosition, { x: 23, y: 23 })
+  assert.equal(macIslands.backgroundColor, '#050607')
+
+  const macUnified = buildDesktopWindowChromeOptions({ platform: 'darwin', mode: 'unified', theme: 'light' })
+  assert.equal(macUnified.titleBarStyle, 'hiddenInset')
+  assert.deepEqual(macUnified.trafficLightPosition, { x: 14, y: 16 })
+  assert.equal(macUnified.backgroundColor, '#f4f6f9')
+
+  const macNative = buildDesktopWindowChromeOptions({ platform: 'darwin', mode: 'native', theme: 'dark' })
+  assert.equal(macNative.titleBarStyle, undefined)
+  assert.equal(macNative.trafficLightPosition, undefined)
+
+  const winIslands = buildDesktopWindowChromeOptions({ platform: 'win32', mode: 'islands', theme: 'dark' })
+  assert.equal(winIslands.titleBarStyle, 'hidden')
+  assert.equal(winIslands.autoHideMenuBar, true)
+  assert.deepEqual(winIslands.titleBarOverlay, getDesktopTitleBarOverlayColors('dark', 'islands'))
+
+  const linuxUnified = buildDesktopWindowChromeOptions({ platform: 'linux', mode: 'unified', theme: 'light' })
+  assert.equal(linuxUnified.titleBarStyle, 'hidden')
+  assert.deepEqual(linuxUnified.titleBarOverlay, getDesktopTitleBarOverlayColors('light', 'unified'))
+})
+
+test('createDesktopPreloadApi wires chrome IPC channels and listener cleanup', async () => {
+  const calls = []
+  const listeners = new Map()
+  const ipcRenderer = {
+    invoke: async (channel, ...args) => {
+      calls.push([channel, ...args])
+      return { ok: true }
+    },
+    on: (channel, listener) => listeners.set(channel, listener),
+    removeListener: (channel, listener) => {
+      if (listeners.get(channel) === listener) listeners.delete(channel)
+    },
+  }
+  const api = createDesktopPreloadApi(ipcRenderer)
+  await api.getChromeState()
+  await api.setChromeTheme('light')
+  assert.deepEqual(calls, [
+    [DESKTOP_IPC_CHANNELS.getChromeState],
+    [DESKTOP_IPC_CHANNELS.setChromeTheme, 'light'],
+  ])
+  const seen = []
+  const off = api.onChromeStateChange((payload) => seen.push(payload))
+  listeners.get(DESKTOP_IPC_CHANNELS.chromeStateEvent)?.({}, { mode: 'islands', platform: 'darwin', isFullscreen: true })
+  assert.deepEqual(seen, [{ mode: 'islands', platform: 'darwin', isFullscreen: true }])
+  off()
+  assert.equal(listeners.has(DESKTOP_IPC_CHANNELS.chromeStateEvent), false)
 })

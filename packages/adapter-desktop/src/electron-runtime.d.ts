@@ -22,12 +22,21 @@ export interface ElectronBrowserWindow {
   show(): void
   hide(): void
   focus(): void
+  minimize?(): void
+  maximize?(): void
+  unmaximize?(): void
+  isMaximized?(): boolean
+  isFullScreen?(): boolean
   isMinimized(): boolean
   restore(): void
+  close?(): void
   isDestroyed(): boolean
+  setTitleBarOverlay?(options: { color: string; symbolColor: string; height?: number }): void
   on(event: 'close', listener: (event: { preventDefault(): void }) => void): void
   on(event: 'closed', listener: () => void): void
+  on(event: 'enter-full-screen' | 'leave-full-screen', listener: () => void): void
   webContents: {
+    send?(channel: string, ...args: unknown[]): void
     setWindowOpenHandler(handler: (details: { url: string }) => { action: 'allow' | 'deny' }): void
     on(event: 'will-navigate', listener: (event: { preventDefault(): void }, url: string) => void): void
   }
@@ -106,6 +115,11 @@ export interface ElectronModule {
     minWidth?: number
     minHeight?: number
     title?: string
+    backgroundColor?: string
+    titleBarStyle?: 'default' | 'hidden' | 'hiddenInset' | 'customButtonsOnHover'
+    trafficLightPosition?: { x: number; y: number }
+    titleBarOverlay?: { color: string; symbolColor: string; height?: number } | boolean
+    autoHideMenuBar?: boolean
     webPreferences?: ElectronWebPreferences
   }) => ElectronBrowserWindow
   Tray: new (iconPath: string) => ElectronTray
@@ -126,6 +140,8 @@ export interface ElectronModule {
   }
   ipcRenderer: {
     invoke(channel: string, ...args: unknown[]): Promise<unknown>
+    on?(channel: string, listener: (_event: unknown, ...args: unknown[]) => void): void
+    removeListener?(channel: string, listener: (_event: unknown, ...args: unknown[]) => void): void
   }
 }
 

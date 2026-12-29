@@ -45,7 +45,12 @@ import { WebgisConfigCard } from '../WebgisConfigCard.js'
 import { CliAiDialog, type DesktopCliInstallOutcome } from '../CliAiDialog.js'
 import { CliAiMenuIcon } from '../icons/TopbarIcons.js'
 import styles from '../webgis.module.css'
-import { WorkbenchTopbarSlotProvider, WorkbenchTopbarSlotTarget, WorkbenchTutorSlotTarget } from './topbar-slot.js'
+import {
+  WorkbenchDocSlotTarget,
+  WorkbenchTopbarSlotProvider,
+  WorkbenchTopbarSlotTarget,
+  WorkbenchTutorSlotTarget,
+} from './topbar-slot.js'
 
 let esmChunksRegistered = false
 
@@ -62,6 +67,14 @@ export function registerStandaloneChunkImporters(): void {
   registerChunkImporter('dash', () => import('../chunks/dash.js') as Promise<Record<string, unknown>>)
 }
 
+/** Desktop 壳传入的可选窗口外观配置（支持 `DUCKMAP_DESKTOP_CHROME=islands|unified|native` 切换回退）。 */
+export interface DesktopChromeConfig {
+  mode: 'islands' | 'unified' | 'native'
+  platform: string
+  isFullscreen?: boolean
+  compactBrand?: boolean
+}
+
 export interface DuckMapWorkbenchProps {
   /** 可选外部桥接覆盖（不传时自动构造 standalone 桥接）。 */
   bridge?: Partial<ClientHostBridge>
@@ -72,6 +85,8 @@ export interface DuckMapWorkbenchProps {
   initialTheme?: DuckmapTheme
   /** 是否显示顶部控制栏（默认 true；独立桌面 / MCP / DSH 内嵌均显示；DSH 内嵌始终显示，仅 URL ?topbar=0 可显式关闭）。 */
   showTopBar?: boolean
+  /** Desktop 专属：窗口外观模式（省略时对 Web / DSH / standalone 零影响）。 */
+  desktopChrome?: DesktopChromeConfig | null
   /** Desktop 专属：Electron preload 注入的本地 CLI / 内置运行时覆盖信息。 */
   desktopCliOverride?: Partial<LocalCliEnvironment> | null
   /** Desktop 专属：切换工作目录（拉起原生目录选择并绑定当前会话）。 */
@@ -88,6 +103,7 @@ export function DuckMapWorkbench({
   initialLocale,
   initialTheme,
   showTopBar = true,
+  desktopChrome = null,
   desktopCliOverride = null,
   onSwitchWorkspace,
   onInstallDesktopCli,
@@ -416,13 +432,152 @@ export function DuckMapWorkbench({
     document.documentElement.lang = effectiveBridge.locale === 'zh' ? 'zh-CN' : 'en'
   }, [effectiveBridge.locale, workbenchTitle])
 
+  const activeChromeMode = hostKind === 'desktop' && desktopChrome ? desktopChrome.mode : undefined
+  const isIslandsChrome = activeChromeMode === 'islands' && renderTopBar
+  const isUnifiedChrome = activeChromeMode === 'unified' && renderTopBar
+  const isMacChrome = desktopChrome?.platform === 'darwin'
+  const isWinOrLinuxChrome = desktopChrome?.platform === 'win32' || desktopChrome?.platform === 'linux'
+  const isChromeFullscreen = Boolean(desktopChrome?.isFullscreen)
+  const useCompactBrand = Boolean(isIslandsChrome && desktopChrome?.compactBrand)
+
+  const brandIdentity = (
+    <div className={styles.workbenchBrand}>
+      <span className={styles.workbenchBrandMark} aria-hidden="true">
+        <svg width="22" height="16" viewBox="0 0 100 72" fill="none">
+          <ellipse cx="29" cy="35.5" rx="16" ry="22.8" fill="var(--dm-brand-gold, #ffc83d)" />
+          <path
+            d="M56.96,37.08 A16.2,16.2 0 1 1 85.04,37.08 L72.49,58.90 Q71.00,62.00 69.51,58.90 Z M76.60,29.20 A5.6,5.6 0 1 0 65.40,29.20 A5.6,5.6 0 1 0 76.60,29.20 Z"
+            fill="var(--dm-brand-cyan, #2ed3c6)"
+            fillRule="evenodd"
+          />
+        </svg>
+      </span>
+      {!useCompactBrand && (
+        <span className={styles.workbenchTitle}>{effectiveBridge.t('workbench.brand')}</span>
+      )}
+      {showConnStatus && (
+        <span
+          className={styles.workbenchConn}
+          data-connection-state={connectionState}
+          title={connectionState === 'disconnected' ? effectiveBridge.t('workbench.connDisconnectedHint') : connLabel}
+          style={{ color: connDotColor }}
+        >
+          <span
+            className={styles.workbenchConnDot}
+            style={{ background: connDotColor }}
+          />
+          <span className={styles.workbenchConnLabel}>{connLabel}</span>
+        </span>
+      )}
+      {/* Agent 联动是默认常态，常态不显示按钮；仅在对照画布时可一键切回 Agent 焦点 / Agent-linked is the steady state; only manual canvases show the amber switch-back button */}
+      {sessionManaged && !isActiveAgentSession && (
+        <button
+          type="button"
+          className={styles.workbenchSessionBtn}
+          data-agent-linked="false"
+          onClick={() => { void handleSwitchToAgent() }}
+          title={effectiveBridge.t('workbench.sessionManualCanvasTip', { id: effectiveSessionId })}
+          aria-label={effectiveBridge.t('workbench.sessionManualCanvas')}
+        >
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+          </svg>
+          <span className={styles.workbenchSessionBtnLabel}>{effectiveBridge.t('workbench.sessionManualCanvas')}</span>
+        </button>
+      )}
+    </div>
+  )
+
+  const rightActionControls = (
+    <div className={styles.workbenchActions}>
+      <button
+        type="button"
+        className={styles.workbenchIconBtn}
+        disabled={historyBusy || !historyView?.canUndo}
+        onClick={() => { void triggerHistory('undo') }}
+        title={historyView?.undoLabel
+          ? effectiveBridge.t('history.undoTip', { label: historyView.undoLabel, shortcut: undoShortcut })
+          : `${effectiveBridge.t('history.undo')} (${undoShortcut})`}
+        aria-label={effectiveBridge.t('history.undo')}
+        data-workbench-undo=""
+      >
+        ↶
+      </button>
+      <button
+        type="button"
+        className={styles.workbenchIconBtn}
+        disabled={historyBusy || !historyView?.canRedo}
+        onClick={() => { void triggerHistory('redo') }}
+        title={historyView?.redoLabel
+          ? effectiveBridge.t('history.redoTip', { label: historyView.redoLabel, shortcut: redoShortcut })
+          : `${effectiveBridge.t('history.redo')} (${redoShortcut})`}
+        aria-label={effectiveBridge.t('history.redo')}
+        data-workbench-redo=""
+      >
+        ↷
+      </button>
+      {agentEntryPlacement === 'topbar-primary' && (
+        <button
+          type="button"
+          className={[
+            styles.workbenchGhostBtn,
+            cliAiOpen ? styles.workbenchGhostBtnActive : '',
+            !cliAiOpen && connectedAgentCount === 0 ? styles.workbenchAgentBtnPending : '',
+          ].filter(Boolean).join(' ')}
+          onClick={() => {
+            setSettingsOpen(false)
+            setCliAiOpen((v) => !v)
+          }}
+          aria-expanded={cliAiOpen}
+          aria-label={effectiveBridge.t('workbench.agentEntry')}
+          title={connectedAgentCount > 0
+            ? effectiveBridge.t('workbench.agentEntryTip', { count: connectedAgentCount })
+            : effectiveBridge.t('workbench.agentEntryEmptyTip')}
+          data-workbench-agent-btn=""
+          data-agent-empty={connectedAgentCount === 0 ? 'true' : 'false'}
+        >
+          <CliAiMenuIcon />
+          <span>{effectiveBridge.t('workbench.agentEntry')}</span>
+          <span className={styles.workbenchAgentBadge}>
+            {onlineAgentCount > 0 && <span className={styles.workbenchAgentBadgeDot} aria-hidden="true" />}
+            {connectedAgentCount > 0 ? connectedAgentCount : effectiveBridge.t('workbench.agentPendingHint')}
+          </span>
+        </button>
+      )}
+      <button
+        type="button"
+        className={settingsOpen ? `${styles.workbenchIconBtn} ${styles.workbenchIconBtnActive}` : styles.workbenchIconBtn}
+        onClick={() => {
+          setCliAiOpen(false)
+          setSettingsOpen((v) => !v)
+        }}
+        aria-expanded={settingsOpen}
+        aria-label={effectiveBridge.t('workbench.settings')}
+        title={effectiveBridge.t('workbench.settings')}
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </button>
+      <WorkbenchTutorSlotTarget
+        className={styles.workbenchTutorSlot}
+        data-workbench-tutor-slot=""
+      />
+    </div>
+  )
+
   return (
     <HostBridgeProvider bridge={effectiveBridge}>
-      <WorkbenchTopbarSlotProvider>
+      <WorkbenchTopbarSlotProvider hudTop={isIslandsChrome ? 58 : 12}>
         <div
           className={styles.workbenchRoot}
           data-theme={effectiveBridge.theme}
           data-surface-mode={surface.mode}
+          data-desktop-chrome={activeChromeMode}
+          data-desktop-platform={activeChromeMode ? desktopChrome?.platform : undefined}
+          data-desktop-fullscreen={activeChromeMode ? (isChromeFullscreen ? 'true' : 'false') : undefined}
           style={{
             position: 'relative',
             width: '100%',
@@ -434,51 +589,73 @@ export function DuckMapWorkbench({
             overflow: 'hidden',
           }}
         >
-          {renderTopBar && (
+          {isIslandsChrome && (
+            <>
+              <div className={styles.islandDragStripTop} aria-hidden="true" />
+              <header
+                className={styles.floatingHudRow}
+                data-desktop-chrome="islands"
+                data-desktop-platform={desktopChrome?.platform}
+                data-desktop-fullscreen={isChromeFullscreen ? 'true' : 'false'}
+              >
+                <div
+                  className={[
+                    styles.floatingIsland,
+                    styles.floatingIslandLeft,
+                    isMacChrome && !isChromeFullscreen ? styles.floatingIslandMacInset : '',
+                  ].filter(Boolean).join(' ')}
+                  data-floating-island="left"
+                >
+                  {isMacChrome && !isChromeFullscreen && (
+                    <span className={styles.floatingIslandDivider} aria-hidden="true" />
+                  )}
+                  {brandIdentity}
+                  <span className={styles.workbenchBrandSep} aria-hidden="true">/</span>
+                  <WorkbenchDocSlotTarget
+                    className={styles.workbenchDocSlot}
+                    data-workbench-doc-slot=""
+                  />
+                </div>
+
+                <div className={styles.islandDragGap} aria-hidden="true" />
+
+                <div
+                  className={`${styles.floatingIsland} ${styles.floatingIslandCenter}`}
+                  data-floating-island="center"
+                >
+                  <WorkbenchTopbarSlotTarget
+                    className={styles.workbenchMapMenuSlot}
+                    data-workbench-map-menu-slot=""
+                  />
+                </div>
+
+                <div className={styles.islandDragGap} aria-hidden="true" />
+
+                <div
+                  className={[
+                    styles.floatingIsland,
+                    styles.floatingIslandRight,
+                    isWinOrLinuxChrome ? styles.floatingIslandDockedRight : '',
+                  ].filter(Boolean).join(' ')}
+                  data-floating-island="right"
+                >
+                  {rightActionControls}
+                </div>
+              </header>
+            </>
+          )}
+
+          {renderTopBar && !isIslandsChrome && (
             <header
               data-surface-mode={surface.mode}
+              data-desktop-chrome={isUnifiedChrome ? 'unified' : undefined}
+              data-desktop-platform={isUnifiedChrome ? desktopChrome?.platform : undefined}
+              data-desktop-fullscreen={isUnifiedChrome ? (isChromeFullscreen ? 'true' : 'false') : undefined}
               className={isCompactBar
                 ? `${styles.workbenchHeader} ${styles.workbenchHeaderCompact}`
                 : styles.workbenchHeader}
             >
-              <div className={styles.workbenchBrand}>
-                <span className={styles.workbenchBrandMark} aria-hidden="true">
-                  <i />
-                  <i />
-                </span>
-                <span className={styles.workbenchTitle}>{effectiveBridge.t('workbench.brand')}</span>
-                {showConnStatus && (
-                  <span
-                    className={styles.workbenchConn}
-                    data-connection-state={connectionState}
-                    title={connectionState === 'disconnected' ? effectiveBridge.t('workbench.connDisconnectedHint') : connLabel}
-                    style={{ color: connDotColor }}
-                  >
-                    <span
-                      className={styles.workbenchConnDot}
-                      style={{ background: connDotColor }}
-                    />
-                    <span className={styles.workbenchConnLabel}>{connLabel}</span>
-                  </span>
-                )}
-                {/* Agent 联动是默认常态，常态不显示按钮；仅在对照画布时可一键切回 Agent 焦点 / Agent-linked is the steady state; only manual canvases show the amber switch-back button */}
-                {sessionManaged && !isActiveAgentSession && (
-                  <button
-                    type="button"
-                    className={styles.workbenchSessionBtn}
-                    data-agent-linked="false"
-                    onClick={() => { void handleSwitchToAgent() }}
-                    title={effectiveBridge.t('workbench.sessionManualCanvasTip', { id: effectiveSessionId })}
-                    aria-label={effectiveBridge.t('workbench.sessionManualCanvas')}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                    </svg>
-                    <span className={styles.workbenchSessionBtnLabel}>{effectiveBridge.t('workbench.sessionManualCanvas')}</span>
-                  </button>
-                )}
-              </div>
+              {brandIdentity}
 
               <span className={styles.workbenchBrandSep} aria-hidden="true">/</span>
 
@@ -490,82 +667,7 @@ export function DuckMapWorkbench({
 
               <div className={styles.workbenchSpacer} />
 
-              <div className={styles.workbenchActions}>
-                <button
-                  type="button"
-                  className={styles.workbenchIconBtn}
-                  disabled={historyBusy || !historyView?.canUndo}
-                  onClick={() => { void triggerHistory('undo') }}
-                  title={historyView?.undoLabel
-                    ? effectiveBridge.t('history.undoTip', { label: historyView.undoLabel, shortcut: undoShortcut })
-                    : `${effectiveBridge.t('history.undo')} (${undoShortcut})`}
-                  aria-label={effectiveBridge.t('history.undo')}
-                  data-workbench-undo=""
-                >
-                  ↶
-                </button>
-                <button
-                  type="button"
-                  className={styles.workbenchIconBtn}
-                  disabled={historyBusy || !historyView?.canRedo}
-                  onClick={() => { void triggerHistory('redo') }}
-                  title={historyView?.redoLabel
-                    ? effectiveBridge.t('history.redoTip', { label: historyView.redoLabel, shortcut: redoShortcut })
-                    : `${effectiveBridge.t('history.redo')} (${redoShortcut})`}
-                  aria-label={effectiveBridge.t('history.redo')}
-                  data-workbench-redo=""
-                >
-                  ↷
-                </button>
-                {agentEntryPlacement === 'topbar-primary' && (
-                  <button
-                    type="button"
-                    className={[
-                      styles.workbenchGhostBtn,
-                      cliAiOpen ? styles.workbenchGhostBtnActive : '',
-                      !cliAiOpen && connectedAgentCount === 0 ? styles.workbenchAgentBtnPending : '',
-                    ].filter(Boolean).join(' ')}
-                    onClick={() => {
-                      setSettingsOpen(false)
-                      setCliAiOpen((v) => !v)
-                    }}
-                    aria-expanded={cliAiOpen}
-                    aria-label={effectiveBridge.t('workbench.agentEntry')}
-                    title={connectedAgentCount > 0
-                      ? effectiveBridge.t('workbench.agentEntryTip', { count: connectedAgentCount })
-                      : effectiveBridge.t('workbench.agentEntryEmptyTip')}
-                    data-workbench-agent-btn=""
-                    data-agent-empty={connectedAgentCount === 0 ? 'true' : 'false'}
-                  >
-                    <CliAiMenuIcon />
-                    <span>{effectiveBridge.t('workbench.agentEntry')}</span>
-                    <span className={styles.workbenchAgentBadge}>
-                      {onlineAgentCount > 0 && <span className={styles.workbenchAgentBadgeDot} aria-hidden="true" />}
-                      {connectedAgentCount > 0 ? connectedAgentCount : effectiveBridge.t('workbench.agentPendingHint')}
-                    </span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={settingsOpen ? `${styles.workbenchIconBtn} ${styles.workbenchIconBtnActive}` : styles.workbenchIconBtn}
-                  onClick={() => {
-                    setCliAiOpen(false)
-                    setSettingsOpen((v) => !v)
-                  }}
-                  aria-expanded={settingsOpen}
-                  aria-label={effectiveBridge.t('workbench.settings')}
-                  title={effectiveBridge.t('workbench.settings')}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                  </svg>
-                </button>
-                <WorkbenchTutorSlotTarget
-                  className={styles.workbenchTutorSlot}
-                  data-workbench-tutor-slot=""
-                />
-              </div>
+              {rightActionControls}
             </header>
           )}
 
@@ -614,7 +716,7 @@ export function DuckMapWorkbench({
               <aside
                 style={{
                   position: 'absolute',
-                  top: 10,
+                  top: 'var(--dm-drawer-top, 10px)',
                   right: 10,
                   bottom: 10,
                   width: 'min(400px, calc(100% - 20px))',

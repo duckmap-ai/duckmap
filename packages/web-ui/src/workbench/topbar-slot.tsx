@@ -20,9 +20,14 @@ export interface WorkbenchTopbarSlotValue {
   /** Portal target element in the workbench header; null when no header is rendered (fallback mode). */
   readonly slot: HTMLElement | null
   readonly setSlot: (node: HTMLElement | null) => void
+  /** Optional separate portal target for document switcher + save state (used by floating-islands desktop chrome). */
+  readonly docSlot: HTMLElement | null
+  readonly setDocSlot: (node: HTMLElement | null) => void
   /** Portal target for right-side topbar actions (quick-start tutor trigger). */
   readonly tutorSlot: HTMLElement | null
   readonly setTutorSlot: (node: HTMLElement | null) => void
+  /** Default vertical top offset (px) for floating map panels (12px normally, 58px under floating islands). */
+  readonly hudTop: number
 }
 
 /**
@@ -41,12 +46,19 @@ export function getWorkbenchTopbarSlotContext(): Context<WorkbenchTopbarSlotValu
 
 const WorkbenchTopbarSlotContext = getWorkbenchTopbarSlotContext()
 
-export function WorkbenchTopbarSlotProvider({ children }: { children: ReactNode }) {
+export function WorkbenchTopbarSlotProvider({
+  children,
+  hudTop = 12,
+}: {
+  children: ReactNode
+  hudTop?: number
+}) {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
+  const [docSlot, setDocSlot] = useState<HTMLElement | null>(null)
   const [tutorSlot, setTutorSlot] = useState<HTMLElement | null>(null)
   const value = useMemo<WorkbenchTopbarSlotValue>(
-    () => ({ slot, setSlot, tutorSlot, setTutorSlot }),
-    [slot, tutorSlot],
+    () => ({ slot, setSlot, docSlot, setDocSlot, tutorSlot, setTutorSlot, hudTop }),
+    [slot, docSlot, tutorSlot, hudTop],
   )
   return (
     <WorkbenchTopbarSlotContext.Provider value={value}>
@@ -59,8 +71,16 @@ export function useWorkbenchTopbarSlot(): HTMLElement | null {
   return useContext(WorkbenchTopbarSlotContext)?.slot ?? null
 }
 
+export function useWorkbenchDocSlot(): HTMLElement | null {
+  return useContext(WorkbenchTopbarSlotContext)?.docSlot ?? null
+}
+
 export function useWorkbenchTutorSlot(): HTMLElement | null {
   return useContext(WorkbenchTopbarSlotContext)?.tutorSlot ?? null
+}
+
+export function useWorkbenchHudTop(): number {
+  return useContext(WorkbenchTopbarSlotContext)?.hudTop ?? 12
 }
 
 /** Header-side portal target element; registers itself as the map-menu slot. */
@@ -73,6 +93,18 @@ export function WorkbenchTopbarSlotTarget({
 }) {
   const ctx = useContext(WorkbenchTopbarSlotContext)
   return <div ref={ctx?.setSlot} className={className} {...rest} />
+}
+
+/** Optional portal target element for document switcher + save indicator (Desktop floating-islands Left Island). */
+export function WorkbenchDocSlotTarget({
+  className,
+  ...rest
+}: {
+  className?: string
+  [key: `data-${string}`]: string | undefined
+}) {
+  const ctx = useContext(WorkbenchTopbarSlotContext)
+  return <div ref={ctx?.setDocSlot} className={className} {...rest} />
 }
 
 /** Header-side portal target element for the quick-start tutor trigger. */
