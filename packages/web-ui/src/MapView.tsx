@@ -1769,17 +1769,23 @@ export function MapView({
       setMapSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
     }
     syncMapSize()
+    const resizeAndRedraw = (): void => {
+      try {
+        map.resize()
+        map.redraw()
+      } catch { /* 地图释放/上下文丢失时忽略 / ignore during teardown or context loss */ }
+    }
     const onResize = (): void => {
-      map.resize()
+      resizeAndRedraw()
       syncMapSize()
     }
     window.addEventListener('resize', onResize)
     // 容器尺寸变化（地图层 left 被推进到会话列表之后、拖动分隔条、GIS 布局切换等）时同步地图大小与响应式宽度， / When the container size changes (map pane pushed behind the session list, splitter dragged, GIS layout switch), sync the map size and responsive width
-    // 保证 canvas/图框中心与可见区域一致，并驱动图层面板与工具提示动态收起/展开。 / so the canvas/frame center matches the visible area and the layer panel/tooltips collapse or expand dynamically.
+    // 并紧跟 map.redraw() 在本帧 Paint 前填回 WebGL 缓冲区，避免拖动分隔条时 canvas 被清成透明露底闪烁。 / and call map.redraw() synchronously so the WebGL buffer is repainted before compositing, preventing transparent/black flash while dragging the splitter.
     let resizeObserver: ResizeObserver | undefined
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        map.resize()
+        resizeAndRedraw()
         syncMapSize()
       })
       resizeObserver.observe(container)
@@ -1942,7 +1948,7 @@ export function MapView({
     const map = mapRef.current
     if (map) {
       window.requestAnimationFrame(() => {
-        try { map.resize(); map.triggerRepaint() } catch { /* ignore */ }
+        try { map.resize(); map.redraw() } catch { /* ignore */ }
       })
     }
   }

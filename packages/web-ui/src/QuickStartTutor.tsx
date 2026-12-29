@@ -23,6 +23,15 @@ import { postLayerAction } from './layers-rev.js'
 import { copyTextToClipboard } from './messages/messages-api.js'
 import { sessionUrl } from './sessionUrl.js'
 import type { WebgisKey, WebgisT } from './i18n/keys.js'
+import {
+  TUTOR_CITY_IDS,
+  TUTOR_SAMPLE_CITIES,
+  buildTutorSampleFeatureCollection,
+  computeTutorSampleBbox,
+  defaultTutorCityForLocale,
+  type TutorCityId,
+} from './quick-start-samples.js'
+import { uiLocale } from './ui-locale.js'
 import styles from './QuickStartTutor.module.css'
 import { useWorkbenchTutorSlot } from './workbench/topbar-slot.js'
 
@@ -40,15 +49,20 @@ export interface QuickStartTutorSummary {
   completedCount: number
   totalSteps: number
   allDone: boolean
+  /** 顶栏入口是否已隐藏（全部完成或用户勾选「不再显示」）。 / Whether the topbar entry is hidden (all steps done or the user chose "Don't show again"). */
+  hiddenFromTopbar: boolean
 }
 
 /** 读取当前 5 步向导进度摘要（无存储或异常时回退为 0/5）。 / Read the current 5-step tutor progress summary (falls back to 0/5). */
 export function readQuickStartTutorSummary(): QuickStartTutorSummary {
-  const completed = readProgress().completed
+  const progress = readProgress()
+  const completed = progress.completed
+  const allDone = completed.length === TOTAL_STEPS
   return {
     completedCount: completed.length,
     totalSteps: TOTAL_STEPS,
-    allDone: completed.length === TOTAL_STEPS,
+    allDone,
+    hiddenFromTopbar: allDone || progress.dontAutoOpen,
   }
 }
 
@@ -78,24 +92,6 @@ function pickPaletteTargetLayer(list: readonly LayerSummary[]): LayerSummary | n
   const nonTile3D = list.find((layer) => layer.mode !== 'tile3d' && !layer.tile3d)
   return nonTile3D ?? list[0] ?? null
 }
-
-/** 示例网点（WGS-84，上海核心区 14 个点）。 / Sample stores (WGS-84, 14 points around Shanghai). */
-const SAMPLE_POINTS: ReadonlyArray<readonly [number, number, string, boolean]> = [
-  [121.501, 31.235, '核心网点 01', true],
-  [121.493, 31.243, '核心网点 02', true],
-  [121.512, 31.227, '核心网点 03', true],
-  [121.486, 31.226, '网点 04', false],
-  [121.508, 31.249, '网点 05', false],
-  [121.521, 31.241, '网点 06', false],
-  [121.478, 31.238, '网点 07', false],
-  [121.495, 31.216, '网点 08', false],
-  [121.530, 31.225, '网点 09', false],
-  [121.540, 31.247, '网点 10', false],
-  [121.466, 31.252, '网点 11', false],
-  [121.515, 31.263, '网点 12', false],
-  [121.482, 31.211, '网点 13', false],
-  [121.546, 31.230, '网点 14', false],
-]
 
 const SAMPLE_SQL = `SELECT 'grid_' || i AS cell_id,
        (i * 3) % 7 + 1 AS stores
@@ -199,17 +195,33 @@ function sampleStorageKey(sessionId?: string): string {
   return `${TUTOR_SAMPLE_KEY_PREFIX}${sessionId?.trim() || 'anon'}`
 }
 
-function readSampleLayerId(sessionId?: string): string | null {
+/** 每座城市已载入的示例图层 id（按城市记录，支持连续载入多座城市）。 / Loaded sample layer ids per city (supports loading multiple cities). */
+type LoadedCityLayers = Partial<Record<TutorCityId, string>>
+
+function isTutorCityId(value: unknown): value is TutorCityId {
+  return typeof value === 'string' && (TUTOR_CITY_IDS as readonly string[]).includes(value)
+}
+
+function readLoadedCityLayers(sessionId?: string): LoadedCityLayers {
   try {
-    return window.sessionStorage.getItem(sampleStorageKey(sessionId))
+    const raw = window.sessionStorage.getItem(sampleStorageKey(sessionId))
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    // 兼容旧版纯字符串图层 id：安全忽略，不迁移 / Ignore legacy plain-string layer id from older sessions
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {}
+    const result: LoadedCityLayers = {}
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isTutorCityId(key) && typeof value === 'string' && value.trim()) result[key] = value
+    }
+    return result
   } catch {
-    return null
+    return {}
   }
 }
 
-function writeSampleLayerId(sessionId: string | undefined, layerId: string): void {
+function writeLoadedCityLayers(sessionId: string | undefined, layers: LoadedCityLayers): void {
   try {
-    window.sessionStorage.setItem(sampleStorageKey(sessionId), layerId)
+    window.sessionStorage.setItem(sampleStorageKey(sessionId), JSON.stringify(layers))
   } catch { /* ignore storage failures */ }
 }
 
@@ -251,25 +263,29 @@ export function QuickStartTutor({
   const [palette, setPalette] = useState<PaletteKey>('cyan')
   const [busy, setBusy] = useState(false)
   const [copiedPrompt, setCopiedPrompt] = useState(false)
-  const [sampleLayerId, setSampleLayerId] = useState<string | null>(() => readSampleLayerId(sessionId))
+  const [selectedCity, setSelectedCity] = useState<TutorCityId>(() => defaultTutorCityForLocale(uiLocale()))
+  const [loadedLayers, setLoadedLayers] = useState<LoadedCityLayers>(() => readLoadedCityLayers(sessionId))
   const copyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     writeProgress({ completed: [...completed].sort((a, b) => a - b), dontAutoOpen })
   }, [completed, dontAutoOpen])
 
-  // 进度变更时向外部界面（如设置抽屉）广播摘要 / Broadcast progress summary whenever completed steps change
+  // 进度或「不再显示」状态变更时向外部界面（如设置抽屉）广播摘要 / Broadcast progress summary whenever completed steps or the hide-from-topbar preference change
   useEffect(() => {
     if (typeof window === 'undefined') return
+    const allDone = completed.size === TOTAL_STEPS
     const detail: QuickStartTutorSummary = {
       completedCount: completed.size,
       totalSteps: TOTAL_STEPS,
-      allDone: completed.size === TOTAL_STEPS,
+      allDone,
+      hiddenFromTopbar: allDone || dontAutoOpen,
     }
     window.dispatchEvent(new CustomEvent<QuickStartTutorSummary>(TUTOR_PROGRESS_EVENT, { detail }))
-  }, [completed])
+  }, [completed, dontAutoOpen])
 
-  // 设置抽屉点击「打开向导 / 重新查看」时打开向导浮层 / Open the tutor overlay when requested from Settings
+  // 设置抽屉点击「打开向导 / 重新查看」时仅弹出向导浮层，不修改 dontAutoOpen（不恢复顶栏常驻）
+  // Settings "Open tutor / Review" only opens the overlay and never mutates dontAutoOpen, so the topbar entry stays hidden
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onOpenRequest = (): void => {
@@ -282,21 +298,59 @@ export function QuickStartTutor({
 
   useEffect(() => {
     setStep(0)
-    setSampleLayerId(readSampleLayerId(sessionId))
+    setLoadedLayers(readLoadedCityLayers(sessionId))
   }, [sessionId])
 
   useEffect(() => () => {
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
   }, [])
 
-  const sampleLayerName = t('tutor.sampleLayerName')
-  const sampleLayer = useMemo(() => {
-    if (sampleLayerId) {
-      const byId = layers.find((layer) => layer.id === sampleLayerId)
-      if (byId) return byId
+  const selectedCityLabel = t(TUTOR_SAMPLE_CITIES[selectedCity].labelKey)
+  const selectedCityCount = TUTOR_SAMPLE_CITIES[selectedCity].stores.length
+
+  const sampleLayerNameFor = useCallback(
+    (cityId: TutorCityId): string =>
+      t('tutor.sampleLayerName', { city: t(TUTOR_SAMPLE_CITIES[cityId].labelKey) }),
+    [t],
+  )
+
+  const findCitySampleLayer = useCallback(
+    (cityId: TutorCityId): LayerSummary | null => {
+      const recordedId = loadedLayers[cityId]
+      if (recordedId) {
+        const byId = layers.find((layer) => layer.id === recordedId)
+        if (byId) return byId
+      }
+      const name = sampleLayerNameFor(cityId)
+      return layers.find((layer) => layer.name === name || layer.name.startsWith(name)) ?? null
+    },
+    [layers, loadedLayers, sampleLayerNameFor],
+  )
+
+  const selectedCityLayer = useMemo(
+    () => findCitySampleLayer(selectedCity),
+    [findCitySampleLayer, selectedCity],
+  )
+
+  const loadedCityIds = useMemo(() => {
+    const ids = new Set<TutorCityId>()
+    for (const cityId of TUTOR_CITY_IDS) {
+      if (findCitySampleLayer(cityId)) ids.add(cityId)
     }
-    return layers.find((layer) => layer.name === sampleLayerName || layer.name.startsWith(sampleLayerName)) ?? null
-  }, [layers, sampleLayerId, sampleLayerName])
+    return ids
+  }, [findCitySampleLayer])
+
+  const anyLoadedTutorLayer = useMemo(() => {
+    for (const cityId of TUTOR_CITY_IDS) {
+      const layer = findCitySampleLayer(cityId)
+      if (layer) return layer
+    }
+    return null
+  }, [findCitySampleLayer])
+
+  // 每座城市独立判定第 1 步完成态：用户可连续切换并载入多座城市 / Per-city Step 1 completion so users can load multiple cities in a row
+  const step0Done = completed.has(0) && Boolean(selectedCityLayer)
+  const stepDone = step === 0 ? step0Done : completed.has(step)
 
   const markCompleted = useCallback((index: number): void => {
     setCompleted((prev) => {
@@ -352,20 +406,19 @@ export function QuickStartTutor({
     copyTimerRef.current = window.setTimeout(() => setCopiedPrompt(false), 1400)
   }
 
-  /** 载入示例网点：已存在时直接复用；返回图层 id 供第 4 步空地图自动上色复用，导入失败返回 null。 / Load the sample stores; reuses an existing sample layer and returns its id for Step 4 auto-color, or null when the import fails. */
-  const loadSample = async (): Promise<string | null> => {
-    if (sampleLayer) {
-      if (sampleLayer.bbox) onFitBbox?.(sampleLayer.bbox)
+  /** 载入指定城市的示例门店：已存在时直接复用；返回图层 id 供第 4 步空地图自动上色复用，导入失败返回 null。 / Load the sample stores for a city; reuses an existing layer and returns its id for Step 4 auto-color, or null when the import fails. */
+  const loadSample = async (cityId: TutorCityId): Promise<string | null> => {
+    const cityLabel = t(TUTOR_SAMPLE_CITIES[cityId].labelKey)
+    const cityCount = TUTOR_SAMPLE_CITIES[cityId].stores.length
+    const layerName = sampleLayerNameFor(cityId)
+    const existing = findCitySampleLayer(cityId)
+    if (existing) {
+      onFitBbox?.(existing.bbox ?? computeTutorSampleBbox(cityId))
       markCompleted(0)
-      showFileEntryToast('ok', t('tutor.step1.toast'), 3200)
-      return sampleLayer.id
+      showFileEntryToast('ok', t('tutor.step1.toast', { layer: layerName, count: cityCount }), 3200)
+      return existing.id
     }
-    const features = SAMPLE_POINTS.map(([lng, lat, name, core], index) => ({
-      type: 'Feature' as const,
-      properties: { id: index + 1, name, core },
-      geometry: { type: 'Point' as const, coordinates: [lng, lat] },
-    }))
-    const fc = { type: 'FeatureCollection', features }
+    const fc = buildTutorSampleFeatureCollection(cityId, cityLabel)
     try {
       const res = await apiFetch(sessionUrl(sessionId, '/webgis/import'), {
         method: 'POST',
@@ -374,7 +427,7 @@ export function QuickStartTutor({
           ...(sessionCwd ? { 'x-webgis-cwd': sessionCwd } : {}),
         },
         body: JSON.stringify({
-          name: `${sampleLayerName}.geojson`,
+          name: `${layerName}.geojson`,
           data: toBase64(JSON.stringify(fc)),
         }),
       })
@@ -390,15 +443,14 @@ export function QuickStartTutor({
       }
       const firstId = typeof body.layerId === 'string' ? body.layerId : body.layers?.[0]?.id
       if (typeof firstId === 'string' && firstId) {
-        setSampleLayerId(firstId)
-        writeSampleLayerId(sessionId, firstId)
+        const nextLoaded: LoadedCityLayers = { ...loadedLayers, [cityId]: firstId }
+        setLoadedLayers(nextLoaded)
+        writeLoadedCityLayers(sessionId, nextLoaded)
       }
-      const lngs = SAMPLE_POINTS.map((p) => p[0])
-      const lats = SAMPLE_POINTS.map((p) => p[1])
-      onFitBbox?.([Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)])
+      onFitBbox?.(computeTutorSampleBbox(cityId))
       onRefreshState?.()
       markCompleted(0)
-      showFileEntryToast('ok', t('tutor.step1.toast'), 3400)
+      showFileEntryToast('ok', t('tutor.step1.toast', { layer: layerName, count: cityCount }), 3400)
       return typeof firstId === 'string' && firstId ? firstId : null
     } catch (err) {
       showFileEntryToast('fail', t('tutor.toast.importFailed', { reason: err instanceof Error ? err.message : String(err) }), 5000)
@@ -407,11 +459,12 @@ export function QuickStartTutor({
   }
 
   const applyPalette = async (key: PaletteKey): Promise<void> => {
-    // 解除对第 1 步的强依赖：示例图层 → 当前可用矢量图层 → 空地图自动载入示例后上色 / No hard dependency on Step 1: sample layer -> stylable layer -> auto-load sample on an empty map
-    let targetId: string | null = sampleLayer?.id ?? null
+    // 解除对第 1 步的强依赖：当前城市示例图层 → 任意已载入示例图层 → 可用矢量图层 → 空地图自动载入当前城市示例后上色
+    // No hard dependency on Step 1: selected city sample -> any loaded tutor sample -> stylable layer -> auto-load selected city on an empty map
+    let targetId: string | null = selectedCityLayer?.id ?? anyLoadedTutorLayer?.id ?? null
     if (!targetId) {
       if (layers.length === 0) {
-        targetId = await loadSample()
+        targetId = await loadSample(selectedCity)
         if (!targetId) return
       } else {
         targetId = pickPaletteTargetLayer(layers)?.id ?? null
@@ -496,11 +549,11 @@ export function QuickStartTutor({
   }
 
   const runStepAction = async (): Promise<void> => {
-    if (busy || completed.has(step)) return
+    if (busy || stepDone) return
     setBusy(true)
     try {
       if (step === 0) {
-        await loadSample()
+        await loadSample(selectedCity)
       } else if (step === 1) {
         const prompt = t('tutor.step2.prompt')
         const prefilled = prefillComposerDraft(sessionId, prompt)
@@ -531,6 +584,7 @@ export function QuickStartTutor({
     setPalette('cyan')
     setBusy(false)
     setCopiedPrompt(false)
+    setSelectedCity(defaultTutorCityForLocale(uiLocale()))
   }
 
   const goPrev = (): void => {
@@ -546,10 +600,10 @@ export function QuickStartTutor({
   }
 
   const allDone = completed.size === TOTAL_STEPS
-  // 全部完成后从顶栏隐藏入口（收敛进设置抽屉），仅未完成时占用顶栏最右侧 / Once all steps are done the topbar trigger hides (entry lives in Settings)
-  const showTopbarTrigger = !allDone
+  // 全部完成或用户勾选「不再显示」后从顶栏隐藏入口（收敛进设置抽屉），仅未完成且未隐藏时占用顶栏最右侧
+  // Once all steps are done or the user hides it, the topbar trigger hides (entry lives in Settings)
+  const showTopbarTrigger = !allDone && !dontAutoOpen
   const stepDef = STEP_DEFS[step]!
-  const stepDone = completed.has(step)
   const ringOffset = RING_CIRC * (1 - completed.size / TOTAL_STEPS)
 
   const triggerClass = [
@@ -596,10 +650,31 @@ export function QuickStartTutor({
     if (step === 0) {
       return (
         <div className={styles.demoBox}>
-          <div className={styles.formats}>
-            {['.geojson', '.csv', '.xlsx', '.shp', '.dmap', '.dmapkg', 'PostGIS'].map((fmt) => (
-              <span key={fmt} className={styles.fmtChip}>{fmt}</span>
-            ))}
+          <div className={styles.cityHint}>{t('tutor.step1.cityHint')}</div>
+          <div className={styles.cityGrid} role="group" aria-label={t('tutor.step1.cityHint')}>
+            {TUTOR_CITY_IDS.map((cityId) => {
+              const active = selectedCity === cityId
+              const loaded = loadedCityIds.has(cityId)
+              const cls = [
+                styles.cityBtn,
+                active ? styles.cityBtnActive : '',
+                loaded ? styles.cityBtnLoaded : '',
+              ].filter(Boolean).join(' ')
+              return (
+                <button
+                  key={cityId}
+                  type="button"
+                  className={cls}
+                  onClick={() => setSelectedCity(cityId)}
+                  aria-pressed={selectedCity === cityId}
+                  data-tutor-city={cityId}
+                  data-tutor-city-loaded={loaded ? 'true' : 'false'}
+                >
+                  <span className={styles.cityLabel}>{t(TUTOR_SAMPLE_CITIES[cityId].labelKey)}</span>
+                  {loaded && <span className={styles.cityLoadedDot} aria-hidden="true" />}
+                </button>
+              )
+            })}
           </div>
         </div>
       )
@@ -752,7 +827,9 @@ export function QuickStartTutor({
                 disabled={busy || stepDone}
                 data-tutor-action={step}
               >
-                {stepDone ? t(stepDef.doneAction) : t(stepDef.action)}
+                {stepDone
+                  ? t(stepDef.doneAction, step === 0 ? { city: selectedCityLabel } : undefined)
+                  : t(stepDef.action, step === 0 ? { city: selectedCityLabel, count: selectedCityCount } : undefined)}
               </button>
               <p className={styles.stepTip}>{t(stepDef.tip)}</p>
               {allDone && (

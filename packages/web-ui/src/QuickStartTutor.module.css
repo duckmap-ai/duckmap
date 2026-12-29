@@ -210,6 +210,7 @@
 .ghostBtn:focus-visible,
 .paletteBtn:focus-visible,
 .copyMini:focus-visible,
+.cityBtn:focus-visible,
 .tutorTrigger:focus-visible {
   outline: 2px solid var(--dm-accent);
   outline-offset: 1px;
@@ -358,20 +359,77 @@
   margin-bottom: 11px;
 }
 
-.formats {
-  display: flex;
-  flex-wrap: wrap;
+/* ===== Step 1: 4×2 city selector ===== */
+.cityHint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dm-text-muted);
+  margin-bottom: 7px;
+}
+
+.cityGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
 }
 
-.fmtChip {
-  padding: 2px 7px;
-  border-radius: 5px;
-  border: 1px solid var(--dm-border-strong);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10.5px;
-  color: var(--dm-text-body);
+.cityBtn {
+  appearance: none;
+  position: relative;
+  min-width: 0;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border);
   background: var(--dm-surface);
+  color: var(--dm-text-body);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.cityBtn:hover {
+  border-color: var(--dm-brand-cyan-border);
+  color: var(--dm-text-strong);
+}
+
+.cityBtnLoaded {
+  border-color: color-mix(in srgb, var(--dm-brand-cyan) 42%, var(--dm-border));
+}
+
+.cityBtnActive,
+.cityBtnActive:hover {
+  border-color: var(--dm-brand-cyan);
+  background: var(--dm-brand-cyan-soft);
+  color: var(--dm-text-strong);
+  font-weight: 600;
+}
+
+.cityLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cityLoadedDot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dm-brand-cyan);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--dm-brand-cyan) 22%, transparent);
+}
+
+.cityBtnActive .cityLoadedDot {
+  background: var(--dm-brand-cyan);
 }
 
 .demoSql {

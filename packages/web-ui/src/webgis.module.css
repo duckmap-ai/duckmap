@@ -112,6 +112,8 @@
 }
 
 :global(:root[data-duckmap-theme="light"]) {
+  --dm-app-bg: #f5f6f8;
+  --dm-app-text: #0f172a;
   --dm-panel-bg: rgba(255, 255, 255, 0.86);
   --dm-panel-bg-strong: rgba(255, 255, 255, 0.93);
   --dm-panel-bg-opaque: rgba(255, 255, 255, 0.98);

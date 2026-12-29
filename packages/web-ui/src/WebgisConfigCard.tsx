@@ -38,18 +38,20 @@ interface TutorSummary {
   completedCount: number
   totalSteps: number
   allDone: boolean
+  hiddenFromTopbar: boolean
 }
 
 /** 读取当前 5 步向导进度摘要（与 QuickStartTutor.readQuickStartTutorSummary 语义一致）。 */
 function readTutorSummary(): TutorSummary {
   let completedCount = 0
+  let dontAutoOpen = false
   try {
     if (typeof window === 'undefined') {
-      return { completedCount: 0, totalSteps: TUTOR_TOTAL_STEPS, allDone: false }
+      return { completedCount: 0, totalSteps: TUTOR_TOTAL_STEPS, allDone: false, hiddenFromTopbar: false }
     }
     const raw = window.localStorage.getItem(TUTOR_PROGRESS_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw) as { completed?: unknown }
+      const parsed = JSON.parse(raw) as { completed?: unknown; dontAutoOpen?: unknown }
       if (Array.isArray(parsed.completed)) {
         completedCount = new Set(
           parsed.completed.filter(
@@ -57,12 +59,15 @@ function readTutorSummary(): TutorSummary {
           ),
         ).size
       }
+      dontAutoOpen = parsed.dontAutoOpen === true
     }
   } catch { /* ignore storage failures */ }
+  const allDone = completedCount === TUTOR_TOTAL_STEPS
   return {
     completedCount,
     totalSteps: TUTOR_TOTAL_STEPS,
-    allDone: completedCount === TUTOR_TOTAL_STEPS,
+    allDone,
+    hiddenFromTopbar: allDone || dontAutoOpen,
   }
 }
 
@@ -285,7 +290,9 @@ export function WebgisConfigCard({
           <span className={styles.settingsTutorState}>
             {tutorSummary.allDone
               ? t('settings.tutorDone', { done: tutorSummary.completedCount, total: tutorSummary.totalSteps })
-              : t('settings.tutorProgress', { done: tutorSummary.completedCount, total: tutorSummary.totalSteps })}
+              : tutorSummary.hiddenFromTopbar
+                ? t('settings.tutorHidden', { done: tutorSummary.completedCount, total: tutorSummary.totalSteps })
+                : t('settings.tutorProgress', { done: tutorSummary.completedCount, total: tutorSummary.totalSteps })}
           </span>
         </div>
         <button
