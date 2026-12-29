@@ -44,6 +44,14 @@ export interface DesktopCliRuntimeInfo {
   bundledCliReady: boolean
 }
 
+export type DesktopChromeMode = 'islands' | 'unified' | 'native'
+
+export interface DesktopChromeState {
+  mode: DesktopChromeMode
+  platform: string
+  isFullscreen: boolean
+}
+
 export interface DesktopRuntimeInfo {
   version: string
   isPackaged: boolean
@@ -53,6 +61,7 @@ export interface DesktopRuntimeInfo {
   cliWrapperExists?: boolean
   cliWrapperInPath?: boolean
   desktopRuntime?: DesktopCliRuntimeInfo
+  chrome?: DesktopChromeState
 }
 
 export interface DesktopCliInstallResult {
@@ -101,6 +110,29 @@ export interface DesktopPreloadApi {
   getWorkspacePrefs(): Promise<DesktopWorkspacePrefs>
   pickWorkspaceDir(opts?: { defaultPath?: string }): Promise<DesktopPickWorkspaceDirResult>
   setWorkspaceDir(input: { dir: string; remember?: boolean }): Promise<DesktopSetWorkspaceDirResult>
+  getChromeState?(): Promise<DesktopChromeState>
+  setChromeTheme?(theme: 'dark' | 'light'): Promise<{ ok: boolean; theme: 'dark' | 'light' }>
+  onChromeStateChange?(listener: (state: DesktopChromeState) => void): () => void
+}
+
+/** Resolve renderer chrome mode: URL `?chrome=...` override > preload IPC state > `'islands'`. */
+export function resolveRendererChromeMode(
+  chromeState?: Pick<DesktopChromeState, 'mode'> | null,
+  search?: string,
+): DesktopChromeMode {
+  if (typeof search === 'string' && search) {
+    try {
+      const raw = new URLSearchParams(search).get('chrome')?.trim().toLowerCase()
+      if (raw === 'native' || raw === 'unified' || raw === 'islands') {
+        return raw
+      }
+    } catch { /* ignore malformed query */ }
+  }
+  const fromHost = chromeState?.mode
+  if (fromHost === 'native' || fromHost === 'unified' || fromHost === 'islands') {
+    return fromHost
+  }
+  return 'islands'
 }
 
 interface DesktopWindowLike {

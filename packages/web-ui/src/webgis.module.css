@@ -734,22 +734,15 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  width: 22px;
+  height: 16px;
 }
 
-.workbenchBrandMark i {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
+.workbenchBrandMark svg {
   display: block;
-}
-
-.workbenchBrandMark i:first-child {
-  background: #ffc83d;
-}
-
-.workbenchBrandMark i:last-child {
-  background: #2ed3c6;
+  width: 22px;
+  height: 16px;
 }
 
 .workbenchTitle {
@@ -7843,6 +7836,174 @@
 
 .mapLegendOverlay[data-legend-corner="top-left"][data-layer-panel="false"] {
   left: 58px;
+}
+
+/* ============ Desktop 专属窗口外观（DUCKMAP_DESKTOP_CHROME=islands|unified|native） ============ */
+
+.workbenchRoot[data-desktop-chrome="islands"] {
+  --dm-map-top-inset: 48px;
+}
+
+.islandDragStripTop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 10px;
+  z-index: 28;
+  -webkit-app-region: drag;
+}
+
+.floatingHudRow {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  height: 38px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  font-family: var(--dm-font);
+  font-size: 12.5px;
+  user-select: none;
+}
+
+.floatingHudRow[data-desktop-platform="win32"],
+.floatingHudRow[data-desktop-platform="linux"] {
+  right: 0;
+}
+
+.floatingIsland {
+  pointer-events: auto;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: var(--dm-panel-bg);
+  border: 1px solid var(--dm-border-strong);
+  box-shadow: var(--dm-specular), var(--dm-shadow);
+  backdrop-filter: var(--dm-vibrancy);
+  -webkit-backdrop-filter: var(--dm-vibrancy);
+  color: var(--dm-text);
+  flex: 0 0 auto;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.floatingIslandLeft {
+  padding-left: 11px;
+  padding-right: 8px;
+  max-width: min(360px, 34vw);
+}
+
+.floatingIslandMacInset {
+  padding-left: 74px;
+}
+
+.floatingIslandDivider {
+  width: 1px;
+  height: 16px;
+  background: var(--dm-border);
+  margin: 0 2px;
+  flex: none;
+}
+
+.floatingIslandCenter {
+  padding: 0 6px;
+  max-width: min(560px, 48vw);
+}
+
+.floatingIslandRight {
+  padding: 0 6px;
+}
+
+.floatingIslandDockedRight {
+  height: 44px;
+  margin-top: -10px;
+  padding-top: 6px;
+  padding-right: 138px;
+  border-top: 0;
+  border-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 12px;
+  align-items: center;
+}
+
+.islandDragGap {
+  flex: 1 1 16px;
+  min-width: 12px;
+  height: 38px;
+  pointer-events: auto;
+  -webkit-app-region: drag;
+}
+
+.workbenchDocSlot {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.islandDocGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.floatingIsland .workbenchMapMenuSlot {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.floatingIsland .mapMenuGroup {
+  gap: 2px;
+}
+
+.floatingIsland .workbenchActions {
+  gap: 3px;
+}
+
+@media (max-width: 1080px) {
+  .floatingIslandCenter .mapMenuTrigger > span:not([aria-hidden="true"]) {
+    display: none;
+  }
+  .floatingIslandCenter .mapMenuTrigger {
+    padding: 0 7px;
+  }
+  .floatingIslandRight .workbenchGhostBtn > span:not(:last-child) {
+    display: none;
+  }
+  .floatingIslandLeft .layerPanelTitleName {
+    max-width: 120px;
+  }
+}
+
+/* 方案 A：统一 44px 单栏（DUCKMAP_DESKTOP_CHROME=unified 快速切换对比） */
+.workbenchHeader[data-desktop-chrome="unified"] {
+  -webkit-app-region: drag;
+}
+
+.workbenchHeader[data-desktop-chrome="unified"][data-desktop-platform="darwin"][data-desktop-fullscreen="false"] {
+  padding-left: 78px;
+}
+
+.workbenchHeader[data-desktop-chrome="unified"][data-desktop-platform="win32"],
+.workbenchHeader[data-desktop-chrome="unified"][data-desktop-platform="linux"] {
+  padding-right: 138px;
+}
+
+.workbenchHeader[data-desktop-chrome="unified"] .workbenchBrand,
+.workbenchHeader[data-desktop-chrome="unified"] .workbenchMapMenuSlot,
+.workbenchHeader[data-desktop-chrome="unified"] .workbenchActions {
+  -webkit-app-region: no-drag;
 }
 
 .legendPanel {

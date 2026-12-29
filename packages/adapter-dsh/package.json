@@ -1,6 +1,6 @@
 {
   "name": "@duckmap/adapter-dsh",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "DuckMap native DeepSeek Harness (DSH 0.3+) Cordis plugin: multi-agent DuckDB spatial analytics and interactive WebGIS workbench.",
   "icon": "./icon.png",
   "keywords": [

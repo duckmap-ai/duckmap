@@ -1,6 +1,6 @@
 {
   "name": "@duckmap/shared",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Zero-Node, zero-DOM, zero-host shared spatial types, presets, coordinate transforms, and studio document schemas for DuckMap.",
   "license": "MIT",
   "type": "module",

@@ -16,6 +16,7 @@ import {
   getDesktopPreloadApi,
   isExternalHttpUrl,
   openDesktopExternal,
+  resolveRendererChromeMode,
   shouldShowWorkspaceOnboarding,
 } from '../src/client/desktop-client-bridge.ts'
 
@@ -277,4 +278,13 @@ test('shouldShowWorkspaceOnboarding respects explicit sessionCwd, preload absenc
     shouldShowWorkspaceOnboarding({ prefs: { ...rememberedPrefs, lastWorkspaceDirExists: false, needsOnboarding: true } }),
     true,
   )
+})
+
+test('resolveRendererChromeMode prioritizes URL query override over host IPC state', () => {
+  assert.equal(resolveRendererChromeMode(null, ''), 'islands')
+  assert.equal(resolveRendererChromeMode({ mode: 'unified' }, ''), 'unified')
+  assert.equal(resolveRendererChromeMode({ mode: 'native' }, ''), 'native')
+  assert.equal(resolveRendererChromeMode({ mode: 'islands' }, '?chrome=unified'), 'unified')
+  assert.equal(resolveRendererChromeMode({ mode: 'islands' }, '?chrome=native&lang=zh'), 'native')
+  assert.equal(resolveRendererChromeMode({ mode: 'unified' }, '?chrome=bogus'), 'unified')
 })

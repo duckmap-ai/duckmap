@@ -1,6 +1,6 @@
 {
   "name": "@duckmap/adapter-desktop",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "DuckMap lightweight Electron desktop shell hosting the shared local DuckDB daemon, workbench window, tray, .dmap file associations, and zero-Node CLI installer.",
   "license": "MIT",
   "private": true,

@@ -51,7 +51,11 @@ import {
 import { saveExportBlob } from './save-adapter.js'
 import type { WebgisKey, WebgisT } from './webgis-i18n.js'
 import { readMapTopInsetPx } from './map-top-inset.js'
-import { useWorkbenchTopbarSlot } from './workbench/topbar-slot.js'
+import {
+  useWorkbenchDocSlot,
+  useWorkbenchHudTop,
+  useWorkbenchTopbarSlot,
+} from './workbench/topbar-slot.js'
 import {
   AddMenuIcon,
   AnalysisMenuIcon,
@@ -337,6 +341,9 @@ export function LayerPanel(props: {
 }): JSX.Element {
   const hostBridge = useOptionalHostBridge()
   const topbarMenuSlot = useWorkbenchTopbarSlot()
+  const docSlot = useWorkbenchDocSlot()
+  const hudTop = useWorkbenchHudTop()
+  const defaultPanelPos = { x: PANEL_POS_DEFAULT.x, y: hudTop }
   const layerPanelMenuExtensions = listUiExtensions(hostBridge, 'layer-panel-menu')
   const layerLayerMenuExtensions = listUiExtensions(hostBridge, 'layer-panel-layer-menu')
   /** 新开会话默认收起为精致 36px 胶囊；数据加载成功（图层数增加）时自动展开（内嵌窄屏保持收起）。 / New sessions start collapsed as a compact 36px pill; expands automatically when data loads successfully (stays collapsed in embedded compact mode). */
@@ -1451,7 +1458,7 @@ export function LayerPanel(props: {
     e.stopPropagation()
     didDrag.current = false
     const topInset = readMapTopInsetPx(panelRef.current)
-    const defaultY = PANEL_POS_DEFAULT.y + topInset
+    const defaultY = Math.max(hudTop, PANEL_POS_DEFAULT.y + topInset)
     const base = pos
       ? { x: pos.x, y: Math.max(pos.y, defaultY) }
       : { x: PANEL_POS_DEFAULT.x, y: defaultY }
@@ -1462,7 +1469,8 @@ export function LayerPanel(props: {
       const dx = ev.clientX - sx
       const dy = ev.clientY - sy
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) didDrag.current = true
-      setPos(clampPos(base.x + dx, base.y + dy, w))
+      const next = clampPos(base.x + dx, base.y + dy, w)
+      setPos({ x: next.x, y: Math.max(hudTop, next.y) })
     }
     const onUp = (): void => {
       window.removeEventListener('pointermove', onMove)
@@ -1757,7 +1765,7 @@ export function LayerPanel(props: {
   const deleteTargetLabel = props.autoSave?.relativePath
     || (currentMapPath ? `maps/${currentMapPath.split(/[\\/]/).pop()}` : (props.mapName?.trim() || ''))
 
-  const effPos = pos ?? PANEL_POS_DEFAULT
+  const effPos = pos ? { x: pos.x, y: Math.max(hudTop, pos.y) } : defaultPanelPos
   const availPanelMaxW = props.mapWidth && props.mapWidth > 0
     ? Math.max(180, props.mapWidth - effPos.x - PANEL_RIGHT_SAFE)
     : undefined
@@ -1785,8 +1793,8 @@ export function LayerPanel(props: {
   // 顶栏被显式关闭时降级为图层模块上方的独立工具条（保持与图层列表分离）。
   // Map-level menu (document switcher / save state / Add / SQL / Compare / Export / Plugins): portaled into the workbench
   // topbar; falls back to a standalone toolbar above the layer module when the topbar is explicitly off.
-  const mapMenuControls = (
-    <div className={styles.mapMenuGroup} role="toolbar" aria-label={props.t('layer.layersLabel')}>
+  const mapDocControls = (
+    <>
       <button
         type="button"
         className={styles.layerMapSwitcherBtn}
@@ -1829,7 +1837,13 @@ export function LayerPanel(props: {
           <span className={styles.autoSavePillLabel}>{autoSaveLabel}</span>
         </button>
       )}
-      <span className={styles.mapMenuDivider} aria-hidden="true" />
+    </>
+  )
+
+  const mapMenuControls = (
+    <div className={styles.mapMenuGroup} role="toolbar" aria-label={props.t('layer.layersLabel')}>
+      {!docSlot && mapDocControls}
+      {!docSlot && <span className={styles.mapMenuDivider} aria-hidden="true" />}
       <button
         type="button"
         className={`${styles.mapMenuTrigger}${drawingOpen ? ` ${styles.mapMenuTriggerActive}` : ''}`}
@@ -1967,6 +1981,7 @@ export function LayerPanel(props: {
 
   return (
     <>
+      {docSlot && createPortal(<div className={styles.islandDocGroup}>{mapDocControls}</div>, docSlot)}
       {topbarMenuSlot && createPortal(mapMenuControls, topbarMenuSlot)}
       <input
         ref={fileRef}

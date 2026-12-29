@@ -18,6 +18,86 @@ export const DESKTOP_WINDOW_DEFAULT_HEIGHT = 900
 export const DESKTOP_WINDOW_MIN_WIDTH = 960
 export const DESKTOP_WINDOW_MIN_HEIGHT = 640
 
+export const DESKTOP_CHROME_MODES = ['islands', 'unified', 'native'] as const
+export type DesktopChromeMode = (typeof DESKTOP_CHROME_MODES)[number]
+export type DesktopChromeTheme = 'dark' | 'light'
+
+/**
+ * Resolve the active Desktop window chrome mode from env:
+ * - `DUCKMAP_DESKTOP_CHROME=islands` (default on this branch): full-bleed map + 3 floating glass islands
+ * - `DUCKMAP_DESKTOP_CHROME=unified`: 44px unified single header
+ * - `DUCKMAP_DESKTOP_CHROME=native`: rollback baseline with default OS titlebar
+ */
+export function resolveDesktopChromeMode(env: NodeJS.ProcessEnv = process.env): DesktopChromeMode {
+  const raw = env.DUCKMAP_DESKTOP_CHROME?.trim().toLowerCase()
+  if (raw === 'native' || raw === 'unified' || raw === 'islands') {
+    return raw
+  }
+  return 'islands'
+}
+
+export function getDesktopTitleBarOverlayColors(
+  theme: DesktopChromeTheme,
+  mode: DesktopChromeMode,
+): { color: string; symbolColor: string; height: number } {
+  const isLight = theme === 'light'
+  if (mode === 'islands') {
+    return {
+      color: isLight ? '#f4f7fae6' : '#10141dc7',
+      symbolColor: isLight ? '#334155' : '#d7e0ea',
+      height: 44,
+    }
+  }
+  return {
+    color: isLight ? '#ffffff' : '#0a0c0f',
+    symbolColor: isLight ? '#334155' : '#cbd5e1',
+    height: 44,
+  }
+}
+
+export interface DesktopWindowChromeOptions {
+  backgroundColor: string
+  titleBarStyle?: 'hidden' | 'hiddenInset'
+  trafficLightPosition?: { x: number; y: number }
+  titleBarOverlay?: { color: string; symbolColor: string; height: number } | boolean
+  autoHideMenuBar?: boolean
+}
+
+/** Pure helper generating BrowserWindow chrome options per platform & feature flag. */
+export function buildDesktopWindowChromeOptions(opts: {
+  platform: NodeJS.Platform
+  mode: DesktopChromeMode
+  theme?: DesktopChromeTheme
+}): DesktopWindowChromeOptions {
+  const theme: DesktopChromeTheme = opts.theme === 'light' ? 'light' : 'dark'
+  const backgroundColor = theme === 'light' ? '#f4f6f9' : '#050607'
+  if (opts.mode === 'native') {
+    return { backgroundColor }
+  }
+  if (opts.platform === 'darwin') {
+    return {
+      backgroundColor,
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: opts.mode === 'islands' ? { x: 23, y: 23 } : { x: 14, y: 16 },
+    }
+  }
+  if (opts.platform === 'win32') {
+    return {
+      backgroundColor,
+      titleBarStyle: 'hidden',
+      titleBarOverlay: getDesktopTitleBarOverlayColors(theme, opts.mode),
+      autoHideMenuBar: true,
+    }
+  }
+  // Linux (Ubuntu GNOME/KDE): hidden titlebar + overlay fallback without forcing system white bar
+  return {
+    backgroundColor,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: getDesktopTitleBarOverlayColors(theme, opts.mode),
+    autoHideMenuBar: true,
+  }
+}
+
 export interface CliInstallTarget {
   platform: NodeJS.Platform
   binDir: string
