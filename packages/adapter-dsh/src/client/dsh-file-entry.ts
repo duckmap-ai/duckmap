@@ -99,7 +99,7 @@ function findWorkspaceFileRow(target: EventTarget | null): { el: HTMLElement; re
   const entryType = li.getAttribute('data-files-entry')
   const rawPath = li.getAttribute('data-files-path')?.trim() ?? ''
   if (!rawPath) return null
-  if (entryType === 'dir' && !/\.gdb$/i.test(rawPath.replace(/[\\/]+$/, ''))) return null
+  if ((entryType === 'dir' || entryType === 'directory') && !/\.gdb$/i.test(rawPath.replace(/[\\/]+$/, ''))) return null
   if (!isGisOrHtmlFile(rawPath)) return null
   const cleanName = rawPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? rawPath
   return {

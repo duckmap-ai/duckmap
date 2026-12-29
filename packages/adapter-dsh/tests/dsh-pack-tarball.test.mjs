@@ -7,9 +7,9 @@
  * This file is part of duckmap and is licensed under the MIT License.
  * See the LICENSE file in the repository root for the full license text.
  *
- * 端到端独立发布包冒烟测试（dsh-duckmap-0.4.1.tgz）：
+ * 端到端独立发布包冒烟测试（dsh-duckmap-<version>.tgz）：
  * 1. 调用 scripts/pack-dsh-plugin.mjs 在隔离临时目录打包并解包验证：
- *    - package.json: name === 'dsh-duckmap'、version === '0.4.1'、零 workspace:*、零 @duckmap/*；
+ *    - package.json: name === 'dsh-duckmap'、version 与 packages/adapter-dsh/package.json 一致、零 workspace:*、零 @duckmap/*；
  *    - 严格白名单：精确 25 文件、assets/ 精确 12 文件、0 .cjs、0 .map、无 src/tests/mcp-bundle/；
  *    - cordis.patch.yml 仅声明 dsh-duckmap；
  *    - 客户端 8-chunk 与 12 资产通过 verifyDshBundle（含 8/8 VM 冒烟）；
@@ -49,9 +49,13 @@ import {
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const CORE_NODE_MODULES = join(REPO_ROOT, 'packages/core/node_modules')
+const ADAPTER_PKG_VERSION = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+).version
+const EXPECTED_TGZ_NAME = `dsh-duckmap-${ADAPTER_PKG_VERSION}.tgz`
 const part = (...chunks) => chunks.join('')
 
-test('pack-dsh-plugin.mjs produces a clean dsh-duckmap-0.4.1.tgz verified in isolated temp dir', () => {
+test(`pack-dsh-plugin.mjs produces a clean ${EXPECTED_TGZ_NAME} verified in isolated temp dir`, () => {
   const outDir = mkdtempSync(join(tmpdir(), 'duckmap-pack-dsh-out-'))
   const unpackDir = mkdtempSync(join(tmpdir(), 'duckmap-pack-dsh-unpack-'))
   try {
@@ -60,7 +64,7 @@ test('pack-dsh-plugin.mjs produces a clean dsh-duckmap-0.4.1.tgz verified in iso
       verify: true,
     })
 
-    assert.ok(packed.tgzPath.endsWith('dsh-duckmap-0.4.1.tgz'), `Unexpected tarball path: ${packed.tgzPath}`)
+    assert.ok(packed.tgzPath.endsWith(EXPECTED_TGZ_NAME), `Unexpected tarball path: ${packed.tgzPath}`)
     assert.ok(existsSync(packed.tgzPath), 'Tarball file should exist')
     assert.ok(packed.verifyResult?.ok, `Built-in verification should pass: ${packed.verifyResult?.errors?.join('; ')}`)
 
@@ -71,7 +75,7 @@ test('pack-dsh-plugin.mjs produces a clean dsh-duckmap-0.4.1.tgz verified in iso
 
     const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'))
     assert.equal(pkg.name, 'dsh-duckmap')
-    assert.equal(pkg.version, '0.4.1')
+    assert.equal(pkg.version, ADAPTER_PKG_VERSION)
     assert.equal(pkg.main, './dist/plugin.js')
     assert.equal(pkg.module, './dist/plugin.js')
     assert.equal(pkg.types, './dist/plugin.d.ts')
@@ -124,7 +128,7 @@ test('pack-dsh-plugin.mjs produces a clean dsh-duckmap-0.4.1.tgz verified in iso
     // 外部 verifyDshTarball API 复核
     const reverify = verifyDshTarball(packed.tgzPath, {
       expectedName: 'dsh-duckmap',
-      expectedVersion: '0.4.1',
+      expectedVersion: ADAPTER_PKG_VERSION,
       runHostLoadSmoke: true,
       runVmSmoke: true,
     })
@@ -154,6 +158,80 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
 const mod = await import(pathToFileURL(join(${JSON.stringify(pkgDir)}, 'dist/plugin.js')).href);
+
+// 回归验证 1：精确模拟 DSH 0.3.0-rc.5 (Cordis 4.2.x) & 0.4.0-rc.1 (Cordis 4.3.x) resolveConfig
+function simulateCordisResolveConfig(runtime, rawConfig) {
+  if (!runtime.Config) return rawConfig;
+  const result = runtime.Config['~standard'].validate(rawConfig);
+  if ('then' in result) throw new TypeError('Async config validation is not supported');
+  if (result.issues) throw new Error('ValidationError: ' + JSON.stringify(result.issues));
+  return result.value;
+}
+// 回归验证 2：精确模拟 cordis-plugin-loader (1.2.x & 1.3.x) isSchemastery
+function simulateCordisLoaderIsSchemastery(schema) {
+  return schema?.['~standard'].vendor === 'schemastery';
+}
+// 回归验证 3：精确模拟 dsh-tools (0.3.0-rc.5 & 0.4.0-rc.1) assertSupportedJsonSchema & assertObjectJsonSchema
+const SUPPORTED_TYPES = new Set(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null']);
+const ALLOWED_KEYWORDS = new Set(['type', 'oneOf', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const', 'description', 'title', 'default', 'examples']);
+function assertSupportedRawJsonSchema(node, path = 'schema') {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) throw new Error(path + ' must be a schema object');
+  for (const key of Object.keys(node)) {
+    if (!ALLOWED_KEYWORDS.has(key)) throw new Error(path + '.' + key + ' is not a supported keyword');
+  }
+  if (!('type' in node) && !('oneOf' in node)) return; // annotation-only unconstrained JSON schema
+  if ('oneOf' in node) {
+    if (!Array.isArray(node.oneOf) || node.oneOf.length < 2) throw new Error(path + '.oneOf invalid');
+    node.oneOf.forEach((b, i) => assertSupportedRawJsonSchema(b, path + '.oneOf[' + i + ']'));
+    return;
+  }
+  if (typeof node.type !== 'string' || !SUPPORTED_TYPES.has(node.type)) {
+    throw new Error(path + '.type must be one of object/array/string/number/integer/boolean/null, got ' + JSON.stringify(node.type));
+  }
+  if ('required' in node && node.type !== 'object') {
+    throw new Error(path + '.required is not supported on type "' + node.type + '"');
+  }
+  if (node.type === 'object') {
+    if ('required' in node) {
+      if (!Array.isArray(node.required) || node.required.some((k) => typeof k !== 'string')) {
+        throw new Error(path + '.required must be an array of strings');
+      }
+      const props = node.properties ?? {};
+      for (const k of node.required) {
+        if (!(k in props)) throw new Error(path + '.required names "' + k + '" which is not in properties');
+      }
+    }
+    if ('additionalProperties' in node && typeof node.additionalProperties !== 'boolean') {
+      throw new Error(path + '.additionalProperties must be a boolean');
+    }
+    if ('properties' in node) {
+      for (const [k, v] of Object.entries(node.properties)) {
+        assertSupportedRawJsonSchema(v, path + '.properties.' + k);
+      }
+    }
+  } else if (node.type === 'array' && 'items' in node) {
+    assertSupportedRawJsonSchema(node.items, path + '.items');
+  }
+}
+function assertObjectRawJsonSchema(node, path = 'parameters') {
+  assertSupportedRawJsonSchema(node, path);
+  if (node.type !== 'object') throw new Error(path + '.type must be "object"');
+}
+
+const resolvedDefault = simulateCordisResolveConfig(mod, undefined);
+const resolvedCustom = simulateCordisResolveConfig(mod, {
+  baseTileUrl: 'https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}',
+  referenceOnImport: false,
+});
+let invalidRejected = false;
+try {
+  simulateCordisResolveConfig(mod, 'bad-config');
+} catch (err) {
+  invalidRejected = String(err?.message || '').includes('ValidationError');
+}
+const isSchemastery = simulateCordisLoaderIsSchemastery(mod.Config);
+const hasToJson = 'toJSON' in mod.Config;
+
 const registeredTools = [];
 const registeredSkills = [];
 let httpHandler = null;
@@ -166,7 +244,16 @@ const ctx = {
     return undefined;
   },
   tools: {
-    register(t) { registeredTools.push(t.name); return () => {}; },
+    register(t) {
+      // 模拟 dsh-tools register() -> assertToolDefinition() + projectToolSchema() 严格校验
+      if (!t?.output || typeof t.output !== 'object' || typeof t.output.render !== 'function') {
+        throw new TypeError('tool "' + t?.name + '" must declare output { schema, render }');
+      }
+      assertSupportedRawJsonSchema(t.output.schema, t.name + '.output.schema');
+      assertObjectRawJsonSchema(t.parameters, t.name + '.parameters');
+      registeredTools.push(t.name);
+      return () => {};
+    },
     guard() { return () => {}; },
   },
   skills: {
@@ -183,7 +270,7 @@ const ctx = {
   effect() {},
 };
 
-const handle = mod.mountDshDuckMapPlugin(ctx, {}, { dataDir: join(${JSON.stringify(unpackDir)}, 'dsh-data') });
+const handle = mod.mountDshDuckMapPlugin(ctx, resolvedCustom, { dataDir: join(${JSON.stringify(unpackDir)}, 'dsh-data') });
 
 // 验证 /webgis/gis.js 从解包目录正确返回
 const req = Object.assign(new EventEmitter(), {
@@ -207,6 +294,11 @@ const servedBytes = Buffer.concat(chunks).length;
 await handle.dispose();
 console.log(JSON.stringify({
   name: mod.name,
+  resolvedDefaultRefOnImport: resolvedDefault.referenceOnImport,
+  resolvedCustomRefOnImport: resolvedCustom.referenceOnImport,
+  invalidRejected,
+  isSchemastery,
+  hasToJson,
   toolCount: registeredTools.length,
   skills: registeredSkills,
   assetStatus: res.statusCode,
@@ -222,11 +314,16 @@ console.log(JSON.stringify({
     })
     const mountSummary = JSON.parse(mountOut.trim().split('\n').pop())
     assert.equal(mountSummary.name, 'dsh-duckmap')
+    assert.equal(mountSummary.resolvedDefaultRefOnImport, true)
+    assert.equal(mountSummary.resolvedCustomRefOnImport, false)
+    assert.equal(mountSummary.invalidRejected, true)
+    assert.equal(mountSummary.isSchemastery, false)
+    assert.equal(mountSummary.hasToJson, false)
     assert.ok(mountSummary.toolCount >= 50, `Expected >= 50 registered tools, got ${mountSummary.toolCount}`)
     assert.ok(mountSummary.skills.includes('gis-assistant'))
     assert.equal(mountSummary.assetStatus, 200)
     assert.equal(mountSummary.servedBytes, expectedGisBytes)
-    assert.equal(mountSummary.pluginVersion, '0.4.1')
+    assert.equal(mountSummary.pluginVersion, ADAPTER_PKG_VERSION)
   } finally {
     rmSync(outDir, { recursive: true, force: true })
     rmSync(unpackDir, { recursive: true, force: true })

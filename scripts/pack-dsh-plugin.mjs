@@ -124,7 +124,7 @@ const PRICING_RULES = [
 
 const INTERNAL_ID_RULES = [
   { label: 'internal issue ID', re: /\bDUC-\d+\b/ },
-  { label: 'internal feature ID', re: /\bF-1[0-5]\b/ },
+  { label: 'internal feature ID', re: /\bF-1[0-6]\b/ },
 ]
 
 const AGENT_WEAKENING_RULES = [
@@ -739,11 +739,30 @@ register(${JSON.stringify(hookDataUrl)});
 const pluginMod = await import(pathToFileURL(join(${JSON.stringify(pkgDir)}, 'dist/plugin.js')).href);
 const indexMod = await import(pathToFileURL(join(${JSON.stringify(pkgDir)}, 'dist/index.js')).href);
 
+const stdSchema = pluginMod.Config?.['~standard'];
+const validatedDefault = stdSchema?.validate?.(undefined);
+const validatedCustom = stdSchema?.validate?.({ baseTileUrl: 'https://tiles.example.com/{z}/{x}/{y}.png', referenceOnImport: false });
+const validatedInvalid = stdSchema?.validate?.('not-an-object');
+
 const summary = {
   pluginName: pluginMod.name,
   pluginId: pluginMod.DSH_PLUGIN_ID,
   inject: Array.isArray(pluginMod.inject) ? [...pluginMod.inject] : null,
   hasConfig: typeof pluginMod.Config === 'function',
+  hasStandardSchema:
+    stdSchema?.version === 1 &&
+    typeof stdSchema?.vendor === 'string' &&
+    typeof stdSchema?.validate === 'function',
+  standardValidateDefaultOk:
+    Boolean(validatedDefault && !('issues' in validatedDefault && validatedDefault.issues) && validatedDefault.value?.referenceOnImport === true),
+  standardValidateCustomOk:
+    Boolean(
+      validatedCustom &&
+      !('issues' in validatedCustom && validatedCustom.issues) &&
+      validatedCustom.value?.baseTileUrl === 'https://tiles.example.com/{z}/{x}/{y}.png' &&
+      validatedCustom.value?.referenceOnImport === false
+    ),
+  standardValidateInvalidRejected: Boolean(validatedInvalid && Array.isArray(validatedInvalid.issues) && validatedInvalid.issues.length > 0),
   hasApply: typeof pluginMod.apply === 'function',
   hasMount: typeof pluginMod.mountDshDuckMapPlugin === 'function',
   indexMatchesPlugin: indexMod.name === pluginMod.name && indexMod.apply === pluginMod.apply,
@@ -757,6 +776,10 @@ if (
   !summary.inject.includes('tools') ||
   !summary.inject.includes('webServer') ||
   !summary.hasConfig ||
+  !summary.hasStandardSchema ||
+  !summary.standardValidateDefaultOk ||
+  !summary.standardValidateCustomOk ||
+  !summary.standardValidateInvalidRejected ||
   !summary.hasApply ||
   !summary.hasMount ||
   !summary.indexMatchesPlugin ||
