@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createRequire, isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -230,7 +230,7 @@ test('DesktopDaemonHost spawns managed daemon, restarts once on crash, and shuts
 })
 
 test('electron-builder.yml configures simultaneous macOS/Windows/Linux targets, asarUnpack, and file associations', () => {
-  const yml = readFileSync(join(PKG_ROOT, 'electron-builder.yml'), 'utf8')
+  const yml = readFileSync(join(PKG_ROOT, 'electron-builder.yml'), 'utf8').replace(/\r\n/g, '\n')
   assert.match(yml, /appId:\s*app\.duckmap\.desktop/)
   assert.match(yml, /@duckdb/)
   assert.match(yml, /packages\/adapter-desktop\/dist-renderer/)
@@ -243,6 +243,27 @@ test('electron-builder.yml configures simultaneous macOS/Windows/Linux targets, 
   assert.match(yml, /-\s*nsis/)
   assert.match(yml, /-\s*AppImage/)
   assert.match(yml, /-\s*deb/)
+  assert.match(yml, /skills\/\*\*\/\*/)
+  assert.doesNotMatch(yml, /!\*\*\/\*\.md/)
+  for (const pattern of [
+    '!**/*.map',
+    '!node_modules/**/*.ts',
+    '!node_modules/**/*.cts',
+    '!node_modules/**/*.mts',
+    '!node_modules/**/*.tsbuildinfo',
+    '!node_modules/ol/**/*',
+    '!node_modules/geotiff/**/*',
+    '!node_modules/zarrita/**/*',
+    '!node_modules/numcodecs/**/*',
+  ]) {
+    assert.equal(yml.includes(`- "${pattern}"`), true, `static config must exclude ${pattern}`)
+  }
+  assert.match(yml, /^electronLanguages:\n  - en\n  - en_GB\n  - zh_CN\n  - zh_TW$/m)
+  const winSection = yml.slice(yml.indexOf('\nwin:'), yml.indexOf('\nnsis:'))
+  const linuxSection = yml.slice(yml.indexOf('\nlinux:'))
+  const pakLanguages = 'electronLanguages:\n    - en-US\n    - en-GB\n    - zh-CN\n    - zh-TW'
+  assert.equal(winSection.includes(pakLanguages), true, 'win.electronLanguages must use Chromium .pak locale names')
+  assert.equal(linuxSection.includes(pakLanguages), true, 'linux.electronLanguages must use Chromium .pak locale names')
 })
 
 test('DESKTOP_IPC_CHANNELS and createDesktopPreloadApi expose workspace and runtime IPC channels', async () => {
@@ -297,10 +318,18 @@ test('pack-desktop.mjs uses esbuild JS API (no execFileSync), compiles preload.c
     const duckmapCliPath = join(tmpStage, 'dist', 'duckmap-cli.js')
     const preloadPath = join(tmpStage, 'dist', 'preload.cjs')
     const builderYmlPath = join(tmpStage, 'electron-builder.yml')
+    const afterPackPath = join(tmpStage, 'after-pack.cjs')
+    const zstdWasmPath = join(tmpStage, 'dist', 'zstd.wasm')
 
     assert.equal(existsSync(cliPath), true, 'staged dist/cli.js must exist')
     assert.equal(existsSync(duckmapCliPath), true, 'staged dist/duckmap-cli.js must exist')
     assert.equal(existsSync(preloadPath), true, 'staged dist/preload.cjs must exist')
+    assert.equal(existsSync(afterPackPath), true, 'staged after-pack.cjs must exist')
+    assert.equal(existsSync(zstdWasmPath), true, 'staged dist/zstd.wasm must exist')
+    assert.ok(statSync(zstdWasmPath).size > 0, 'staged zstd.wasm must be non-empty')
+    const afterPackSource = readFileSync(afterPackPath, 'utf8')
+    assert.match(afterPackSource, /module\.exports\s*=\s*\{/)
+    assert.match(afterPackSource, /\bafterPack,/)
 
     const preloadContent = readFileSync(preloadPath, 'utf8')
     assert.match(preloadContent, /duckmap:desktop:get-workspace-prefs/)
@@ -308,8 +337,58 @@ test('pack-desktop.mjs uses esbuild JS API (no execFileSync), compiles preload.c
     assert.match(preloadContent, /duckmap:desktop:set-workspace-dir/)
 
     const builderYml = readFileSync(builderYmlPath, 'utf8')
+    assert.match(builderYml, /afterPack:\s*\.\/after-pack\.cjs/)
     assert.match(builderYml, /"dist\/cli\.js"/)
     assert.match(builderYml, /"dist\/duckmap-cli\.js"/)
+    assert.match(builderYml, /"dist\/zstd\.wasm"/)
+    assert.match(builderYml, /skills\/\*\*\/\*/)
+    assert.doesNotMatch(builderYml, /!\*\*\/\*\.md/)
+    for (const pattern of [
+      '!**/*.map',
+      '!node_modules/**/*.ts',
+      '!node_modules/**/*.cts',
+      '!node_modules/**/*.mts',
+      '!node_modules/**/*.tsbuildinfo',
+      '!node_modules/ol/**/*',
+      '!node_modules/geotiff/**/*',
+      '!node_modules/zarrita/**/*',
+      '!node_modules/numcodecs/**/*',
+    ]) {
+      assert.equal(builderYml.includes(`- "${pattern}"`), true, `generated config must exclude ${pattern}`)
+    }
+    assert.match(builderYml, /^electronLanguages:\n  - en\n  - en_GB\n  - zh_CN\n  - zh_TW$/m)
+    const stagedWinSection = builderYml.slice(builderYml.indexOf('\nwin:'), builderYml.indexOf('\nnsis:'))
+    const stagedLinuxSection = builderYml.slice(builderYml.indexOf('\nlinux:'))
+    const stagedPakLanguages = 'electronLanguages:\n    - en-US\n    - en-GB\n    - zh-CN\n    - zh-TW'
+    assert.equal(stagedWinSection.includes(stagedPakLanguages), true)
+    assert.equal(stagedLinuxSection.includes(stagedPakLanguages), true)
+
+    const stagedPkg = JSON.parse(readFileSync(join(tmpStage, 'package.json'), 'utf8'))
+    assert.deepEqual(
+      Object.keys(stagedPkg.dependencies ?? {}),
+      ['@duckdb/node-api'],
+      'staged package.json must declare only external native runtime dependencies',
+    )
+    assert.doesNotMatch(readFileSync(join(tmpStage, 'package.json'), 'utf8'), /workspace:/)
+
+    // Pure-JS dependencies are inlined; staged ESM bundles may import only Node builtins,
+    // Electron (main/daemon only), and unpacked native @duckdb packages.
+    for (const bundleName of ['main.js', 'daemon-entry.js', 'cli.js', 'duckmap-cli.js', 'geo-worker.js']) {
+      const bundleSource = readFileSync(join(tmpStage, 'dist', bundleName), 'utf8')
+      assert.match(bundleSource, /createRequire as __dmCreateRequire/, `${bundleName} must define CJS require for bundled deps`)
+      assert.match(bundleSource, /const __dirname = __dmDirname/, `${bundleName} must define __dirname for runtime asset lookups`)
+      const specifiers = [...bundleSource.matchAll(/^\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm)].map((match) => match[1])
+      for (const specifier of specifiers) {
+        assert.equal(
+          isBuiltin(specifier) || specifier.startsWith('node:') || specifier === 'electron' || specifier.startsWith('@duckdb/'),
+          true,
+          `${bundleName} must not leave pure-JS package external: ${specifier}`,
+        )
+      }
+      for (const forbidden of ['flatgeobuf', '@bokuweb/zstd-wasm', 'pg', 'hyparquet', 'duckdb', 'zarrita', 'geotiff']) {
+        assert.equal(specifiers.includes(forbidden), false, `${bundleName} must inline ${forbidden}`)
+      }
+    }
 
     // Verify unpacked runtime simulation (flat @duckdb/* packages in node_modules, matching app.asar.unpacked).
     // Resolve real physical package directories via createRequire + realpathSync instead of symlinking
