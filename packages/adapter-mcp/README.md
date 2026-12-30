@@ -2,7 +2,7 @@
 
 Connect **Claude Code**, **Claude Desktop**, **Codex CLI**, **Cursor**, **Windsurf**, **Antigravity**, or **WorkBuddy** to DuckMap's local DuckDB + MapLibre + Deck.gl + SQL Console workbench.
 
-- **71 spatial & DuckDB tools** exposed via standard MCP JSON Schema (`webgis_*`)
+- **72 spatial & DuckDB tools** exposed via standard MCP JSON Schema (`webgis_*`)
 - **Live local browser workbench** synced in real time via SSE (returns a clickable workbench URL; the system browser is never launched by default)
 - **Native MCP image return** (`webgis_get_export_image`) so vision-capable models can inspect exported maps
 - **MCP Resources** (`duckmap://state`, `duckmap://workbench/url`) & **MCP Prompts** (`gis-assistant`, `spatial-analyst-guide`)
@@ -24,7 +24,7 @@ npx -y duckmap-mcp
 npm install -g duckmap-mcp
 ```
 
-Use `npx -y duckmap-mcp` as the MCP stdio command (`--profile lite` exposes 16 high-frequency tools instead of all 71).
+Use `npx -y duckmap-mcp` as the MCP stdio command (`--profile lite` exposes 16 high-frequency tools instead of all 72).
 
 ### Recommended Multi-Agent Setup (One Global CLI, Shared Local Daemon)
 

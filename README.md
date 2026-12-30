@@ -18,7 +18,7 @@
 </div>
 
 <p align="center">
-  <img src="https://www.duckmap.app/screenshots/01-Screen-en.png" alt="DuckMap interactive workbench showing NYC Yellow Taxi spatial hotspot and clustering analysis alongside an AI agent chat and dashboard" width="100%" />
+  <img src="https://www.duckmap.app/assets/shots/hero01.jpg" alt="DuckMap interactive workbench showing NYC Yellow Taxi spatial hotspot and clustering analysis alongside an AI agent chat and dashboard" width="100%" />
 </p>
 
 ---
@@ -26,7 +26,7 @@
 ## Why DuckMap
 
 - **Native DuckDB Spatial, 100% local-first** — powered by `@duckdb/node-api` directly in Node.js (no cloud upload, no browser WASM memory ceiling for local files).
-- **Agent-native & token-efficient** — exposes **71 MCP tools** (66 core + 5 orchestration), **2 Resources**, and **2 Prompts** over STDIO, or switch to `--profile lite` (**16 high-frequency tools**, ~84% smaller tool schema payload).
+- **Agent-native & token-efficient** — exposes **72 MCP tools** (67 core + 5 orchestration), **2 Resources**, and **2 Prompts** over STDIO, or switch to `--profile lite` (**16 high-frequency tools**, ~84% smaller tool schema payload).
 - **Live visual verification** — real-time MapLibre GL JS + deck.gl browser workbench synced via SSE, plus native MCP image returns (`webgis_get_export_image`) with `savedPath` disk fallback for vision-capable agents.
 - **Reversible & citable workflows** — per-session Undo / Redo (`Cmd/Ctrl+Z`) with focus guard, dual-tab History / Diagnostics drawer, `method="auto"` thematic presets (`gnbu` / `bluered` / `set2`), and copyable structured factual citations.
 - **Shared local daemon + CLI** — single loopback daemon (`127.0.0.1`) with per-session workspace isolation, sticky leases, the `duckmap` CLI, and copyable `SKILL.md` snippets.
@@ -38,7 +38,7 @@
 flowchart LR
   Agent["MCP Client / Agent<br/>(Claude, Codex, Cursor, Gemini, ...)"]
   Bridge["duckmap-mcp<br/>(STDIO Bridge / CLI)"]
-  Daemon["Local Daemon (127.0.0.1)<br/>DuckDB Spatial + 71 Tools"]
+  Daemon["Local Daemon (127.0.0.1)<br/>DuckDB Spatial + 72 Tools"]
   UI["Browser Workbench<br/>(MapLibre + deck.gl + SQL Studio)"]
   Disk["Local Workspace<br/>(<workdir>/maps/*.dmap)"]
 
@@ -58,7 +58,7 @@ Requires **Node.js `^24.15.0 || >=26.13.1`**.
 claude mcp add -s user duckmap -- npx -y duckmap-mcp
 ```
 
-Append `--profile lite` to reduce the exposed toolset from 71 to 16 high-frequency tools.
+Append `--profile lite` to reduce the exposed toolset from 72 to 16 high-frequency tools.
 
 ### OpenAI Codex CLI
 
@@ -133,7 +133,7 @@ DuckMap returns a clickable local workbench URL (`127.0.0.1:18920–18939`) with
 | Package | Description |
 | :--- | :--- |
 | [`packages/shared`](./packages/shared) | Zero-Node, zero-DOM shared schemas, presets, citations, history & `.dmap` types |
-| [`packages/core`](./packages/core) | Host-agnostic DuckDB Spatial engine, 66 core tools, session history, HTTP/SSE app |
+| [`packages/core`](./packages/core) | Host-agnostic DuckDB Spatial engine, 67 core tools, session history, HTTP/SSE app |
 | [`packages/web-ui`](./packages/web-ui) | React + MapLibre GL JS + deck.gl workbench, SQL Studio, Compare view, History drawer |
 | [`packages/adapter-mcp`](./packages/adapter-mcp) | Official `duckmap-mcp` STDIO server, shared local daemon, `duckmap` CLI |
 | [`packages/adapter-dsh`](./packages/adapter-dsh) | DeepSeek Harness (0.3+) Cordis plugin adapter & packager (`0.4.1`) |
@@ -182,8 +182,8 @@ pnpm --filter @duckmap/skills run install:all
 </details>
 
 <details>
-<summary><strong>Should I use the default 71 tools or <code>--profile lite</code>?</strong></summary>
-<p>Use <code>--profile lite</code> (16 core &amp; orchestration tools) if you want smaller prompt overhead and faster tool selection for everyday mapping, SQL, styling, and export. Keep the default 71 tools for specialized spatial statistics and geometry editing.</p>
+<summary><strong>Should I use the default 72 tools or <code>--profile lite</code>?</strong></summary>
+<p>Use <code>--profile lite</code> (16 core &amp; orchestration tools) if you want smaller prompt overhead and faster tool selection for everyday mapping, SQL, styling, and export. Keep the default 72 tools for specialized spatial statistics and geometry editing.</p>
 </details>
 
 <details>
