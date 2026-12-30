@@ -9,6 +9,15 @@ files:
   - dist/**/*
   - package.json
   - node_modules/**/*
+  - "!**/*.map"
+  - "!node_modules/**/*.ts"
+  - "!node_modules/**/*.cts"
+  - "!node_modules/**/*.mts"
+  - "!node_modules/**/*.tsbuildinfo"
+  - "!node_modules/ol/**/*"
+  - "!node_modules/geotiff/**/*"
+  - "!node_modules/zarrita/**/*"
+  - "!node_modules/numcodecs/**/*"
 
 asar: true
 asarUnpack:
@@ -33,6 +42,14 @@ fileAssociations:
     description: Portable Map Package (Read-only)
     role: Viewer
 
+# electron-builder matches locale filenames literally: macOS .lproj uses
+# underscores while Windows/Linux Chromium .pak files use hyphens.
+electronLanguages:
+  - en
+  - en_GB
+  - zh_CN
+  - zh_TW
+
 mac:
   category: public.app-category.productivity
   target:
@@ -44,6 +61,11 @@ mac:
 win:
   target:
     - nsis
+  electronLanguages:
+    - en-US
+    - en-GB
+    - zh-CN
+    - zh-TW
 
 nsis:
   oneClick: false
@@ -56,3 +78,8 @@ linux:
     - deb
   category: Science
   maintainer: DuckMap Contributors <support@duckmap.app>
+  electronLanguages:
+    - en-US
+    - en-GB
+    - zh-CN
+    - zh-TW
